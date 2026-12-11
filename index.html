@@ -63,6 +63,9 @@ h2{font-size:22px;margin-bottom:12px}h3{font-size:17px;margin-bottom:8px}
         <label for="pw2">Powtórz hasło (tworzysz nową bazę – zapisz je, nie da się go odzyskać)</label>
         <input id="pw2" type="password" autocomplete="new-password">
       </div>
+      <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--ink);margin-top:14px"><input type="checkbox" id="trustChk" style="width:auto;min-height:0"> Zapamiętaj to urządzenie na
+        <select id="trustDays" style="width:auto;min-height:36px;padding:4px 8px"><option value="7">7 dni</option><option value="30" selected>30 dni</option><option value="90">90 dni</option></select></label>
+      <p class="small mute" style="margin:4px 0 0">Na zaufanym urządzeniu aplikacja otworzy się bez hasła. Nie zaznaczaj na cudzym ani wspólnym komputerze.</p>
       <div class="row" style="margin-top:16px">
         <button class="primary" id="btnDrive" type="submit">Otwórz z Dysku Google</button>
         <button id="btnLocal" type="button">Tryb lokalny</button>
@@ -98,7 +101,7 @@ nav.tabs button{flex:1;font-size:14px}}
   <h1>Domowe Finanse</h1>
   <input id="month" type="month" aria-label="Miesiąc">
   <span id="sync" aria-live="polite"></span>
-  <button id="reauth" class="hidden">Połącz z Dyskiem</button>
+  <button id="reauth" class="hidden primary">Synchronizuj</button>
   <nav class="tabs" aria-label="Sekcje">
     <button data-v="dash" aria-current="page">Pulpit</button>
     <button data-v="tx">Transakcje</button>
@@ -296,7 +299,8 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
     <div class="panel"><h2>Bezpieczeństwo i kopia</h2>
       <div class="row"><button id="backup">Pobierz kopię (zaszyfrowaną)</button><label class="small" style="margin:0"><input type="file" id="restore" accept=".json" style="max-width:260px"></label></div>
       <label for="newPw">Zmień hasło</label><div class="row"><input id="newPw" type="password" style="flex:1" autocomplete="new-password"><button id="chPw">Zmień</button></div>
-      <div class="row" style="margin-top:14px"><button id="lockBtn" class="primary">Zablokuj</button></div></div>
+      <h3 style="margin-top:16px">Zaufane urządzenie</h3><p class="small" id="trustInfo"></p>
+      <div class="row"><button id="trustBtn"></button><button id="lockBtn" class="primary">Wyloguj</button></div></div>
   </div>
 </section>
 </main>
@@ -336,7 +340,18 @@ try { Object.assign(conf, JSON.parse(store.get('df-conf') || '{}')); } catch (e)
 const saveConf = () => store.set('df-conf', JSON.stringify(conf));
 
 // ---------- stan ----------
-let db = null, key = null, salt = null, pw = '', mode = 'local';
+let db = null, key = null, salt = null, pw = '', mode = 'local', keyCache = null;
+const b64 = u8 => btoa(String.fromCharCode(...u8));
+const setKey = (k, s) => { key = k; salt = s; keyCache = { key: k, salt: b64(s) }; };
+
+// ---------- zaufane urządzenie: klucz (nieeksportowalny) w IndexedDB tej przeglądarki ----------
+const Trust = {
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('df-trust', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async get() { try { const d = await this.open(); return await new Promise(res => { const q = d.transaction('kv').objectStore('kv').get('trust'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; } },
+  async put(v) { try { const d = await this.open(); await new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, 'trust'); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch (e) { return false; } },
+  async clear() { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
+  async save(days) { return this.put({ key, saltBytes: salt, salt: b64(salt), days, exp: Date.now() + days * 864e5, mode }); }
+};
 const ui = { view: 'dash', month: today(), scope: 'all', mode: 'cash', limit: 150 };
 
 function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), ms); }
@@ -431,9 +446,10 @@ async function flush() {
   try {
     const blob = await DF.encrypt(db, key, salt);
     store.set('df-cache', blob);
-    if (mode === 'drive') {
+    if (mode === 'drive' && !Drive.connected()) { syncState('Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); }
+    else if (mode === 'drive') {
       await Drive.save(blob, async remote => {
-        const r = await DF.decrypt(remote, pw);
+        const r = await DF.decrypt(remote, pw, keyCache);
         db = DF.merge(db, r.db); render();
         return DF.encrypt(db, key, salt);
       });
@@ -455,13 +471,13 @@ $('#cfgSave').onclick = async () => {
 };
 
 async function startWith(text, newDb) {
-  if (text) { const r = await DF.decrypt(text, pw); db = r.db; key = r.key; salt = r.salt; }
+  if (text) { const r = await DF.decrypt(text, pw); db = r.db; setKey(r.key, r.salt); }
   else if (newDb) {
-    salt = crypto.getRandomValues(new Uint8Array(16)); key = await DF.deriveKey(pw, salt); db = DF.emptyDb();
+    const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s), s); db = DF.emptyDb();
   }
   // ewentualne zmiany zrobione offline na tym urządzeniu
   const cached = store.get('df-cache');
-  if (cached && text) { try { const c = await DF.decrypt(cached, pw); db = DF.merge(db, c.db); } catch (e) {} }
+  if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); db = DF.merge(db, c.db); } catch (e) {} }
   DF.migrate(db);
 }
 
@@ -489,16 +505,49 @@ async function unlock(m) {
       else { if (!needConfirm()) return; await startWith(null, true); }
     }
     mode = m;
-    $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
-    $('#drivePanel').classList.toggle('hidden', mode !== 'drive');
-    $('#inboxName').textContent = (conf.folder || 'Finanse') + '/Wyciagi';
-    const months = Object.values(db.tx).map(DF.month).sort();
-    if (months.length && !months.includes(ui.month)) ui.month = months[months.length - 1];
-    $('#month').value = ui.month;
-    render(); persist();
+    if ($('#trustChk').checked) { if (!(await Trust.save(+$('#trustDays').value))) toast('Ta przeglądarka nie pozwala zapamiętać urządzenia'); }
+    openApp();
+    persist();
     if (mode === 'drive') scanDrive(true);
   } catch (e2) { err.textContent = e2.message; }
   finally { btn.disabled = false; btn.textContent = m === 'drive' ? 'Otwórz z Dysku Google' : 'Tryb lokalny'; }
+}
+function openApp() {
+  $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#drivePanel').classList.toggle('hidden', mode !== 'drive');
+  $('#inboxName').textContent = (conf.folder || 'Finanse') + '/Wyciagi';
+  const months = Object.values(db.tx).map(DF.month).sort();
+  if (months.length && !months.includes(ui.month)) ui.month = months[months.length - 1];
+  $('#month').value = ui.month;
+  render();
+}
+// Zaufane urządzenie: otwórz od razu z zaszyfrowanej kopii na tym urządzeniu
+async function autoUnlock() {
+  const rec = await Trust.get(), cached = store.get('df-cache');
+  if (!rec) return;
+  if (rec.exp < Date.now() || !cached) { await Trust.clear(); return; }
+  try {
+    const r = await DF.decrypt(cached, '', { key: rec.key, salt: rec.salt });
+    db = r.db; DF.migrate(db); setKey(rec.key, rec.saltBytes); mode = rec.mode || 'drive';
+    rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
+    openApp();
+    if (mode === 'drive') { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); }
+  } catch (e) { await Trust.clear(); $('#lockErr').textContent = 'Zapamiętanie wygasło – wpisz hasło.'; }
+}
+// Jedno kliknięcie: logowanie Google (zwykle tylko mignie okienko), pobranie zmian, import wyciągów
+async function connectDrive() {
+  const tp = Drive.getToken('');
+  try {
+    await tp; syncState('Łączę z Dyskiem…');
+    const remote = await Drive.open();
+    if (remote) {
+      let r;
+      try { r = await DF.decrypt(remote, pw, keyCache); }
+      catch (e) { await Trust.clear(); toast('Hasło zostało zmienione na innym urządzeniu – zaloguj się ponownie'); setTimeout(() => location.reload(), 2500); return; }
+      db = DF.merge(db, r.db);
+    }
+    $('#reauth').classList.add('hidden'); render(); await flush(); scanDrive(true);
+  } catch (e) { syncState(e.message, true); $('#reauth').classList.remove('hidden'); }
 }
 function needConfirm() {
   const w = $('#pw2Wrap');
@@ -506,8 +555,8 @@ function needConfirm() {
   if ($('#pw2').value !== pw) { $('#lockErr').textContent = 'Hasła się różnią.'; return false; }
   return true;
 }
-$('#reauth').onclick = async () => { try { await Drive.getToken(''); $('#reauth').classList.add('hidden'); persist(); toast('Połączono z Dyskiem'); } catch (e) { toast(e.message); } };
-$('#lockBtn').onclick = () => location.reload();
+$('#reauth').onclick = connectDrive;
+$('#lockBtn').onclick = async () => { await Trust.clear(); location.reload(); };
 
 // ================= IMPORT =================
 async function importBuffer(buf, name) {
@@ -895,6 +944,13 @@ function renderSet() {
   $('#rates').innerHTML = Object.keys(db.settings.rates).filter(c => c !== 'PLN').map(c => `<label style="margin:0;flex:1;min-width:110px">${c}<input data-c="${c}" type="number" step="0.0001" value="${db.settings.rates[c]}"></label>`).join('');
   $$('#rates input').forEach(i => i.onchange = () => { db.settings.rates[i.dataset.c] = parseFloat(i.value) || 0; db.settings.ratesAuto = false; db.settings.upd = Date.now(); persist(); });
   $('#setClient').value = conf.clientId; $('#setFolder').value = conf.folder; $('#setAfter').value = conf.after;
+  renderTrust();
+}
+async function renderTrust() {
+  const rec = await Trust.get();
+  $('#trustInfo').textContent = rec ? `To urządzenie jest zaufane do ${new Date(rec.exp).toLocaleDateString('pl-PL')} (termin przedłuża się przy każdym otwarciu). Aplikacja otwiera się tu bez hasła.` : 'To urządzenie nie jest zapamiętane – przy każdym otwarciu wpisujesz hasło.';
+  $('#trustBtn').textContent = rec ? 'Zapomnij to urządzenie' : 'Zaufaj temu urządzeniu (30 dni)';
+  $('#trustBtn').onclick = async () => { if (rec) { await Trust.clear(); toast('Zapomniano urządzenie'); } else if (await Trust.save(30)) toast('Zapamiętano urządzenie na 30 dni'); else toast('Ta przeglądarka nie pozwala zapamiętać urządzenia'); renderTrust(); };
 }
 $('#addCat').onclick = () => {
   const n = $('#newCat').value.trim(); if (!n) return;
@@ -938,10 +994,12 @@ $('#restore').onchange = async e => {
 };
 $('#chPw').onclick = async () => {
   const n = $('#newPw').value; if (n.length < 8) { toast('Hasło powinno mieć co najmniej 8 znaków'); return; }
-  pw = n; salt = crypto.getRandomValues(new Uint8Array(16)); key = await DF.deriveKey(pw, salt); $('#newPw').value = '';
+  pw = n; const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s), s); $('#newPw').value = '';
+  const tr = await Trust.get(); if (tr) await Trust.save(tr.days || 30);
   await flush(); toast('Hasło zmienione. Na innych urządzeniach otwórz aplikację nowym hasłem.');
 };
 
+autoUnlock();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
