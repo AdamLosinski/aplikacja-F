@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domowe Finanse</title>
+<meta name="description" content="Prywatna aplikacja do domowych i firmowych finansów: import wyciągów Erste i Revolut, kategorie, raporty, dane zaszyfrowane na Dysku Google.">
+<meta name="theme-color" content="#171513">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: rzeczowy, spokojny – jak dobrze prowadzona księga domowa
+   IDEA: ruled ledger / planning office – liczby w liniowanych tabelach, werdykt na marginesie
+   PICTURE: duże kwoty miesiąca + linijkowe paski kategorii + 12 miesięcy w słupkach
+   COLOUR/TYPE: kamień #e7e4df, czerń, cegła #c8371e jako akcent; noc #171513. Schibsted Grotesk.
+   LAYOUT: pasek u góry, na telefonie nawigacja na dole; jedna kolumna < 700px */
+:root{color-scheme:light dark;
+--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#221f1c);--ink:light-dark(#141210,#f1ede7);--mute:light-dark(#5e5850,#a49d93);
+--rule:light-dark(#d4cfc7,#38332e);--accent:light-dark(#c8371e,#ec6a4f);--inc:light-dark(#257de0,#338ced);--exp:light-dark(#f47230,#e76624);
+--ok:light-dark(#00703a,#3fbf7a);--soft:light-dark(#f4f2ee,#2a2622)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--ink);background:var(--panel);border-radius:8px;padding:10px 16px;min-height:44px}
+button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}
+button.link{border:0;background:none;padding:6px 4px;min-height:0;text-decoration:underline;color:var(--mute)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+input,select{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:10px 12px;min-height:44px;font-size:16px;width:100%}
+label{display:block;font-size:14px;color:var(--mute);margin:12px 0 4px}
+h1,h2,h3{line-height:1.1;margin:0;text-wrap:balance}
+h2{font-size:22px;margin-bottom:12px}h3{font-size:17px;margin-bottom:8px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.mute{color:var(--mute)}.small{font-size:14px}.neg{color:var(--ink)}.pos{color:var(--ok)}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:20px}
+.hidden{display:none!important}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ============ EKRAN BLOKADY ============ -->
+<style>
+#lock{min-height:100vh;display:grid;place-items:center;padding:24px}
+#lock .panel{width:min(440px,100%);padding:28px}
+#lock h1{font-size:36px;margin-bottom:6px}
+.err{color:var(--accent);font-size:14px;min-height:20px;margin-top:10px}
+.mark{width:56px;height:56px;margin-bottom:18px}
+</style>
+<section id="lock">
+  <div class="panel">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#171513"/><path d="M14 46h36M14 38h36M14 30h36" stroke="#5e5850" stroke-width="3"/><rect x="16" y="20" width="7" height="26" fill="#f1ede7"/><rect x="28.5" y="12" width="7" height="34" fill="#ec6a4f"/><rect x="41" y="26" width="7" height="20" fill="#f1ede7"/></svg>
+    <h1>Domowe Finanse</h1>
+    <p class="mute" id="lockInfo">Twoje dane są zaszyfrowane hasłem. Bez hasła nikt ich nie odczyta, także Google.</p>
+    <form id="lockForm" autocomplete="off">
+      <label for="pw">Hasło do danych</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <div id="pw2Wrap" class="hidden">
+        <label for="pw2">Powtórz hasło (tworzysz nową bazę – zapisz je, nie da się go odzyskać)</label>
+        <input id="pw2" type="password" autocomplete="new-password">
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button class="primary" id="btnDrive" type="submit">Otwórz z Dysku Google</button>
+        <button id="btnLocal" type="button">Tryb lokalny</button>
+      </div>
+      <div class="err" id="lockErr" role="alert"></div>
+    </form>
+    <details id="cfgBox" style="margin-top:8px">
+      <summary class="small mute" style="cursor:pointer;padding:8px 0">Połączenie z Google (jednorazowa konfiguracja)</summary>
+      <label for="cfgClient">Identyfikator klienta OAuth (Client ID)</label>
+      <input id="cfgClient" placeholder="123…apps.googleusercontent.com" spellcheck="false">
+      <p class="small mute">Adres tej aplikacji do wpisania w Google Cloud („Authorized JavaScript origins”):<br><code id="originTxt"></code></p>
+      <button id="cfgSave" type="button">Zapisz</button>
+    </details>
+  </div>
+</section>
+
+<!-- ============ APLIKACJA ============ -->
+<style>
+header.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--rule);padding:10px max(4vw,14px);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header.top h1{font-size:20px;margin-right:auto}
+#month{width:auto;min-height:40px;padding:6px 10px}
+#sync{font-size:13px;color:var(--mute);white-space:nowrap}
+#sync.bad{color:var(--accent)}
+nav.tabs{display:flex;gap:4px}
+nav.tabs button{border:0;background:none;border-radius:8px;padding:8px 12px;min-height:40px;color:var(--mute)}
+nav.tabs button[aria-current=page]{background:var(--ink);color:var(--bg);font-weight:700}
+main{padding:20px max(4vw,14px) 100px;max-width:1240px;margin:0 auto}
+@media(max-width:700px){nav.tabs{position:fixed;bottom:0;left:0;right:0;background:var(--panel);border-top:1px solid var(--rule);padding:6px 6px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;z-index:6}
+nav.tabs button{flex:1;font-size:14px}}
+</style>
+<div id="app" class="hidden">
+<header class="top">
+  <h1>Domowe Finanse</h1>
+  <input id="month" type="month" aria-label="Miesiąc">
+  <span id="sync" aria-live="polite"></span>
+  <button id="reauth" class="hidden">Połącz z Dyskiem</button>
+  <nav class="tabs" aria-label="Sekcje">
+    <button data-v="dash" aria-current="page">Pulpit</button>
+    <button data-v="tx">Transakcje</button>
+    <button data-v="imp">Import</button>
+    <button data-v="set">Ustawienia</button>
+  </nav>
+</header>
+<main>
+
+<!-- PULPIT -->
+<style>
+.scopes{display:inline-flex;border:1px solid var(--rule);border-radius:10px;overflow:hidden;margin-bottom:16px}
+.scopes button{border:0;border-radius:0;min-height:40px;padding:6px 14px;background:var(--panel)}
+.scopes button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
+.kpi{background:var(--panel);padding:16px 18px}
+.kpi .l{font-size:14px;color:var(--mute)}
+.kpi .v{font-size:clamp(24px,3.4vw,40px);font-weight:700;line-height:1.1;margin:4px 0;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .d{font-size:13px;color:var(--mute)}
+.kpi.hero .v{color:var(--accent)}
+@media(max-width:700px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.grid2{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;margin-top:18px}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.bars{display:grid;gap:2px}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:8px 6px;border-bottom:1px solid var(--rule);background:none;border-left:0;border-right:0;border-top:0;border-radius:0;text-align:left;min-height:0;width:100%}
+.bar:hover{background:var(--soft)}
+.bar .track{grid-column:1/-1;height:8px;background:var(--soft);border-radius:4px;overflow:hidden}
+.bar .fill{height:100%;background:var(--exp);border-radius:0 4px 4px 0}
+.bar .meta{font-size:13px;color:var(--mute)}
+.fig{position:relative;min-height:280px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:16px;font-size:14px;color:var(--mute);margin-bottom:8px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.verdict{border-left:3px solid var(--accent);padding:4px 0 4px 14px;margin:18px 0 0;font-size:17px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 10px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-110%)}
+</style>
+<section id="v-dash">
+  <div class="scopes" role="group" aria-label="Zakres">
+    <button data-s="all" aria-pressed="true">Wszystko</button><button data-s="prywatne" aria-pressed="false">Prywatne</button><button data-s="firma" aria-pressed="false">Firma</button>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <p class="verdict" id="verdict"></p>
+  <div class="grid2">
+    <div class="panel"><h2 id="catTitle">Wydatki według kategorii</h2><div class="bars" id="catBars"></div></div>
+    <div class="panel"><h2>Ostatnie 12 miesięcy</h2>
+      <div class="legend"><span><i style="background:var(--inc)"></i>Wpływy</span><span><i style="background:var(--exp)"></i>Wydatki</span></div>
+      <div class="fig" id="trendFig"><svg id="trend" role="img" aria-label="Wpływy i wydatki w ostatnich 12 miesiącach"></svg></div>
+      <details style="margin-top:8px"><summary class="small mute" style="cursor:pointer">Tabela</summary><div id="trendTable" class="scroll"></div></details>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:18px" id="firmPanel"></div>
+</section>
+
+<!-- TRANSAKCJE -->
+<style>
+.filters{display:grid;grid-template-columns:2fr repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+@media(max-width:800px){.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.filters .wide{grid-column:1/-1}}
+.txl{background:var(--panel);border:1px solid var(--rule);border-radius:12px}
+.tx{display:grid;grid-template-columns:86px minmax(0,1fr) 190px 52px 120px;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--rule)}
+.tx:last-child{border-bottom:0}
+.tx .who{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tx .what{font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tx select{min-height:38px;padding:6px 8px;font-size:14px}
+.tx .sc{min-height:38px;padding:4px;font-size:13px;border-color:var(--rule)}
+.tx .sc.f{background:var(--ink);color:var(--bg)}
+.tx .a{font-weight:700}
+.tx.tr{opacity:.6}
+.chip{font-size:12px;border:1px solid var(--rule);border-radius:99px;padding:0 7px;margin-left:6px;color:var(--mute)}
+@media(max-width:700px){.tx{grid-template-columns:minmax(0,1fr) 52px;grid-template-areas:"d a" "w w" "c s";gap:4px 10px;padding:10px 12px}.tx .a{text-align:right}
+.tx .dt{grid-area:d;font-size:13px}.tx .wh{grid-area:w}.tx .a{grid-area:a}.tx select{grid-area:c}.tx .sc{grid-area:s}}
+.sum{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:0 0 10px}
+</style>
+<section id="v-tx" class="hidden">
+  <div class="filters">
+    <input id="fQ" class="wide" type="search" placeholder="Szukaj: sklep, osoba, tytuł…" aria-label="Szukaj">
+    <select id="fCat" aria-label="Kategoria"></select>
+    <select id="fScope" aria-label="Zakres"><option value="">Prywatne i firma</option><option value="prywatne">Prywatne</option><option value="firma">Firma</option></select>
+    <select id="fAcc" aria-label="Konto"></select>
+  </div>
+  <div class="row small" style="margin-bottom:10px">
+    <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fAll" style="width:auto;min-height:0"> wszystkie miesiące</label>
+    <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fOther" style="width:auto;min-height:0"> tylko „Inne” do przejrzenia</label>
+  </div>
+  <p class="sum" id="txSum"></p>
+  <div class="txl" id="txList"></div>
+  <div style="text-align:center;margin-top:12px"><button id="more" class="hidden">Pokaż więcej</button></div>
+</section>
+
+<!-- IMPORT -->
+<style>
+.drop{border:2px dashed var(--rule);border-radius:12px;padding:28px;text-align:center;background:var(--panel)}
+.drop.on{border-color:var(--accent)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:500}
+.scroll{overflow-x:auto}
+ol li{margin-bottom:6px}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+<section id="v-imp" class="hidden">
+  <div class="grid2" style="margin-top:0">
+    <div>
+      <div class="panel" id="drivePanel" style="margin-bottom:18px">
+        <h2>Folder na Dysku</h2>
+        <p class="mute">Wrzucaj wyciągi CSV do folderu <b id="inboxName">Finanse/Wyciagi</b>. Aplikacja sprawdza go przy każdym otwarciu.</p>
+        <button class="primary" id="scan">Sprawdź folder teraz</button>
+      </div>
+      <div class="drop" id="drop">
+        <h3>Wczytaj plik z tego urządzenia</h3>
+        <p class="mute small">Przeciągnij pliki CSV tutaj albo wybierz je z dysku.</p>
+        <input type="file" id="file" accept=".csv,text/csv" multiple style="max-width:320px;margin:0 auto">
+      </div>
+      <div id="impResult" style="margin-top:14px" aria-live="polite"></div>
+    </div>
+    <div class="panel">
+      <h2>Jak pobrać wyciąg</h2>
+      <h3>Erste</h3>
+      <ol class="small"><li>Zaloguj się do bankowości internetowej (w aplikacji mobilnej eksport CSV nie jest dostępny).</li><li>Historia → wybierz okres → <b>Pobierz → CSV</b>.</li><li>Zapisz plik w folderze <b>Wyciagi</b> na Dysku.</li></ol>
+      <h3>Revolut</h3>
+      <ol class="small"><li>W aplikacji: konto → <b>…</b> → Wyciąg → format <b>Excel/CSV</b>, wybierz zakres dat.</li><li>„Udostępnij” → Dysk Google → folder <b>Wyciagi</b>.</li></ol>
+      <p class="small mute">Ten sam okres możesz wczytać kilka razy – duplikaty są pomijane.</p>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:18px"><h2>Historia importów</h2><div class="scroll" id="impLog"></div></div>
+</section>
+
+<!-- USTAWIENIA -->
+<style>
+.sets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:900px){.sets{grid-template-columns:minmax(0,1fr)}}
+.sets td input,.sets td select{min-height:38px;padding:6px 8px}
+</style>
+<section id="v-set" class="hidden">
+  <div class="sets">
+    <div class="panel"><h2>Konta</h2><p class="small mute">Oznacz konto firmowe – jego transakcje trafią do zakresu „Firma”.</p><div class="scroll" id="accTbl"></div></div>
+    <div class="panel"><h2>Reguły kategorii</h2><p class="small mute">Powstają, gdy zmieniasz kategorię i wybierasz „zastosuj do podobnych”.</p><div class="scroll" id="ruleTbl"></div>
+      <div class="row" style="margin-top:12px"><button id="recat">Przelicz kategorie</button></div></div>
+    <div class="panel"><h2>Ryczałt i firma</h2>
+      <label for="ryc">Stawka ryczałtu (%)</label><input id="ryc" type="number" step="0.5" min="0" max="17">
+      <p class="small mute">Na ryczałcie podatek liczy się od przychodu – koszty go nie obniżają. Kwota w pulpicie to szacunek bez składki zdrowotnej i ZUS.</p>
+      <label for="owners">Twoje imię i nazwisko (rozpoznawanie przelewów własnych)</label><input id="owners" placeholder="np. Jan Kowalski">
+      <label for="ownIb">Numery Twoich innych rachunków (po jednym w linii)</label>
+      <textarea id="ownIb" rows="3" style="width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;background:var(--panel);font:14px/1.4 inherit;color:inherit"></textarea>
+      <button id="saveMisc" style="margin-top:10px">Zapisz</button></div>
+    <div class="panel"><h2>Kategorie i kursy walut</h2>
+      <div class="row"><input id="newCat" placeholder="Nowa kategoria" style="flex:2"><select id="newKind" style="flex:1"><option value="exp">wydatek</option><option value="inc">wpływ</option><option value="sav">oszczędności</option></select><button id="addCat">Dodaj</button></div>
+      <label>Kursy do przeliczenia na PLN</label><div id="rates" class="row"></div>
+      <p class="small mute">Kurs EUR uzupełnia się sam z wymian walut w wyciągu z Revoluta. Możesz wpisać własny.</p></div>
+    <div class="panel"><h2>Dysk Google</h2>
+      <label for="setClient">Client ID</label><input id="setClient" spellcheck="false">
+      <label for="setFolder">Folder główny</label><input id="setFolder">
+      <label for="setAfter">Plik po imporcie</label><select id="setAfter"><option value="move">przenieś do „Zaimportowane”</option><option value="trash">przenieś do kosza Dysku</option></select>
+      <p class="small mute">Adres aplikacji (dla Google Cloud): <code id="originTxt2"></code></p>
+      <button id="saveDrive">Zapisz</button></div>
+    <div class="panel"><h2>Bezpieczeństwo i kopia</h2>
+      <div class="row"><button id="backup">Pobierz kopię (zaszyfrowaną)</button><label class="small" style="margin:0"><input type="file" id="restore" accept=".json" style="max-width:260px"></label></div>
+      <label for="newPw">Zmień hasło</label><div class="row"><input id="newPw" type="password" style="flex:1" autocomplete="new-password"><button id="chPw">Zmień</button></div>
+      <div class="row" style="margin-top:14px"><button id="lockBtn" class="primary">Zablokuj</button></div></div>
+  </div>
+</section>
+</main>
+</div>
+
+<!-- okno: zastosuj do podobnych -->
+<style>
+#sheet{position:fixed;inset:auto 0 0 0;z-index:20;display:flex;justify-content:center;padding:12px}
+#sheet .panel{width:min(560px,100%);box-shadow:0 10px 40px rgba(0,0,0,.25)}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;font-size:14px;max-width:90vw}
+</style>
+<div id="sheet" class="hidden" role="dialog" aria-modal="false" aria-labelledby="sheetT"><div class="panel">
+  <h3 id="sheetT">Zapamiętać tę kategorię?</h3><p id="sheetP" class="small"></p>
+  <div class="row"><button class="primary" id="sheetYes">Zastosuj do podobnych</button><button id="sheetNo">Tylko ta transakcja</button></div>
+</div></div>
+<div id="toast" class="hidden" role="status"></div>
+
+<script src="core.js"></script>
+<script>
+{
+'use strict';
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const zl0 = new Intl.NumberFormat('pl-PL', { style: 'currency', currency: 'PLN', maximumFractionDigits: 0 });
+const money = (v, cur) => new Intl.NumberFormat('pl-PL', { style: 'currency', currency: cur || 'PLN' }).format(v);
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const MONTHS = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+const mLabel = m => MONTHS[+m.slice(5) - 1] + ' ' + m.slice(2, 4);
+const prevM = (m, k = 1) => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 1 - k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+
+// ---------- konfiguracja (niezaszyfrowana, tylko na tym urządzeniu) ----------
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+let conf = { clientId: '', folder: 'Finanse', after: 'move' };
+try { Object.assign(conf, JSON.parse(store.get('df-conf') || '{}')); } catch (e) {}
+const saveConf = () => store.set('df-conf', JSON.stringify(conf));
+
+// ---------- stan ----------
+let db = null, key = null, salt = null, pw = '', mode = 'local';
+const ui = { view: 'dash', month: today(), scope: 'all', limit: 150 };
+
+function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), ms); }
+function syncState(txt, bad) { const s = $('#sync'); s.textContent = txt; s.classList.toggle('bad', !!bad); }
+
+// ================= DYSK GOOGLE =================
+const Drive = (() => {
+  const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
+  let token = null, client = null, ids = {}, fileId = null, version = null;
+  function loadGis() {
+    return new Promise((res, rej) => {
+      if (window.google && google.accounts && google.accounts.oauth2) return res();
+      const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      s.onload = () => res(); s.onerror = () => rej(new Error('Nie udało się wczytać logowania Google (brak internetu?)'));
+      document.head.appendChild(s);
+    });
+  }
+  async function init() {
+    if (!conf.clientId) return false;
+    await loadGis();
+    client = google.accounts.oauth2.initTokenClient({ client_id: conf.clientId, scope: 'https://www.googleapis.com/auth/drive', callback: () => {} });
+    return true;
+  }
+  function getToken(prompt) { // wywołać bezpośrednio z kliknięcia
+    return new Promise((res, rej) => {
+      if (!client) return rej(new Error('Najpierw wpisz Client ID w „Połączenie z Google”.'));
+      client.callback = r => { if (r.error) rej(new Error('Google: ' + (r.error_description || r.error))); else { token = r.access_token; res(); } };
+      client.error_callback = e => rej(new Error(e.type === 'popup_closed' ? 'Zamknięto okno logowania Google.' : 'Logowanie Google nie powiodło się (' + e.type + ').'));
+      client.requestAccessToken({ prompt: prompt ?? '' });
+    });
+  }
+  async function g(url, opt = {}, as = 'json') {
+    const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } });
+    if (r.status === 401) { token = null; $('#reauth').classList.remove('hidden'); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
+    if (!r.ok) throw new Error('Dysk Google: błąd ' + r.status + ' ' + (await r.text()).slice(0, 160));
+    return as === 'json' ? r.json() : as === 'buf' ? r.arrayBuffer() : r.text();
+  }
+  const qs = s => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  async function find(q, fields = 'files(id,name,mimeType,version,size)') {
+    return (await g(API + '/files?pageSize=200&spaces=drive&fields=' + encodeURIComponent(fields) + '&q=' + encodeURIComponent(q))).files || [];
+  }
+  async function folder(name, parent) {
+    const f = await find(`name='${qs(name)}' and '${parent}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    if (f[0]) return f[0].id;
+    return (await g(API + '/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }) })).id;
+  }
+  async function open() {
+    ids.root = await folder(conf.folder || 'Finanse', 'root');
+    ids.inbox = await folder('Wyciagi', ids.root);
+    ids.done = await folder('Zaimportowane', ids.inbox);
+    const f = (await find(`name='dane.json' and '${ids.root}' in parents and trashed=false`))[0];
+    if (!f) { fileId = null; return null; }
+    fileId = f.id; version = f.version;
+    return g(API + '/files/' + f.id + '?alt=media', {}, 'text');
+  }
+  async function save(content, onConflict) {
+    if (!token) throw new Error('Brak połączenia z Dyskiem');
+    if (!fileId) {
+      const b = 'df' + Math.random().toString(36).slice(2);
+      const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: 'dane.json', parents: [ids.root], mimeType: 'application/json' })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${b}--`;
+      const r = await g(UP + '/files?uploadType=multipart&fields=id,version', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+      fileId = r.id; version = r.version; return;
+    }
+    const meta = await g(API + '/files/' + fileId + '?fields=version');
+    if (version && meta.version !== version) { // ktoś zapisał z innego urządzenia
+      const remote = await g(API + '/files/' + fileId + '?alt=media', {}, 'text');
+      content = await onConflict(remote);
+    }
+    const r = await g(UP + '/files/' + fileId + '?uploadType=media&fields=id,version', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: content });
+    version = r.version;
+  }
+  async function inbox() {
+    return find(`'${ids.inbox}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+  }
+  async function readFile(f) {
+    if (f.mimeType === 'application/vnd.google-apps.spreadsheet') return g(API + '/files/' + f.id + '/export?mimeType=text%2Fcsv', {}, 'buf');
+    return g(API + '/files/' + f.id + '?alt=media', {}, 'buf');
+  }
+  async function done(f) {
+    if (conf.after === 'trash') return g(API + '/files/' + f.id + '?fields=id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
+    return g(API + '/files/' + f.id + '?fields=id&addParents=' + ids.done + '&removeParents=' + ids.inbox, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  }
+  return { init, getToken, open, save, inbox, readFile, done, connected: () => !!token };
+})();
+
+// ================= ZAPIS =================
+let saveTimer = null, saving = false, again = false;
+function persist() { clearTimeout(saveTimer); syncState('Zapisywanie…'); saveTimer = setTimeout(flush, 1000); }
+async function flush() {
+  if (saving) { again = true; return; }
+  saving = true;
+  try {
+    const blob = await DF.encrypt(db, key, salt);
+    store.set('df-cache', blob);
+    if (mode === 'drive') {
+      await Drive.save(blob, async remote => {
+        const r = await DF.decrypt(remote, pw);
+        db = DF.merge(db, r.db); render();
+        return DF.encrypt(db, key, salt);
+      });
+      syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
+    } else syncState('Zapisano na tym urządzeniu');
+  } catch (e) { syncState('Nie zapisano – ' + e.message, true); }
+  saving = false;
+  if (again) { again = false; flush(); }
+}
+
+// ================= ODBLOKOWANIE =================
+$('#originTxt').textContent = $('#originTxt2').textContent = location.origin;
+$('#cfgClient').value = conf.clientId;
+if (!conf.clientId) $('#cfgBox').open = true;
+Drive.init().catch(e => { $('#lockErr').textContent = e.message; });
+$('#cfgSave').onclick = async () => {
+  conf.clientId = $('#cfgClient').value.trim(); saveConf();
+  try { await Drive.init(); $('#lockErr').textContent = ''; toast('Zapisano. Teraz wpisz hasło i otwórz z Dysku.'); } catch (e) { $('#lockErr').textContent = e.message; }
+};
+
+async function startWith(text, newDb) {
+  if (text) { const r = await DF.decrypt(text, pw); db = r.db; key = r.key; salt = r.salt; }
+  else if (newDb) {
+    salt = crypto.getRandomValues(new Uint8Array(16)); key = await DF.deriveKey(pw, salt); db = DF.emptyDb();
+  }
+  // ewentualne zmiany zrobione offline na tym urządzeniu
+  const cached = store.get('df-cache');
+  if (cached && text) { try { const c = await DF.decrypt(cached, pw); db = DF.merge(db, c.db); } catch (e) {} }
+  db.categories = db.categories || DF.DEFAULT_CATS.map(c => ({ ...c }));
+}
+
+$('#lockForm').onsubmit = async e => { e.preventDefault(); await unlock('drive'); };
+$('#btnLocal').onclick = () => unlock('local');
+
+async function unlock(m) {
+  const err = $('#lockErr'); err.textContent = '';
+  pw = $('#pw').value; if (!pw) { err.textContent = 'Wpisz hasło.'; return; }
+  const tokenP = m === 'drive' ? Drive.getToken() : null; // musi być w tym samym kliknięciu
+  const btn = m === 'drive' ? $('#btnDrive') : $('#btnLocal'); btn.disabled = true; btn.textContent = 'Otwieram…';
+  try {
+    if (m === 'drive') {
+      await tokenP;
+      const remote = await Drive.open();
+      if (remote) await startWith(remote);
+      else {
+        const cached = store.get('df-cache');
+        if (cached) await startWith(cached);
+        else { if (!needConfirm()) return; await startWith(null, true); }
+      }
+    } else {
+      const cached = store.get('df-cache');
+      if (cached) await startWith(cached);
+      else { if (!needConfirm()) return; await startWith(null, true); }
+    }
+    mode = m;
+    $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
+    $('#drivePanel').classList.toggle('hidden', mode !== 'drive');
+    $('#inboxName').textContent = (conf.folder || 'Finanse') + '/Wyciagi';
+    const months = Object.values(db.tx).map(DF.month).sort();
+    if (months.length && !months.includes(ui.month)) ui.month = months[months.length - 1];
+    $('#month').value = ui.month;
+    render(); persist();
+    if (mode === 'drive') scanDrive(true);
+  } catch (e2) { err.textContent = e2.message; }
+  finally { btn.disabled = false; btn.textContent = m === 'drive' ? 'Otwórz z Dysku Google' : 'Tryb lokalny'; }
+}
+function needConfirm() {
+  const w = $('#pw2Wrap');
+  if (w.classList.contains('hidden')) { w.classList.remove('hidden'); $('#lockErr').textContent = 'Nie znaleziono danych – tworzysz nową bazę. Powtórz hasło i kliknij jeszcze raz.'; $('#pw2').focus(); return false; }
+  if ($('#pw2').value !== pw) { $('#lockErr').textContent = 'Hasła się różnią.'; return false; }
+  return true;
+}
+$('#reauth').onclick = async () => { try { await Drive.getToken(''); $('#reauth').classList.add('hidden'); persist(); toast('Połączono z Dyskiem'); } catch (e) { toast(e.message); } };
+$('#lockBtn').onclick = () => location.reload();
+
+// ================= IMPORT =================
+async function importBuffer(buf, name) {
+  const p = DF.parseFile(DF.decode(buf), name);
+  return DF.importParsed(db, p, name);
+}
+function showResults(res) {
+  $('#impResult').innerHTML = res.map(r => `<div class="panel small" style="margin-bottom:8px">${r.error ? '<b style="color:var(--accent)">Błąd:</b> ' + esc(r.error) :
+    `<b>${esc(r.file)}</b> – ${esc(r.bank === 'erste' ? 'Erste' : 'Revolut')} (${esc(r.acc)}): <b>${r.added}</b> nowych, ${r.dup} już było`}</div>`).join('');
+}
+async function scanDrive(silent) {
+  if (mode !== 'drive' || !Drive.connected()) return;
+  try {
+    syncState('Sprawdzam folder Wyciagi…');
+    const files = await Drive.inbox(); const res = [];
+    for (const f of files) {
+      try {
+        const r = await importBuffer(await Drive.readFile(f), f.name);
+        db.importedFiles[f.id] = f.name; res.push({ file: f.name, ...r });
+        await Drive.done(f);
+      } catch (e) { res.push({ file: f.name, error: f.name + ': ' + e.message }); }
+    }
+    if (res.length) { showResults(res); const n = res.reduce((a, r) => a + (r.added || 0), 0); toast(`Zaimportowano ${n} nowych transakcji z ${res.length} plików`); render(); persist(); }
+    else { if (!silent) toast('Brak nowych plików w folderze Wyciagi'); syncState('Folder sprawdzony'); }
+  } catch (e) { syncState(e.message, true); }
+}
+$('#scan').onclick = () => scanDrive(false);
+async function importFiles(list) {
+  const res = [];
+  for (const f of list) { try { res.push({ file: f.name, ...(await importBuffer(await f.arrayBuffer(), f.name)) }); } catch (e) { res.push({ error: e.message }); } }
+  showResults(res); render(); persist();
+}
+$('#file').onchange = e => importFiles([...e.target.files]);
+const drop = $('#drop');
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); };
+drop.ondragleave = () => drop.classList.remove('on');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); importFiles([...e.dataTransfer.files]); };
+
+// ================= WIDOKI =================
+function show(v) {
+  ui.view = v;
+  for (const b of $$('nav.tabs button')) b.setAttribute('aria-current', b.dataset.v === v ? 'page' : 'false');
+  for (const s of ['dash', 'tx', 'imp', 'set']) $('#v-' + s).classList.toggle('hidden', s !== v);
+  render(); window.scrollTo(0, 0);
+}
+$$('nav.tabs button').forEach(b => b.onclick = () => show(b.dataset.v));
+$('#month').onchange = e => { ui.month = e.target.value || today(); ui.limit = 150; render(); };
+$$('.scopes button').forEach(b => b.onclick = () => { ui.scope = b.dataset.s; $$('.scopes button').forEach(x => x.setAttribute('aria-pressed', x === b)); render(); });
+
+const allTx = () => Object.values(db.tx);
+const inScope = t => ui.scope === 'all' || t.scope === ui.scope;
+function render() {
+  if (!db) return;
+  if (ui.view === 'dash') renderDash(); else if (ui.view === 'tx') renderTx(); else if (ui.view === 'imp') renderImp(); else renderSet();
+}
+
+// ---------- PULPIT ----------
+function renderDash() {
+  const all = allTx().filter(inScope);
+  const byM = m => all.filter(t => DF.month(t) === m);
+  const cur = DF.summary(db, byM(ui.month)), prev = DF.summary(db, byM(prevM(ui.month)));
+  const delta = (a, b) => b ? ((a - b) / Math.abs(b) * 100) : null;
+  const d = (a, b, goodUp) => { const x = delta(a, b); if (x === null || !isFinite(x)) return 'brak danych z poprzedniego miesiąca'; return (x >= 0 ? '▲ ' : '▼ ') + Math.abs(x).toFixed(0) + '% vs ' + mLabel(prevM(ui.month)); };
+  $('#kpis').innerHTML = [
+    ['Wpływy', cur.inc, d(cur.inc, prev.inc)], ['Wydatki', cur.exp, d(cur.exp, prev.exp)],
+    ['Odłożone i zainwestowane', cur.sav, d(cur.sav, prev.sav)], ['Zostało', cur.left, 'wpływy − wydatki − odłożone', 'hero']
+  ].map(([l, v, dd, cls]) => `<div class="kpi ${cls || ''}"><div class="l">${l}</div><div class="v">${zl0.format(v)}</div><div class="d">${esc(dd)}</div></div>`).join('');
+  // werdykt
+  const cats = Object.entries(cur.cats).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]);
+  const avg3 = c => { let s = 0; for (let k = 1; k <= 3; k++) s += DF.summary(db, byM(prevM(ui.month, k))).cats[c] || 0; return s / 3; };
+  let verdict = '';
+  if (!all.length) verdict = 'Brak transakcji. Zacznij od zakładki Import.';
+  else if (!cur.inc && !cur.exp) verdict = `W ${mLabel(ui.month)} nie ma jeszcze transakcji.`;
+  else {
+    const jump = cats.map(([c, v]) => [c, v, avg3(c)]).filter(([, v, a]) => a > 50 && v > a * 1.3).sort((a, b) => (b[1] - b[2]) - (a[1] - a[2]))[0];
+    const rate = cur.inc > 0 ? Math.round(cur.sav / cur.inc * 100) : null;
+    verdict = (cur.left >= 0 ? `Miesiąc na plusie: zostało ${zl0.format(cur.left)}.` : `Miesiąc na minusie: brakuje ${zl0.format(-cur.left)}.`) +
+      (rate !== null ? ` Odłożono ${rate}% wpływów.` : '') +
+      (jump ? ` Największy wzrost: ${jump[0]} – ${zl0.format(jump[1])} wobec średnio ${zl0.format(jump[2])} w 3 poprzednich miesiącach.` : '');
+  }
+  $('#verdict').textContent = verdict;
+  // kategorie
+  const max = cats.length ? cats[0][1] : 1;
+  $('#catTitle').textContent = 'Wydatki według kategorii – ' + mLabel(ui.month);
+  $('#catBars').innerHTML = cats.length ? cats.map(([c, v]) => {
+    const a = avg3(c);
+    return `<button class="bar" data-cat="${esc(c)}"><span>${esc(c)}</span><span class="num"><b>${zl0.format(v)}</b></span>
+      <span class="track"><span class="fill" style="display:block;width:${(v / max * 100).toFixed(1)}%"></span></span>
+      <span class="meta">${(v / cur.exp * 100).toFixed(0)}% wydatków${a > 0 ? ' · śr. 3 mies. ' + zl0.format(a) : ''}</span></button>`;
+  }).join('') : '<p class="mute">Brak wydatków w tym miesiącu.</p>';
+  $$('#catBars .bar').forEach(b => b.onclick = () => { $('#fCat').value = b.dataset.cat; $('#fAll').checked = false; show('tx'); });
+  // trend
+  const ms = []; for (let k = 11; k >= 0; k--) ms.push(prevM(ui.month, k));
+  const ser = ms.map(m => { const s = DF.summary(db, byM(m)); return { m, inc: Math.max(0, s.inc), exp: Math.max(0, s.exp) }; });
+  drawTrend.ser = ser; drawTrend();
+  $('#trendTable').innerHTML = `<table><thead><tr><th>Miesiąc</th><th class="num">Wpływy</th><th class="num">Wydatki</th></tr></thead><tbody>${ser.map(s => `<tr><td>${mLabel(s.m)}</td><td class="num">${zl0.format(s.inc)}</td><td class="num">${zl0.format(s.exp)}</td></tr>`).join('')}</tbody></table>`;
+  // firma
+  const firm = allTx().filter(t => t.scope === 'firma' && DF.month(t) === ui.month);
+  const yr = allTx().filter(t => t.scope === 'firma' && t.date.slice(0, 4) === ui.month.slice(0, 4) && t.date.slice(0, 7) <= ui.month);
+  const fs = DF.summary(db, firm), ys = DF.summary(db, yr), rate = (db.settings.ryczalt || 0) / 100;
+  const firmInc = firm.filter(t => t.cat === 'Przychód firmy').reduce((a, t) => a + DF.pln(db, t), 0);
+  const yInc = yr.filter(t => t.cat === 'Przychód firmy').reduce((a, t) => a + DF.pln(db, t), 0);
+  $('#firmPanel').innerHTML = `<h2>Firma (ryczałt ${esc(db.settings.ryczalt)}%) – ${mLabel(ui.month)}</h2>` + (firm.length || yr.length ?
+    `<div class="scroll"><table><thead><tr><th></th><th class="num">${mLabel(ui.month)}</th><th class="num">Od początku roku</th></tr></thead><tbody>
+    <tr><td>Przychód firmy</td><td class="num">${zl0.format(firmInc)}</td><td class="num">${zl0.format(yInc)}</td></tr>
+    <tr><td>Koszty firmy</td><td class="num">${zl0.format(fs.exp)}</td><td class="num">${zl0.format(ys.exp)}</td></tr>
+    <tr><td>Zysk przed podatkiem</td><td class="num">${zl0.format(firmInc - fs.exp)}</td><td class="num">${zl0.format(yInc - ys.exp)}</td></tr>
+    <tr><td>Ryczałt – szacunek (przychód × stawka)</td><td class="num"><b>${zl0.format(firmInc * rate)}</b></td><td class="num"><b>${zl0.format(yInc * rate)}</b></td></tr>
+    </tbody></table></div><p class="small mute">Szacunek pomocniczy, nie zastępuje rozliczenia z księgową. Na ryczałcie koszty nie obniżają podatku, ale pokazują, ile firma naprawdę zarabia.</p>` +
+    (yInc ? '' : '<p class="small" style="color:var(--accent)">Brak przychodów firmy – wczytaj wyciąg z konta firmowego i oznacz je w Ustawieniach → Konta jako „firma”.</p>') :
+    `<p class="mute">Nie ma jeszcze transakcji firmowych. Wczytaj wyciąg z konta firmowego i w Ustawieniach → Konta oznacz je jako „firma”. Możesz też oznaczać pojedyncze transakcje przyciskiem P/F.</p>`);
+}
+function drawTrend() {
+  const svg = $('#trend'), ser = drawTrend.ser; if (!ser || !svg.clientWidth) return;
+  const W = svg.clientWidth, H = svg.clientHeight, L = 56, B = 26, T = 10, R = 6, nar = W < 520;
+  const max = Math.max(1, ...ser.flatMap(s => [s.inc, s.exp]));
+  const step = Math.pow(10, Math.floor(Math.log10(max))), nice = Math.ceil(max / step) * step;
+  const y = v => T + (H - T - B) * (1 - v / nice), gw = (W - L - R) / ser.length, bw = Math.max(3, Math.min(18, gw / 2 - 3));
+  let s = '';
+  for (let i = 0; i <= 4; i++) { const v = nice * i / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${v >= 1000 ? Math.round(v / 1000) + ' tys.' : Math.round(v)}</text>`; }
+  ser.forEach((d, i) => {
+    const cx = L + gw * i + gw / 2, sel = d.m === ui.month;
+    const bar = (v, x, col) => { const h = Math.max(0, y(0) - y(v)); return h < 1 ? '' : `<path d="M${x},${y(0)} v${-(h - 3)} q0,-3 3,-3 h${bw - 6} q3,0 3,3 v${h - 3}z" fill="${col}"/>`; };
+    s += `<g data-i="${i}" class="tg">${bar(d.inc, cx - bw - 1, 'var(--inc)')}${bar(d.exp, cx + 1, 'var(--exp)')}
+      <rect x="${L + gw * i}" y="${T}" width="${gw}" height="${H - T - B}" fill="transparent"/></g>`;
+    if (!nar || i % 2 === 1) s += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="12" fill="${sel ? 'var(--ink)' : 'var(--mute)'}" font-weight="${sel ? 700 : 400}">${MONTHS[+d.m.slice(5) - 1]}</text>`;
+  });
+  svg.innerHTML = s;
+  const fig = $('#trendFig'); let tip = fig.querySelector('.tip'); if (!tip) { tip = document.createElement('div'); tip.className = 'tip hidden'; fig.appendChild(tip); }
+  svg.querySelectorAll('.tg').forEach(g => {
+    g.onmouseenter = g.ontouchstart = () => { const d = ser[g.dataset.i]; tip.textContent = `${mLabel(d.m)}: wpływy ${zl0.format(d.inc)} · wydatki ${zl0.format(d.exp)}`; tip.style.left = Math.min(W - 120, Math.max(120, L + (W - L - R) / ser.length * (+g.dataset.i + .5))) + 'px'; tip.style.top = '40px'; tip.classList.remove('hidden'); };
+    g.onmouseleave = () => tip.classList.add('hidden');
+    g.onclick = () => { ui.month = ser[g.dataset.i].m; $('#month').value = ui.month; render(); };
+  });
+}
+const trendRO = new ResizeObserver(() => drawTrend()); trendRO.observe($('#trendFig'));
+
+// ---------- TRANSAKCJE ----------
+function catOptions(sel) {
+  const g = { exp: 'Wydatki', inc: 'Wpływy', sav: 'Oszczędności', tr: 'Pomijane' };
+  return Object.keys(g).map(k => `<optgroup label="${g[k]}">${db.categories.filter(c => c.kind === k).map(c => `<option${c.name === sel ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+}
+function renderTx() {
+  const fc = $('#fCat'), fa = $('#fAcc'), keepC = fc.value, keepA = fa.value;
+  fc.innerHTML = '<option value="">Wszystkie kategorie</option>' + catOptions(''); fc.value = keepC;
+  fa.innerHTML = '<option value="">Wszystkie konta</option>' + Object.values(db.accounts).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join(''); fa.value = keepA;
+  const q = DF.norm($('#fQ').value), sc = $('#fScope').value, all = $('#fAll').checked, other = $('#fOther').checked;
+  const list = allTx().filter(t => (all || DF.month(t) === ui.month) && (!keepC || t.cat === keepC) && (!sc || t.scope === sc) && (!keepA || t.acc === keepA)
+    && (!other || /^Inne /.test(t.cat)) && (!q || DF.norm(t.title + ' ' + t.cp + ' ' + DF.label(t)).includes(q)))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  const s = DF.summary(db, list);
+  $('#txSum').innerHTML = `<span>${list.length} transakcji</span><span>wpływy <b class="num">${zl0.format(s.inc)}</b></span><span>wydatki <b class="num">${zl0.format(s.exp)}</b></span>`;
+  $('#txList').innerHTML = list.length ? list.slice(0, ui.limit).map(t => {
+    const acc = db.accounts[t.acc] || {}, k = DF.kindOf(db, t.cat);
+    return `<div class="tx${k === 'tr' ? ' tr' : ''}" data-id="${esc(t.id)}">
+      <span class="dt small mute">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7) + '.' + t.date.slice(0, 4))}</span>
+      <span class="wh"><div class="who">${esc(DF.label(t))}<span class="chip">${esc(acc.name || '')}</span></div><div class="what">${esc(t.title)}</div></span>
+      <select aria-label="Kategoria">${catOptions(t.cat)}</select>
+      <button class="sc${t.scope === 'firma' ? ' f' : ''}" title="Prywatne / firma" aria-label="Zakres: ${t.scope}">${t.scope === 'firma' ? 'F' : 'P'}</button>
+      <span class="a num ${t.amount > 0 ? 'pos' : 'neg'}">${money(t.amount, t.cur)}</span></div>`;
+  }).join('') : '<p class="mute" style="padding:16px">Brak transakcji dla tych filtrów.</p>';
+  $('#more').classList.toggle('hidden', list.length <= ui.limit);
+  $$('#txList .tx').forEach(row => {
+    const t = db.tx[row.dataset.id];
+    row.querySelector('select').onchange = e => changeCat(t, e.target.value);
+    row.querySelector('.sc').onclick = () => { t.scope = t.scope === 'firma' ? 'prywatne' : 'firma'; t.manual = true; t.upd = Date.now(); persist(); renderTx(); };
+  });
+}
+['#fQ', '#fScope', '#fAll', '#fOther', '#fCat', '#fAcc'].forEach(s => $(s).addEventListener('input', () => { ui.limit = 150; renderTx(); }));
+$('#more').onclick = () => { ui.limit += 300; renderTx(); };
+
+function changeCat(t, cat) {
+  t.cat = cat; t.manual = true; t.by = 'manual'; t.upd = Date.now();
+  const c = DF.catOf(db, cat); if (c && c.scope) t.scope = c.scope;
+  persist();
+  const rk = DF.ruleKey(t);
+  const similar = allTx().filter(x => x !== t && !x.manual && x.cat !== cat && (rk.type === 'acc' ? x.cpAcc === rk.value : DF.norm([x.title, x.cp, x.type].join(' ')).includes(rk.value)));
+  $('#sheetP').textContent = `Reguła: ${rk.text} → ${cat}.` + (similar.length ? ` Zmieni też ${similar.length} innych transakcji i będzie działać przy kolejnych importach.` : ' Będzie działać przy kolejnych importach.');
+  $('#sheet').classList.remove('hidden');
+  $('#sheetYes').onclick = () => {
+    db.rules = db.rules.filter(r => !(r.type === rk.type && r.value === rk.value));
+    db.rules.unshift({ id: 'u' + Date.now().toString(36), type: rk.type, value: rk.value, label: rk.text, cat, scope: c && c.scope || '', upd: Date.now() });
+    for (const x of similar) { x.cat = cat; if (c && c.scope) x.scope = c.scope; x.by = 'rule'; x.upd = Date.now(); }
+    $('#sheet').classList.add('hidden'); persist(); render(); toast(`Zapisano regułę${similar.length ? ' i zmieniono ' + similar.length + ' transakcji' : ''}`);
+  };
+  $('#sheetNo').onclick = () => { $('#sheet').classList.add('hidden'); render(); };
+}
+
+// ---------- IMPORT ----------
+function renderImp() {
+  $('#impLog').innerHTML = db.log.length ? `<table><thead><tr><th>Kiedy</th><th>Plik</th><th>Konto</th><th class="num">Nowe</th><th class="num">Duplikaty</th></tr></thead><tbody>${db.log.map(l => `<tr><td class="num" style="text-align:left">${esc(new Date(l.at).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' }))}</td><td>${esc(l.file)}</td><td>${esc(l.acc)}</td><td class="num">${l.added}</td><td class="num">${l.dup}</td></tr>`).join('')}</tbody></table>` : '<p class="mute">Jeszcze nic nie zaimportowano.</p>';
+}
+
+// ---------- USTAWIENIA ----------
+function renderSet() {
+  const counts = {}; for (const t of allTx()) counts[t.acc] = (counts[t.acc] || 0) + 1;
+  $('#accTbl').innerHTML = `<table><thead><tr><th>Nazwa</th><th>Zakres</th><th class="num">Transakcje</th></tr></thead><tbody>${Object.values(db.accounts).map(a => `<tr data-id="${esc(a.id)}"><td><input value="${esc(a.name)}" aria-label="Nazwa konta"></td><td><select aria-label="Zakres"><option value="prywatne"${a.scope !== 'firma' ? ' selected' : ''}>prywatne</option><option value="firma"${a.scope === 'firma' ? ' selected' : ''}>firma</option></select></td><td class="num">${counts[a.id] || 0}</td></tr>`).join('')}</tbody></table>`;
+  $$('#accTbl tr[data-id]').forEach(tr => {
+    const a = db.accounts[tr.dataset.id];
+    tr.querySelector('input').onchange = e => { a.name = e.target.value; a.upd = Date.now(); persist(); };
+    tr.querySelector('select').onchange = e => { a.scope = e.target.value; a.upd = Date.now(); const n = DF.recategorize(db); persist(); toast('Zmieniono zakres konta' + (n ? `, przeliczono ${n} transakcji` : '')); };
+  });
+  $('#ruleTbl').innerHTML = db.rules.length ? `<table><thead><tr><th>Gdy</th><th>Kategoria</th><th></th></tr></thead><tbody>${db.rules.map((r, i) => `<tr><td>${esc(r.label || r.value)}</td><td>${esc(r.cat)}</td><td><button class="link" data-i="${i}">usuń</button></td></tr>`).join('')}</tbody></table>` : '<p class="mute">Brak własnych reguł.</p>';
+  $$('#ruleTbl button').forEach(b => b.onclick = () => { db.rules.splice(+b.dataset.i, 1); persist(); renderSet(); });
+  $('#ryc').value = db.settings.ryczalt; $('#owners').value = (db.settings.owners || []).join(', '); $('#ownIb').value = (db.ownIbans || []).join('\n');
+  $('#rates').innerHTML = Object.keys(db.settings.rates).filter(c => c !== 'PLN').map(c => `<label style="margin:0;flex:1;min-width:110px">${c}<input data-c="${c}" type="number" step="0.0001" value="${db.settings.rates[c]}"></label>`).join('');
+  $$('#rates input').forEach(i => i.onchange = () => { db.settings.rates[i.dataset.c] = parseFloat(i.value) || 0; db.settings.ratesAuto = false; db.settings.upd = Date.now(); persist(); });
+  $('#setClient').value = conf.clientId; $('#setFolder').value = conf.folder; $('#setAfter').value = conf.after;
+}
+$('#saveMisc').onclick = () => {
+  db.settings.ryczalt = parseFloat($('#ryc').value) || 0;
+  db.settings.owners = $('#owners').value.split(',').map(s => s.trim()).filter(Boolean);
+  db.ownIbans = $('#ownIb').value.split('\n').map(DF.normIban).filter(Boolean);
+  db.settings.upd = Date.now(); const n = DF.recategorize(db); persist(); toast('Zapisano' + (n ? `, przeliczono ${n} transakcji` : ''));
+};
+$('#recat').onclick = () => { const n = DF.recategorize(db); persist(); render(); toast(n ? `Przeliczono ${n} transakcji` : 'Wszystko aktualne'); };
+$('#addCat').onclick = () => {
+  const n = $('#newCat').value.trim(); if (!n || db.categories.some(c => c.name === n)) return;
+  db.categories.push({ name: n, kind: $('#newKind').value, scope: '' }); $('#newCat').value = ''; persist(); toast('Dodano kategorię „' + n + '”');
+};
+$('#saveDrive').onclick = async () => {
+  conf.clientId = $('#setClient').value.trim(); conf.folder = $('#setFolder').value.trim() || 'Finanse'; conf.after = $('#setAfter').value; saveConf();
+  try { await Drive.init(); toast('Zapisano. Zmiana folderu zadziała po ponownym otwarciu.'); } catch (e) { toast(e.message); }
+};
+$('#backup').onclick = async () => {
+  const blob = new Blob([await DF.encrypt(db, key, salt)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'finanse-kopia-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$('#restore').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const r = await DF.decrypt(await f.text(), pw); db = DF.merge(db, r.db); persist(); render(); toast('Wczytano i scalono kopię'); }
+  catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); }
+};
+$('#chPw').onclick = async () => {
+  const n = $('#newPw').value; if (n.length < 8) { toast('Hasło powinno mieć co najmniej 8 znaków'); return; }
+  pw = n; salt = crypto.getRandomValues(new Uint8Array(16)); key = await DF.deriveKey(pw, salt); $('#newPw').value = '';
+  await flush(); toast('Hasło zmienione. Na innych urządzeniach otwórz aplikację nowym hasłem.');
+};
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
