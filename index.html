@@ -211,10 +211,12 @@ table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;fon
 .tx select.todo{border-style:dashed}
 button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 .chip.ok{border-color:var(--accent);color:var(--accent)}
-.bulk{position:sticky;top:0;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--ink);color:var(--bg);border-radius:12px;padding:10px 14px;margin-bottom:10px}
-.bulk select{width:auto;min-width:200px;min-height:38px;padding:6px 8px}
-.bulk button{min-height:38px}
-.bulk .link{color:var(--bg)}
+.bulk{position:sticky;top:0;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--panel);color:var(--ink);border:2px solid var(--accent);border-radius:12px;padding:10px 14px;margin-bottom:10px;box-shadow:0 6px 18px rgba(0,0,0,.12)}
+.bulk select{width:auto;min-width:220px;min-height:40px;padding:6px 8px;color:var(--ink);background:var(--bg);border:1px solid var(--rule)}
+.bulk select option,.bulk select optgroup{color:var(--ink);background:var(--panel)}
+.bulk button{min-height:40px}
+.bulk .link{color:var(--ink)}
+.undo{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--ok,#2e7d4f);border-left:4px solid var(--ok,#2e7d4f);border-radius:10px;padding:8px 14px;margin-bottom:10px;font-size:14px}
 .simtxt{margin-top:8px}
 #catTbl tr.gh td{background:var(--bg);font-size:13px;padding-top:12px}
 .tx:last-child{border-bottom:0}
@@ -252,12 +254,13 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
   </div>
   <p class="sum"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="selAll" style="width:auto;min-height:0"> zaznacz wszystkie</label><span id="txSum"></span><button class="sp primary" id="addManual">+ Dodaj wydatek ręcznie</button></p>
   <div class="bulk hidden" id="bulk" role="region" aria-label="Działania na zaznaczonych">
-    <span>Zaznaczono <b id="bulkN">0</b></span>
-    <select id="bulkCat" aria-label="Nowa kategoria"></select>
-    <button id="bulkSet" class="primary">Zmień kategorię</button>
+    <span>Zaznaczono <b id="bulkN">0</b> · zmień kategorię na:</span>
+    <select id="bulkCat" aria-label="Zmień kategorię zaznaczonych na"></select>
+    <button id="bulkSet" class="primary">Zmień</button>
     <button id="bulkOk">Zatwierdź kategorie</button>
     <button id="bulkClr" class="link">Odznacz</button>
   </div>
+  <div class="undo hidden" id="undoBar" role="status"><span id="undoMsg"></span><button id="undoBtn">Cofnij</button></div>
   <div class="txl" id="txList"></div>
   <div style="text-align:center;margin-top:12px"><button id="more" class="hidden">Pokaż więcej</button></div>
   </div>
@@ -972,17 +975,25 @@ function renderBulk() {
 }
 $('#selAll').onchange = e => { ui.picked = e.target.checked ? new Set(lastList.map(t => t.id)) : new Set(); renderTx(); };
 $('#bulkClr').onclick = () => { ui.picked = new Set(); renderTx(); };
-$('#bulkSet').onclick = () => {
-  const cat = $('#bulkCat').value; if (!cat) { toast('Wybierz kategorię'); return; }
-  const c = DF.catOf(db, cat); let n = 0, skip = 0;
-  for (const id of ui.picked) {
-    const t = db.tx[id]; if (!t) continue;
-    if (t.xfer) { skip++; continue; }
-    t.cat = cat; t.manual = true; t.by = 'manual'; t.ok = true; if (c && c.scope) t.scope = c.scope; t.upd = Date.now(); n++;
-  }
-  ui.picked = new Set(); $('#bulkCat').innerHTML = ''; persist(); render();
-  toast(`Zmieniono kategorię ${n} transakcji na „${cat}”` + (skip ? ` · pominięto ${skip} przelewów między kontami` : ''));
-};
+function bulkApply() {
+  try {
+    const cat = $('#bulkCat').value; if (!cat) { toast('Wybierz kategorię z listy'); return; }
+    const c = DF.catOf(db, cat); let n = 0, skip = 0; const before = [];
+    for (const id of ui.picked) {
+      const t = db.tx[id]; if (!t) continue;
+      if (t.xfer) { skip++; continue; }
+      before.push([t, { cat: t.cat, manual: t.manual, by: t.by, ok: t.ok, scope: t.scope }]);
+      t.cat = cat; t.manual = true; t.by = 'manual'; t.ok = true; if (c && c.scope) t.scope = c.scope; t.upd = Date.now(); n++;
+    }
+    ui.picked = new Set(); $('#bulkCat').innerHTML = ''; persist(); render();
+    const msg = `Zmieniono kategorię ${n} transakcji na „${cat}”` + (skip ? ` · pominięto ${skip} przelewów między kontami` : '');
+    $('#undoMsg').textContent = msg; $('#undoBar').classList.remove('hidden'); toast(msg);
+    clearTimeout(bulkApply.h); bulkApply.h = setTimeout(() => $('#undoBar').classList.add('hidden'), 20000);
+    $('#undoBtn').onclick = () => { for (const [t, o] of before) { Object.assign(t, o); t.upd = Date.now(); } $('#undoBar').classList.add('hidden'); persist(); render(); toast('Cofnięto zmianę kategorii'); };
+  } catch (e) { console.error(e); toast('Błąd: ' + e.message); }
+}
+$('#bulkCat').onchange = bulkApply;   // wybór z listy od razu zmienia kategorię (z możliwością cofnięcia)
+$('#bulkSet').onclick = bulkApply;
 $('#bulkOk').onclick = () => {
   let n = 0; for (const id of ui.picked) { const t = db.tx[id]; if (t && confirmTx(t)) n++; }
   ui.picked = new Set(); persist(); render(); toast(`Zatwierdzono kategorie ${n} transakcji`);
