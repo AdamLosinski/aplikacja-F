@@ -392,8 +392,8 @@
     const rules = {}; for (const r of [...(b.rules || []), ...(out.rules || [])]) if (!rules[r.id] || (r.upd || 0) > (rules[r.id].upd || 0)) rules[r.id] = r;
     out.rules = Object.values(rules).sort((x, y) => (y.upd || 0) - (x.upd || 0));
     for (const ib in b.ownAccounts) if (!out.ownAccounts[ib] || (b.ownAccounts[ib].upd || 0) > (out.ownAccounts[ib].upd || 0)) out.ownAccounts[ib] = b.ownAccounts[ib];
-    if ((b.aliasUpd || 0) > (out.aliasUpd || 0)) { out.catAlias = { ...out.catAlias, ...b.catAlias }; out.aliasUpd = b.aliasUpd; }
-    else out.catAlias = { ...b.catAlias, ...out.catAlias };
+    // mapa zmian nazw/usunięć zawsze w całości z nowszej strony – sumowanie przywracało usunięte wpisy
+    if ((b.aliasUpd || 0) > (out.aliasUpd || 0)) { out.catAlias = { ...b.catAlias }; out.aliasUpd = b.aliasUpd; }
     for (const k in out.catAlias) if (out.catAlias[k] === k) delete out.catAlias[k];
     const cats = {}; for (const c of [...(b.categories || []), ...out.categories]) if (!cats[c.name] || (c.upd || 0) >= (cats[c.name].upd || 0)) cats[c.name] = c;
     out.categories = Object.values(cats).filter(c => !out.catAlias[c.name]);
