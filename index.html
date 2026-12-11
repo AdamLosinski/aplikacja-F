@@ -94,7 +94,7 @@ nav.tabs button{border:0;background:none;border-radius:8px;padding:8px 12px;min-
 nav.tabs button[aria-current=page]{background:var(--ink);color:var(--bg);font-weight:700}
 main{padding:20px max(4vw,14px) 100px;max-width:1240px;margin:0 auto}
 @media(max-width:700px){nav.tabs{position:fixed;bottom:0;left:0;right:0;background:var(--panel);border-top:1px solid var(--rule);padding:6px 6px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;z-index:6}
-nav.tabs button{flex:1;font-size:14px}}
+nav.tabs button{flex:1;font-size:12px;padding:8px 2px;min-width:0}}
 .per{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .per select,.per input{min-height:38px;padding:6px 8px;width:auto}
 .per .arr{min-height:38px;min-width:38px;padding:0 10px;font-size:20px;line-height:1}
@@ -189,7 +189,34 @@ table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;fon
 .filters{display:grid;grid-template-columns:2fr repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
 @media(max-width:800px){.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.filters .wide{grid-column:1/-1}}
 .txl{background:var(--panel);border:1px solid var(--rule);border-radius:12px}
-.tx{display:grid;grid-template-columns:86px minmax(0,1fr) 190px 52px 130px;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--rule)}
+.txwrap{display:grid;grid-template-columns:250px minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:900px){.txwrap{grid-template-columns:minmax(0,1fr)}}
+.tree{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:6px 10px 10px;position:sticky;top:10px;max-height:calc(100vh - 20px);overflow:auto}
+@media(max-width:900px){.tree{position:static;max-height:none}}
+.tree summary{font-weight:600;padding:8px 2px;cursor:pointer}
+@media(min-width:901px){.tree summary{pointer-events:none;list-style:none}.tree summary::-webkit-details-marker{display:none}}
+.ti{display:flex;align-items:center;gap:7px;margin:0;padding:4px 2px;color:var(--ink);font-size:14px;cursor:pointer;border-radius:6px}
+.ti:hover{background:var(--bg)}
+.ti input{width:auto;min-height:0;margin:0}
+.ti .n{margin-left:auto;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.ti.k{font-weight:700;margin-top:8px;border-top:1px solid var(--rule);padding-top:9px}
+.ti.g{font-weight:600;padding-left:14px}
+.ti.c{padding-left:30px}
+.ti.z{opacity:.45}
+.ti.sp{font-weight:600}
+.tree .tclr{margin:6px 0 0;font-size:13px}
+.tx{display:grid;grid-template-columns:26px 86px minmax(0,1fr) 190px 52px 130px;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--rule)}
+.tx .pk{width:18px;height:18px;min-height:0;margin:0}
+.tx.on{background:color-mix(in srgb,var(--inc) 9%,transparent)}
+.tx select.todo{border-style:dashed}
+button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
+.chip.ok{border-color:var(--accent);color:var(--accent)}
+.bulk{position:sticky;top:0;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--ink);color:var(--bg);border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.bulk select{width:auto;min-width:200px;min-height:38px;padding:6px 8px}
+.bulk button{min-height:38px}
+.bulk .link{color:var(--bg)}
+.simtxt{margin-top:8px}
+#catTbl tr.gh td{background:var(--bg);font-size:13px;padding-top:12px}
 .tx:last-child{border-bottom:0}
 .tx .wh{border:0;background:none;padding:0;min-height:0;text-align:left;border-radius:4px;width:100%}
 .tx .wh:hover .who{text-decoration:underline}
@@ -203,27 +230,38 @@ table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;fon
 .tx.tr{opacity:.6}
 .chip{font-size:12px;border:1px solid var(--rule);border-radius:99px;padding:0 7px;margin-left:6px;color:var(--mute);font-weight:400}
 .chip.sh{border-color:var(--inc);color:var(--inc)}
-@media(max-width:700px){.tx{grid-template-columns:minmax(0,1fr) 52px;grid-template-areas:"d a" "w w" "c s";gap:4px 10px;padding:10px 12px}
-.tx .dt{grid-area:d;font-size:13px}.tx .wh{grid-area:w}.tx .a{grid-area:a;grid-column:2/3;white-space:nowrap}.tx select{grid-area:c}.tx .sc{grid-area:s}}
+@media(max-width:700px){.tx{grid-template-columns:22px minmax(0,1fr) 52px;grid-template-areas:"k d a" "k w w" "k c s";gap:4px 10px;padding:10px 12px}
+.tx .pk{grid-area:k;align-self:start;margin-top:2px}.tx .dt{grid-area:d;font-size:13px}.tx .wh{grid-area:w}.tx .a{grid-area:a;white-space:nowrap}.tx select,.tx .xf{grid-area:c}.tx .sc{grid-area:s}}
 .sum{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:0 0 10px;align-items:center}
 .sum .sp{margin-left:auto}
 </style>
 <section id="v-tx" class="hidden">
+ <div class="txwrap">
+  <aside class="tree"><details id="treeBox" open><summary id="treeSum">Kategorie</summary><div id="catTree"></div></details></aside>
+  <div class="txmain">
   <div class="filters">
     <input id="fQ" class="wide" type="search" placeholder="Szukaj: sklep, osoba, tytuł…" aria-label="Szukaj">
-    <select id="fCat" aria-label="Kategoria"></select>
+    <select id="fType" aria-label="Rodzaj"><option value="">Wpływy i wydatki</option><option value="inc">Tylko wpływy</option><option value="exp">Tylko wydatki</option><option value="xfer">Przelewy między kontami</option></select>
     <select id="fScope" aria-label="Zakres"><option value="">Prywatne i firma</option><option value="prywatne">Prywatne</option><option value="firma">Firma</option></select>
     <select id="fAcc" aria-label="Konto"></select>
-    <select id="fType" aria-label="Rodzaj"><option value="">Wpływy i wydatki</option><option value="inc">Tylko wpływy</option><option value="exp">Tylko wydatki</option><option value="xfer">Przelewy między kontami</option></select>
   </div>
   <div class="row small" style="margin-bottom:10px">
     <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fAll" style="width:auto;min-height:0"> cała historia</label>
     <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fOther" style="width:auto;min-height:0"> tylko „Inne” do przejrzenia</label>
     <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fShared" style="width:auto;min-height:0"> tylko wspólne</label>
   </div>
-  <p class="sum"><span id="txSum"></span><button class="sp primary" id="addManual">+ Dodaj wydatek ręcznie</button></p>
+  <p class="sum"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="selAll" style="width:auto;min-height:0"> zaznacz wszystkie</label><span id="txSum"></span><button class="sp primary" id="addManual">+ Dodaj wydatek ręcznie</button></p>
+  <div class="bulk hidden" id="bulk" role="region" aria-label="Działania na zaznaczonych">
+    <span>Zaznaczono <b id="bulkN">0</b></span>
+    <select id="bulkCat" aria-label="Nowa kategoria"></select>
+    <button id="bulkSet" class="primary">Zmień kategorię</button>
+    <button id="bulkOk">Zatwierdź kategorie</button>
+    <button id="bulkClr" class="link">Odznacz</button>
+  </div>
   <div class="txl" id="txList"></div>
   <div style="text-align:center;margin-top:12px"><button id="more" class="hidden">Pokaż więcej</button></div>
+  </div>
+ </div>
 </section>
 
 <!-- OSZCZĘDNOŚCI -->
@@ -290,12 +328,19 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
     <div class="panel wide"><h2>Kategorie</h2>
       <p class="small mute">Zmień nazwę, typ lub oznacz kategorię jako firmową. Usunięta kategoria przenosi swoje transakcje i reguły do wybranej innej.</p>
       <div class="scroll" id="catTbl"></div>
-      <div class="row" style="margin-top:12px"><input id="newCat" placeholder="Nowa kategoria" style="flex:2;min-width:180px"><select id="newKind" style="flex:1;min-width:140px"><option value="exp">wydatek</option><option value="inc">wpływ</option><option value="sav">oszczędności</option><option value="tr">pomijana (przelew)</option></select><button id="addCat">Dodaj</button></div>
+      <div class="row" style="margin-top:12px"><input id="newCat" placeholder="Nowa kategoria" style="flex:2;min-width:180px"><select id="newKind" style="flex:1;min-width:140px"><option value="exp">wydatek</option><option value="inc">wpływ</option><option value="sav">oszczędności</option><option value="tr">pomijana (przelew)</option></select><select id="newGrp" style="flex:1;min-width:150px" aria-label="Rodzaj"></select><button id="addCat">Dodaj</button></div>
+      <h3 style="margin-top:20px">Rodzaje kategorii</h3>
+      <p class="small mute">Rodzaje grupują kategorie w drzewku filtrów i na listach wyboru. Usunięty rodzaj przenosi swoje kategorie do „Pozostałe”.</p>
+      <div class="scroll" id="grpTbl"></div>
+      <div class="row" style="margin-top:10px"><input id="newGrpName" placeholder="Nowy rodzaj, np. Dzieci" style="flex:2;min-width:180px"><select id="newGrpKind" style="flex:1;min-width:140px"><option value="exp">wydatki</option><option value="inc">wpływy</option><option value="sav">oszczędności</option><option value="tr">pomijane</option></select><button id="addGrp">Dodaj rodzaj</button></div>
     </div>
     <div class="panel wide" id="ownPanel"><h2>Moje konta</h2>
       <p class="small mute">Przelewy między tymi kontami nie są wydatkami ani wpływami. Typ decyduje, jak się liczą: <b>oszczędnościowe / inwestycyjne</b> – „Odłożone” i zakładka Oszczędności; <b>firmowe</b> – w widoku „Prywatne” przelew z firmy to „Wypłata z firmy”; <b>bieżące prywatne</b> i <b>cele w banku</b> – neutralne. Konta z wczytanych wyciągów dodają się same.</p>
       <div class="scroll" id="ownTbl"></div>
       <div class="row" style="margin-top:12px"><input id="ownNewNm" placeholder="Nazwa, np. VFS" style="flex:2;min-width:160px"><input id="ownNewIb" placeholder="Numer rachunku (opcjonalnie)" style="flex:2;min-width:200px" spellcheck="false"><select id="ownNewTp" style="flex:1;min-width:150px"></select><button id="ownAdd">Dodaj konto</button></div>
+      <h3 style="margin-top:18px">Nazwy typów kont</h3>
+      <p class="small mute">Własne nazwy, które aplikacja pokazuje zamiast domyślnych. Puste pole = nazwa domyślna. Sposób liczenia typu się nie zmienia.</p>
+      <div class="row" id="typeNames"></div>
       <h3 style="margin-top:18px" id="revTitle">Do sprawdzenia</h3>
       <p class="small mute">Przelewy, które wyglądają na przelewy między Twoimi kontami, ale rachunek nie jest jeszcze przypisany. Do czasu decyzji są neutralne.</p>
       <div class="cands" id="revList"></div>
@@ -308,7 +353,7 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
       <label for="pSince">Rozliczenie liczone od dnia</label><input id="pSince" type="date">
       <p class="small mute">Przelewy od niej i do niej trafiają do kategorii „Rozliczenia wspólne” i zmniejszają saldo. Starsze przelewy (sprzed daty) nie wpływają na rozliczenie.</p>
       <button id="savePartner">Zapisz</button></div>
-    <div class="panel"><h2>Reguły kategorii</h2><p class="small mute">Powstają, gdy zmieniasz kategorię i wybierasz „zastosuj do podobnych”.</p><div class="scroll" id="ruleTbl"></div>
+    <div class="panel wide"><h2>Reguły kategorii</h2><p class="small mute">Powstają, gdy zmieniasz kategorię i zostawiasz „zapamiętaj”. Sklep czy numer rachunku nie zawsze wystarczą – dodaj warunek: słowo w opisie i/lub zakres kwoty. Reguły z warunkami są sprawdzane najpierw. Kategorie nadane automatycznie są tylko propozycjami, dopóki ich nie zatwierdzisz.</p><div class="scroll" id="ruleTbl"></div>
       <div class="row" style="margin-top:12px"><button id="recat">Przelicz kategorie</button></div></div>
     <div class="panel"><h2>Ryczałt i firma</h2>
       <label for="ryc">Stawka ryczałtu (%)</label><input id="ryc" type="number" step="0.5" min="0" max="17">
@@ -380,7 +425,7 @@ const Trust = {
   async clear() { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
   async save(days) { return this.put({ key, saltBytes: salt, salt: b64(salt), days, exp: Date.now() + days * 864e5, mode }); }
 };
-const ui = { view: 'dash', month: today(), per: 'month', from: '', to: '', scope: 'all', mode: 'cash', limit: 150 };
+const ui = { view: 'dash', month: today(), per: 'month', from: '', to: '', scope: 'all', mode: 'cash', limit: 150, cats: new Set(), todo: false, picked: new Set() };
 
 function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), ms); }
 function syncState(txt, bad) { const s = $('#sync'); s.textContent = txt; s.classList.toggle('bad', !!bad); }
@@ -673,7 +718,7 @@ const allTx = () => Object.values(db.tx).filter(t => !t.deleted);
 const inScope = t => ui.scope === 'all' || t.scope === ui.scope;
 const partnerLabel = () => (db.settings.partner || {}).label || (db.settings.partner || {}).name || 'partnerka';
 const pct = s => Math.round(s * 100) + '%';
-const XF_TYPES = { savings: 'oszczędności', invest: 'inwestycje', business: 'firma', personal: 'między kontami', goal: 'cel w banku', unknown: 'do sprawdzenia' };
+const XF_TYPES = new Proxy({ unknown: 'do sprawdzenia' }, { get: (o, k) => k === 'unknown' ? o.unknown : DF.typeName(db, k) });
 function render() {
   if (!db) return;
   syncPer();
@@ -740,7 +785,7 @@ function renderDash() {
   $('#catBars').innerHTML = cats.length ? bars(cats, cur.exp, '', avg('cats'), 'data-cat') : '<p class="mute">Brak wydatków w tym okresie.</p>';
   $('#incTitle').textContent = 'Wpływy według rodzaju – ' + p.label;
   $('#incBars').innerHTML = incs.length ? bars(incs, cur.inc, 'inc', avg('incCats'), 'data-cat') : '<p class="mute">Brak wpływów w tym okresie.</p>';
-  $$('#v-dash .bar').forEach(b => b.onclick = () => { $('#fAll').checked = false; if (b.dataset.cat === DF.DRAW) { ui.fCat = ''; $('#fType').value = 'xfer'; } else { ui.fCat = b.dataset.cat; $('#fType').value = ''; } show('tx'); });
+  $$('#v-dash .bar').forEach(b => b.onclick = () => { $('#fAll').checked = false; ui.todo = false; if (b.dataset.cat === DF.DRAW) { ui.cats = new Set(); $('#fType').value = 'xfer'; } else { ui.cats = new Set([b.dataset.cat]); $('#fType').value = ''; } show('tx'); });
   // trend: 12 miesięcy kończących się na końcu okresu
   const endM = p.to.slice(0, 7), ms = []; for (let k = 11; k >= 0; k--) ms.push(prevM(endM, k));
   const ser = ms.map(m => { const s = S(mPer(m)); return { m, inc: Math.max(0, s.inc), exp: Math.max(0, s.exp) }; });
@@ -821,41 +866,87 @@ function drawTrend() {
 const trendRO = new ResizeObserver(() => drawTrend()); trendRO.observe($('#trendFig'));
 
 // ---------- TRANSAKCJE ----------
+const KORDER = ['exp', 'inc', 'sav', 'tr'];
+const catsSorted = kind => db.categories.filter(c => c.kind === kind && !DF.LOCKED.includes(c.name)).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
 function catOptions(sel, withEmpty) {
-  const g = { exp: 'Wydatki', inc: 'Wpływy', sav: 'Oszczędności', tr: 'Pomijane w sumach' };
-  return (withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '') + Object.keys(g).map(k => `<optgroup label="${g[k]}">${db.categories.filter(c => c.kind === k && !DF.LOCKED.includes(c.name)).map(c => `<option${c.name === sel ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  let s = withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '';
+  for (const k of KORDER) for (const g of DF.groupList(db, k)) {
+    const cs = catsSorted(k).filter(c => DF.groupOf(db, c).id === g.id); if (!cs.length) continue;
+    s += `<optgroup label="${esc(DF.KIND_NAMES[k] + ' · ' + g.name)}">${cs.map(c => `<option${c.name === sel ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`;
+  }
+  return s;
 }
 const xfDesc = t => (t.amount < 0 ? '→ ' : '← ') + t.xfer.name;
-function renderTx() {
-  const fc = $('#fCat'), fa = $('#fAcc'), p = per();
-  if (ui.fCat !== undefined) { fc.dataset.v = ui.fCat; delete ui.fCat; } else fc.dataset.v = fc.value;
-  const keepC = fc.dataset.v, keepA = fa.value;
-  fc.innerHTML = catOptions(keepC, 'Wszystkie kategorie'); fc.value = keepC;
+// propozycja = kategoria nadana automatycznie, jeszcze niezatwierdzona przez Ciebie
+const isTodo = t => !t.xfer && !t.manual && !t.ok && ['default', 'learned', 'similar', 'rule'].includes(t.by);
+const confirmTx = t => { if (t.xfer) return false; t.ok = true; t.upd = Date.now(); return true; };
+
+function txBase() { // wszystkie filtry poza kategoriami
+  const p = per(), fa = $('#fAcc');
+  const keepA = fa.value;
   fa.innerHTML = '<option value="">Wszystkie konta</option>' + Object.values(db.accounts).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join(''); fa.value = keepA;
   const q = DF.norm($('#fQ').value), sc = $('#fScope').value, ty = $('#fType').value, all = $('#fAll').checked, other = $('#fOther').checked, shared = $('#fShared').checked;
   const typeOk = t => !ty || (ty === 'xfer' ? !!t.xfer : !t.xfer && DF.kindOf(db, t.cat) === ty);
-  let list = allTx().filter(t => (all || inP(p)(t)) && (!keepC || t.cat === keepC) && (!sc || t.scope === sc) && (!keepA || t.acc === keepA) && typeOk(t)
+  return allTx().filter(t => (all || inP(p)(t)) && (!sc || t.scope === sc) && (!keepA || t.acc === keepA) && typeOk(t)
     && (!other || (/^Inne /.test(t.cat) && !t.xfer)) && (!shared || t.split != null || t.payer === 'partner')
-    && (!q || DF.norm(t.title + ' ' + t.cp + ' ' + DF.label(t) + ' ' + (t.note || '')).includes(q)))
+    && (!q || DF.norm(t.title + ' ' + t.cp + ' ' + DF.label(t) + ' ' + (t.note || '')).includes(q)));
+}
+function renderTree(base) {
+  const cnt = {}, todoN = base.filter(isTodo).length;
+  for (const t of base) if (!t.xfer) cnt[t.cat] = (cnt[t.cat] || 0) + 1;
+  const sel = ui.cats, box = (attr, on, mixed) => `<input type="checkbox" ${attr}${on ? ' checked' : ''}${mixed ? ' data-mixed="1"' : ''}>`;
+  let s = `<label class="ti sp">${box('data-s="todo"', ui.todo)} Do potwierdzenia<span class="n">${todoN}</span></label>`;
+  for (const k of KORDER) {
+    const kc = catsSorted(k); if (!kc.length) continue;
+    const kOn = kc.filter(c => sel.has(c.name)).length, kN = kc.reduce((a, c) => a + (cnt[c.name] || 0), 0);
+    s += `<label class="ti k${kN ? '' : ' z'}">${box(`data-k="${k}"`, kOn === kc.length, kOn && kOn < kc.length)} ${esc(DF.KIND_NAMES[k])}<span class="n">${kN}</span></label>`;
+    for (const g of DF.groupList(db, k)) {
+      const gc = kc.filter(c => DF.groupOf(db, c).id === g.id); if (!gc.length) continue;
+      const gOn = gc.filter(c => sel.has(c.name)).length, gN = gc.reduce((a, c) => a + (cnt[c.name] || 0), 0);
+      s += `<label class="ti g${gN ? '' : ' z'}">${box(`data-g="${esc(g.id)}"`, gOn === gc.length, gOn && gOn < gc.length)} ${esc(g.name)}<span class="n">${gN}</span></label>`;
+      for (const c of gc) s += `<label class="ti c${cnt[c.name] ? '' : ' z'}">${box(`data-c="${esc(c.name)}"`, sel.has(c.name))} ${esc(c.name)}<span class="n">${cnt[c.name] || 0}</span></label>`;
+    }
+  }
+  s += (sel.size || ui.todo) ? `<p class="tclr"><button class="link" id="treeClr">Wyczyść filtr kategorii</button></p>` : '';
+  $('#catTree').innerHTML = s;
+  $('#treeSum').textContent = sel.size ? `Kategorie (${sel.size} zaznaczonych)` : 'Kategorie';
+  $$('#catTree input[data-mixed]').forEach(i => i.indeterminate = true);
+  const toggle = (names, on) => { for (const n of names) on ? sel.add(n) : sel.delete(n); ui.limit = 150; renderTx(); };
+  $$('#catTree input').forEach(i => i.onchange = () => {
+    if (i.dataset.s) { ui.todo = i.checked; ui.limit = 150; return renderTx(); }
+    if (i.dataset.c) return toggle([i.dataset.c], i.checked);
+    const names = i.dataset.k ? catsSorted(i.dataset.k).map(c => c.name) : db.categories.filter(c => !DF.LOCKED.includes(c.name) && DF.groupOf(db, c).id === i.dataset.g).map(c => c.name);
+    toggle(names, i.checked);
+  });
+  const clr = $('#treeClr'); if (clr) clr.onclick = () => { ui.cats = new Set(); ui.todo = false; renderTx(); };
+}
+let lastList = [];
+function renderTx() {
+  const p = per(), base = txBase(), all = $('#fAll').checked, other = $('#fOther').checked, ty = $('#fType').value, sc = $('#fScope').value;
+  renderTree(base);
+  let list = base.filter(t => (!ui.cats.size || (!t.xfer && ui.cats.has(t.cat))) && (!ui.todo || isTodo(t)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-  if (other) { // najpierw odbiorcy z największą liczbą transakcji – jedna decyzja porządkuje najwięcej
+  if (other || ui.todo) { // najpierw odbiorcy z największą liczbą transakcji – jedna decyzja porządkuje najwięcej
     const k = t => t.cpAcc || DF.merchantKey(t) || DF.label(t), cnt = {};
     for (const t of list) cnt[k(t)] = (cnt[k(t)] || 0) + 1;
     list.sort((a, b) => cnt[k(b)] - cnt[k(a)] || k(a).localeCompare(k(b)) || b.date.localeCompare(a.date));
   }
+  lastList = list;
   const s = DF.summary(db, list, 'cash', sc || 'all');
   const moved = list.reduce((a, t) => a + (t.amount < 0 ? -DF.pln(db, t) : 0), 0);
   $('#txSum').innerHTML = `<span>${list.length} transakcji${all ? '' : ' · ' + esc(p.label)}</span> · ` + (ty === 'xfer' ? `<span>wysłane między kontami <b class="num">${zl0.format(moved)}</b></span>` : `<span>wpływy <b class="num">${zl0.format(s.inc)}</b></span> · <span>wydatki <b class="num">${zl0.format(s.exp)}</b></span>`);
   $('#txList').innerHTML = list.length ? list.slice(0, ui.limit).map(t => {
-    const acc = db.accounts[t.acc] || {}, k = DF.kindOf(db, t.cat);
-    const chips = (t.payer === 'partner' ? `<span class="chip sh">płaci ${esc(partnerLabel())}</span>` : '') + (t.split != null ? `<span class="chip sh">wspólne · Twoje ${pct(t.split)}</span>` : '') + (t.by === 'learned' ? '<span class="chip" title="Kategoria nauczona z Twoich wcześniejszych decyzji">nauczona</span>' : '') + (t.amount > 0 && k === 'exp' ? '<span class="chip sh" title="Wpływ w kategorii wydatku – zmniejsza wydatki tej kategorii">zwrot · obniża wydatki</span>' : '');
+    const acc = db.accounts[t.acc] || {}, k = DF.kindOf(db, t.cat), todo = isTodo(t), on = ui.picked.has(t.id);
+    const chips = (t.payer === 'partner' ? `<span class="chip sh">płaci ${esc(partnerLabel())}</span>` : '') + (t.split != null ? `<span class="chip sh">wspólne · Twoje ${pct(t.split)}</span>` : '') + (t.amount > 0 && k === 'exp' && !t.xfer ? '<span class="chip sh" title="Wpływ w kategorii wydatku – zmniejsza wydatki tej kategorii">zwrot · obniża wydatki</span>' : '');
     const mine = t.split != null || t.payer === 'partner' ? `<small>Twoje: ${money(t.amount * (t.split ?? 0.5), t.cur)}</small>` : '';
+    const what = (todo ? `<button class="chip ok" data-ok title="Kategoria nadana automatycznie${t.by === 'learned' ? ' (nauczona z Twoich decyzji)' : t.by === 'rule' ? ' (z reguły)' : ''} – kliknij, aby zatwierdzić">propozycja ✓</button> ` : '') + esc(t.note ? t.note + ' · ' : '') + esc(t.title);
     const mid = t.xfer ? `<span class="xf${t.xfer.review ? ' rv' : ''}" title="Przelew między Twoimi kontami">${esc(xfDesc(t))}${t.xfer.review ? ' · sprawdź' : ''}</span><span></span>` :
-      `<select aria-label="Kategoria">${catOptions(t.cat)}</select>
+      `<select aria-label="Kategoria"${todo ? ' class="todo" title="Propozycja – zmień albo zatwierdź"' : ''}>${catOptions(t.cat)}</select>
       <button class="sc${t.scope === 'firma' ? ' f' : ''}" title="Prywatne / firma" aria-label="Zakres: ${t.scope}">${t.scope === 'firma' ? 'F' : 'P'}</button>`;
-    return `<div class="tx${t.xfer || k === 'tr' ? ' tr' : ''}" data-id="${esc(t.id)}">
+    return `<div class="tx${t.xfer || k === 'tr' ? ' tr' : ''}${on ? ' on' : ''}" data-id="${esc(t.id)}">
+      <input type="checkbox" class="pk" aria-label="Zaznacz"${on ? ' checked' : ''}>
       <span class="dt small mute">${esc(fmtD(t.date))}</span>
-      <button class="wh" title="Szczegóły, podział, notatka"><div class="who">${esc(DF.label(t))}<span class="chip">${esc(acc.name || '')}</span>${chips}</div><div class="what">${esc(t.note ? t.note + ' · ' : '')}${esc(t.title)}</div></button>
+      <div class="wh" style="cursor:pointer"><button class="whb" style="border:0;background:none;padding:0;min-height:0;text-align:left;width:100%" title="Szczegóły, podział, notatka"><div class="who">${esc(DF.label(t))}<span class="chip">${esc(acc.name || '')}</span>${chips}</div></button><div class="what">${what}</div></div>
       ${mid}
       <span class="a num ${t.amount > 0 ? 'pos' : 'neg'}">${money(t.amount, t.cur)}${mine}</span></div>`;
   }).join('') : '<p class="mute" style="padding:16px">Brak transakcji dla tych filtrów.</p>';
@@ -864,34 +955,78 @@ function renderTx() {
     const t = db.tx[row.dataset.id];
     const sel = row.querySelector('select'); if (sel) sel.onchange = e => changeCat(t, e.target.value);
     const scb = row.querySelector('.sc'); if (scb) scb.onclick = () => { t.scope = t.scope === 'firma' ? 'prywatne' : 'firma'; t.manual = true; t.upd = Date.now(); persist(); renderTx(); };
-    row.querySelector('.wh').onclick = () => txDialog(t);
+    row.querySelector('.wh').onclick = e => { if (!e.target.closest('[data-ok]')) txDialog(t); };
+    const okb = row.querySelector('[data-ok]'); if (okb) okb.onclick = () => { confirmTx(t); persist(); renderTx(); toast('Zatwierdzono: ' + t.cat); };
+    row.querySelector('.pk').onchange = e => { e.target.checked ? ui.picked.add(t.id) : ui.picked.delete(t.id); row.classList.toggle('on', e.target.checked); renderBulk(); };
   });
+  renderBulk();
 }
-['#fQ', '#fScope', '#fType', '#fAll', '#fOther', '#fShared', '#fCat', '#fAcc'].forEach(s => $(s).addEventListener('input', () => { ui.limit = 150; renderTx(); }));
+function renderBulk() {
+  const ids = new Set(lastList.map(t => t.id));
+  for (const id of [...ui.picked]) if (!ids.has(id)) ui.picked.delete(id); // zaznaczenie dotyczy tylko widocznej listy
+  const n = ui.picked.size;
+  $('#bulk').classList.toggle('hidden', !n);
+  $('#bulkN').textContent = n;
+  const sa = $('#selAll'); sa.checked = n > 0 && n === lastList.length; sa.indeterminate = n > 0 && n < lastList.length;
+  if (n && !$('#bulkCat').options.length) $('#bulkCat').innerHTML = catOptions('', 'Wybierz kategorię…');
+}
+$('#selAll').onchange = e => { ui.picked = e.target.checked ? new Set(lastList.map(t => t.id)) : new Set(); renderTx(); };
+$('#bulkClr').onclick = () => { ui.picked = new Set(); renderTx(); };
+$('#bulkSet').onclick = () => {
+  const cat = $('#bulkCat').value; if (!cat) { toast('Wybierz kategorię'); return; }
+  const c = DF.catOf(db, cat); let n = 0, skip = 0;
+  for (const id of ui.picked) {
+    const t = db.tx[id]; if (!t) continue;
+    if (t.xfer) { skip++; continue; }
+    t.cat = cat; t.manual = true; t.by = 'manual'; t.ok = true; if (c && c.scope) t.scope = c.scope; t.upd = Date.now(); n++;
+  }
+  ui.picked = new Set(); $('#bulkCat').innerHTML = ''; persist(); render();
+  toast(`Zmieniono kategorię ${n} transakcji na „${cat}”` + (skip ? ` · pominięto ${skip} przelewów między kontami` : ''));
+};
+$('#bulkOk').onclick = () => {
+  let n = 0; for (const id of ui.picked) { const t = db.tx[id]; if (t && confirmTx(t)) n++; }
+  ui.picked = new Set(); persist(); render(); toast(`Zatwierdzono kategorie ${n} transakcji`);
+};
+['#fQ', '#fScope', '#fType', '#fAll', '#fOther', '#fShared', '#fAcc'].forEach(s => $(s).addEventListener('input', () => { ui.limit = 150; renderTx(); }));
+if (matchMedia('(max-width:900px)').matches) $('#treeBox').open = false;
 $('#more').onclick = () => { ui.limit += 300; renderTx(); };
 $('#addManual').onclick = () => manualDialog('partner');
 
-// Zmiana kategorii: podgląd podobnych z polami wyboru
+// Zmiana kategorii: podgląd podobnych z polami wyboru i opcjonalnym warunkiem
 function similarList(t, rk, cat) { return allTx().filter(x => x !== t && !x.xfer && (x.amount < 0) === (t.amount < 0) && DF.matchesKey(x, rk) && x.cat !== cat && !(x.manual && x.by === 'manual')); }
+const txNorm = x => DF.norm([x.title, x.cp, x.type].filter(Boolean).join(' '));
 function simHtml(similar, off) {
-  if (!similar.length) return '<p class="small mute">Brak innych podobnych transakcji.</p>';
-  return `<p class="small">Podobne transakcje (${similar.length}) – odznacz te, które nie pasują:</p><div class="simlist">${similar.slice(0, 150).map(x =>
-    `<label class="sim"><input type="checkbox" data-id="${esc(x.id)}"${off ? '' : ' checked'}><span class="small mute">${esc(fmtD(x.date))}</span><span class="nm">${esc(DF.label(x))}<small>${esc(x.cat)}</small></span><b class="num">${esc(money(x.amount, x.cur))}</b></label>`).join('')}</div>` +
-    (similar.length > 150 ? `<p class="small mute">…i ${similar.length - 150} kolejnych (też zostaną zmienione).</p>` : '');
+  return `<label for="simTxt" class="simtxt">Tylko gdy opis zawiera (opcjonalnie)</label><input id="simTxt" placeholder="np. prezent, paliwo, faktura">
+    <p class="small mute" style="margin:4px 0 0">Sklep albo numer rachunku nie zawsze wystarcza – wpisz słowo z tytułu, a reguła zadziała tylko dla takich transakcji.</p>` +
+    (!similar.length ? '<p class="small mute">Brak innych podobnych transakcji.</p>' :
+    `<p class="small" id="simHead">Podobne transakcje (${similar.length}) – odznacz te, które nie pasują:</p><div class="simlist">${similar.slice(0, 150).map(x =>
+    `<label class="sim" data-t="${esc(txNorm(x))}"><input type="checkbox" data-id="${esc(x.id)}"${off ? '' : ' checked'}><span class="small mute">${esc(fmtD(x.date))}</span><span class="nm">${esc(DF.label(x))}<small>${esc(x.cat)} · ${esc(x.title.slice(0, 60))}</small></span><b class="num">${esc(money(x.amount, x.cur))}</b></label>`).join('')}</div>` +
+    (similar.length > 150 ? `<p class="small mute">…i ${similar.length - 150} kolejnych (też zostaną zmienione).</p>` : ''));
+}
+function bindSim(similar) {
+  const inp = $('#simTxt'); if (!inp) return;
+  inp.oninput = () => {
+    const q = DF.norm(inp.value); let n = 0;
+    $$('#dlgB .sim').forEach(l => { const on = !q || l.dataset.t.includes(q); l.classList.toggle('hidden', !on); if (on) n++; });
+    const hd = $('#simHead'); if (hd) hd.textContent = q ? `Pasujące do „${inp.value.trim()}” (${n} z ${similar.length}):` : `Podobne transakcje (${similar.length}) – odznacz te, które nie pasują:`;
+  };
 }
 let refundMode = false;
 function applySimilar(similar, set) {
-  const off = new Set([...$$('#dlgB .sim input')].filter(i => !i.checked).map(i => i.dataset.id));
-  const shown = new Set([...$$('#dlgB .sim input')].map(i => i.dataset.id));
+  const q = DF.norm(($('#simTxt') || {}).value || '');
+  const boxes = new Map([...$$('#dlgB .sim input')].map(i => [i.dataset.id, i]));
   let n = 0;
   for (const x of similar) {
-    if (off.has(x.id) || !shown.has(x.id) && refundMode) { if (off.has(x.id) && !refundMode) { x.manual = true; x.by = 'manual'; x.upd = Date.now(); } continue; } // świadomie inne – aplikacja się tego nauczy
-    set(x); x.by = 'rule'; x.upd = Date.now(); n++;
+    if (q && !txNorm(x).includes(q)) continue;                       // nie spełnia warunku – bez zmian
+    const b = boxes.get(x.id);
+    if (b ? !b.checked : refundMode) { if (b && !refundMode && !q) { x.manual = true; x.by = 'manual'; x.ok = true; x.upd = Date.now(); } continue; } // świadomie inne
+    set(x); x.by = 'rule'; x.ok = true; x.upd = Date.now(); n++;
   }
   return n;
 }
+const condFrom = () => { const v = (($('#simTxt') || {}).value || '').trim(); return v ? { text: v } : null; };
 function changeCat(t, cat) {
-  t.cat = cat; t.manual = true; t.by = 'manual'; t.upd = Date.now();
+  t.cat = cat; t.manual = true; t.by = 'manual'; t.ok = true; t.upd = Date.now();
   const c = DF.catOf(db, cat); if (c && c.scope) t.scope = c.scope;
   persist();
   const rk = DF.ruleKey(t), similar = similarList(t, rk, cat);
@@ -900,17 +1035,18 @@ function changeCat(t, cat) {
     `<p class="small">Dotyczy: ${esc(rk.text)}.</p>${simHtml(similar, refundMode)}
     <label class="chkl"><input type="checkbox" id="simRule"${refundMode ? '' : ' checked'}> zapamiętaj też dla przyszłych importów</label>`, [
     { label: similar.length ? 'Zastosuj do zaznaczonych' : 'Zapisz', primary: true, onClick: () => {
-      const rule = $('#simRule').checked;
+      const rule = $('#simRule').checked, cond = condFrom();
       const n = applySimilar(similar, x => { x.cat = cat; if (c && c.scope) x.scope = c.scope; });
-      if (rule) saveRule(rk, { sign: t.amount < 0 ? -1 : 1, cat, scope: c && c.scope || '' });
-      persist(); render(); toast((n ? `Zmieniono ${n} podobnych` : 'Zapisano') + (rule ? ' · reguła zapamiętana' : ''));
+      if (rule) saveRule(rk, { sign: t.amount < 0 ? -1 : 1, cat, scope: c && c.scope || '', cond });
+      persist(); render(); toast((n ? `Zmieniono ${n} podobnych` : 'Zapisano') + (rule ? ' · reguła zapamiętana' + (cond ? ` (gdy opis zawiera „${cond.text}”)` : '') : ''));
     } },
-    { label: 'Tylko ta transakcja', onClick: () => render() }]);
+    { label: 'Tylko ta transakcja', onClick: () => render() }], () => bindSim(similar));
 }
 function saveRule(rk, o) {
-  const old = db.rules.find(r => !r.deleted && r.type === rk.type && r.value === rk.value && (r.sign || 0) === (o.sign || 0));
+  const ct = r => DF.norm((r.cond || {}).text || '');
+  const old = db.rules.find(r => !r.deleted && r.type === rk.type && r.value === rk.value && (r.sign || 0) === (o.sign || 0) && ct(r) === ct(o));
   if (old) { Object.assign(old, o, { upd: Date.now() }); return; }
-  db.rules.unshift({ id: 'u' + Date.now().toString(36), type: rk.type, value: rk.value, label: rk.text, cat: o.cat, sign: o.sign || 0, scope: o.scope || '', split: o.split ?? null, upd: Date.now() });
+  db.rules.unshift({ id: 'u' + Date.now().toString(36), type: rk.type, value: rk.value, label: rk.text, cat: o.cat, sign: o.sign || 0, scope: o.scope || '', split: o.split ?? null, cond: o.cond || null, upd: Date.now() });
 }
 
 function splitPicker(cur, def) {
@@ -932,9 +1068,9 @@ function readSplit(root) {
 const defShare = () => ((db.settings.partner || {}).share ?? 50) / 100;
 
 // Przypisanie rachunku do Twoich kont
-const TYPE_OPTS = sel => Object.entries(DF.OWN_TYPES).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${l}</option>`).join('');
+const TYPE_OPTS = sel => Object.keys(DF.OWN_TYPES).map(k => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(DF.typeName(db, k))}</option>`).join('');
 function assignDialog(iban, name, guess, after) {
-  const opts = DF.ownList(db).map(o => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(DF.OWN_TYPES[o.type])})</option>`).join('');
+  const opts = DF.ownList(db).map(o => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(DF.typeName(db, o.type))})</option>`).join('');
   dialog('Czyj to rachunek?', `<p class="small">${esc(name)}${iban ? '<br><span class="mute">' + esc(iban) + '</span>' : ''}</p>
     <label for="aTo">To moje konto</label><select id="aTo"><option value="">+ nowe konto…</option>${opts}</select>
     <div id="aNew"><label for="aNm">Nazwa</label><input id="aNm" value="${esc(name.split(',')[0].slice(0, 40))}">
@@ -969,7 +1105,7 @@ function txDialog(t) {
     ${t.cpAcc ? '<div class="row" style="margin-top:12px"><button type="button" id="dOwn">To przelew na moje konto…</button></div>' : ''}`;
   const btns = [{ label: 'Zapisz', primary: true, onClick: () => {
     const root = $('#dlgB'), cat = $('#dCat').value, split = readSplit(root), c = DF.catOf(db, cat), sim = $('#dSim') && $('#dSim').checked;
-    t.cat = cat; t.split = split; t.note = $('#dNote').value.trim(); t.manual = true; t.by = 'manual'; if (c && c.scope) t.scope = c.scope; t.upd = Date.now();
+    t.cat = cat; t.split = split; t.note = $('#dNote').value.trim(); t.manual = true; t.by = 'manual'; t.ok = true; if (c && c.scope) t.scope = c.scope; t.upd = Date.now();
     persist(); render();
     if (sim) {
       const rk = DF.ruleKey(t), similar = allTx().filter(x => x !== t && !x.xfer && (x.amount < 0) === (t.amount < 0) && DF.matchesKey(x, rk) && !(x.manual && x.by === 'manual'));
@@ -977,11 +1113,11 @@ function txDialog(t) {
       setTimeout(() => dialog('Podobne do: ' + DF.label(t), `<p class="small">Ustawię: <b>${esc(cat)}</b>${split != null ? ', wspólne – Twoje ' + pct(split) : ''}.</p>${simHtml(similar, refundMode)}
         <label class="chkl"><input type="checkbox" id="simRule"${refundMode ? '' : ' checked'}> zapamiętaj też dla przyszłych importów</label>`, [
         { label: 'Zastosuj do zaznaczonych', primary: true, onClick: () => {
-          const rule = $('#simRule').checked;
+          const rule = $('#simRule').checked, cond = condFrom();
           const n = applySimilar(similar, x => { x.cat = cat; x.split = split; if (c && c.scope) x.scope = c.scope; });
-          if (rule) saveRule(rk, { sign: t.amount < 0 ? -1 : 1, cat, scope: c && c.scope || '', split });
+          if (rule) saveRule(rk, { sign: t.amount < 0 ? -1 : 1, cat, scope: c && c.scope || '', split, cond });
           persist(); render(); toast(`Zmieniono ${n} podobnych`);
-        } }, { label: 'Anuluj' }]), 0);
+        } }, { label: 'Anuluj' }], () => bindSim(similar)), 0);
     }
   } }];
   if (t.src === 'manual') btns.push({ label: 'Usuń wpis', onClick: () => { t.deleted = true; t.upd = Date.now(); persist(); render(); toast('Usunięto wpis'); } });
@@ -1044,7 +1180,7 @@ function renderSav() {
   $('#savVerdict').textContent = has.length ? `W okresie ${p.label} oszczędności ${chg >= 0 ? 'wzrosły' : 'spadły'} o ${zl0.format(Math.abs(chg))}, z czego ${zl0.format(net)} to Twoje wpłaty netto.` : 'Wpisz stany kont, żeby zobaczyć sumę.';
   $('#savCards').innerHTML = rows.map(r => {
     const o = r.o, src = o.accId ? 'saldo z wyciągu' : r.last ? `ostatni wpisany stan: ${zl0.format(r.last.amount)} (${fmtD(r.last.date)})` : 'brak wpisanego stanu';
-    return `<div class="panel scard" data-id="${esc(o.id)}"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(o.name)}</h3><span class="chip">${esc(DF.OWN_TYPES[o.type])}</span></div>
+    return `<div class="panel scard" data-id="${esc(o.id)}"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(o.name)}</h3><span class="chip">${esc(DF.typeName(db, o.type))}</span></div>
       <div class="big" style="margin:8px 0 2px">${r.has ? zl0.format(r.now) : '—'}</div>
       <div class="small mute">${esc(src)}</div>
       ${r.has ? spark(r.fn, p.to.slice(0, 7)) : ''}
@@ -1086,26 +1222,43 @@ const KINDS = { exp: 'wydatek', inc: 'wpływ', sav: 'oszczędności', tr: 'pomij
 function renderSet() {
   const all = allTx(), catCount = {}, xfCount = {};
   for (const t of all) { catCount[t.cat] = (catCount[t.cat] || 0) + 1; if (t.xfer) xfCount[t.xfer.key] = (xfCount[t.xfer.key] || 0) + 1; }
-  // kategorie
-  const order = ['exp', 'inc', 'sav', 'tr'];
-  const cats = db.categories.filter(c => !DF.LOCKED.includes(c.name)).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.name.localeCompare(b.name, 'pl'));
-  $('#catTbl').innerHTML = `<table><thead><tr><th>Nazwa</th><th>Typ</th><th class="c">Firmowa</th><th class="num">Transakcje</th><th></th></tr></thead><tbody>${cats.map(c => `<tr data-n="${esc(c.name)}">
+  // kategorie: Wydatki/Wpływy → rodzaj → kategoria, alfabetycznie
+  const grpOpts = (kind, sel) => DF.groupList(db, kind).map(g => `<option value="${esc(g.id)}"${g.id === sel ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
+  let rows = '';
+  for (const k of KORDER) for (const g of DF.groupList(db, k)) {
+    const cs = catsSorted(k).filter(c => DF.groupOf(db, c).id === g.id); if (!cs.length) continue;
+    rows += `<tr class="gh"><td colspan="6"><b>${esc(DF.KIND_NAMES[k])} · ${esc(g.name)}</b></td></tr>` + cs.map(c => `<tr data-n="${esc(c.name)}">
     <td><input value="${esc(c.name)}" aria-label="Nazwa kategorii"></td>
-    <td><select aria-label="Typ">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}"${c.kind === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
+    <td><select data-f="kind" aria-label="Typ">${Object.entries(KINDS).map(([kk, l]) => `<option value="${kk}"${c.kind === kk ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
+    <td><select data-f="grp" aria-label="Rodzaj">${grpOpts(k, g.id)}</select></td>
     <td class="c"><input type="checkbox" aria-label="Firmowa" ${c.scope === 'firma' ? 'checked' : ''} style="width:auto;min-height:0"></td>
-    <td class="num">${catCount[c.name] || 0}</td><td><button class="link" data-del>usuń</button></td></tr>`).join('')}</tbody></table>`;
+    <td class="num">${catCount[c.name] || 0}</td><td><button class="link" data-del>usuń</button></td></tr>`).join('');
+  }
+  $('#catTbl').innerHTML = `<table><thead><tr><th>Nazwa</th><th>Typ</th><th>Rodzaj</th><th class="c">Firmowa</th><th class="num">Transakcje</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   $$('#catTbl tr[data-n]').forEach(tr => {
     const name = tr.dataset.n, c = DF.catOf(db, name);
     tr.querySelector('input').onchange = e => { try { const n = DF.renameCat(db, name, e.target.value); persist(); toast(`Zmieniono nazwę (${n} transakcji)`); renderSet(); } catch (err) { toast(err.message); e.target.value = name; } };
-    tr.querySelector('select').onchange = e => { c.kind = e.target.value; c.upd = Date.now(); persist(); toast('Zmieniono typ kategorii'); };
+    tr.querySelector('[data-f=kind]').onchange = e => { c.kind = e.target.value; c.group = DF.otherGroup(c.kind); c.upd = Date.now(); persist(); renderSet(); toast('Zmieniono typ kategorii – trafiła do rodzaju „Pozostałe”'); };
+    tr.querySelector('[data-f=grp]').onchange = e => { c.group = e.target.value; c.upd = Date.now(); persist(); renderSet(); toast('Przypisano do rodzaju „' + DF.groupOf(db, c).name + '”'); };
     tr.querySelector('input[type=checkbox]').onchange = e => { c.scope = e.target.checked ? 'firma' : ''; c.upd = Date.now(); for (const t of allTx()) if (t.cat === name && c.scope) { t.scope = 'firma'; t.upd = Date.now(); } persist(); };
     tr.querySelector('[data-del]').onclick = () => {
       const others = db.categories.filter(x => x.name !== name && !DF.LOCKED.includes(x.name));
       const def = others.find(x => x.kind === c.kind && /^Inne/.test(x.name)) || others.find(x => x.kind === c.kind) || others[0];
-      dialog('Usunąć kategorię „' + name + '”?', `<p class="small">${catCount[name] || 0} transakcji i reguły z tą kategorią zostaną przeniesione do:</p><select id="delTo">${catOptions(def && def.name)}</select>`.replace(`<option selected>${esc(name)}</option>`, '').replace(`<option>${esc(name)}</option>`, ''), [
+      dialog('Usunąć kategorię „' + name + '”?', `<p class="small">${catCount[name] || 0} transakcji i reguły z tą kategorią zostaną przeniesione do:</p><select id="delTo">${catOptions(def && def.name)}</select>`, [
         { label: 'Usuń i przenieś', primary: true, onClick: () => { const n = DF.deleteCat(db, name, $('#delTo').value); persist(); renderSet(); toast(`Usunięto. Przeniesiono ${n} transakcji.`); } },
-        { label: 'Anuluj' }]);
+        { label: 'Anuluj' }], root => { const o = [...root.querySelectorAll('#delTo option')].find(x => x.textContent === name); if (o) o.remove(); });
     };
+  });
+  $('#newGrp').innerHTML = grpOpts($('#newKind').value, DF.otherGroup($('#newKind').value));
+  // rodzaje
+  $('#grpTbl').innerHTML = `<table><thead><tr><th>Rodzaj</th><th>Dla</th><th class="num">Kategorie</th><th></th></tr></thead><tbody>${KORDER.flatMap(k => DF.groupList(db, k).map(g => {
+    const n = db.categories.filter(c => !DF.LOCKED.includes(c.name) && DF.groupOf(db, c).id === g.id).length, fixed = g.id === DF.otherGroup(k);
+    return `<tr data-g="${esc(g.id)}"><td><input value="${esc(g.name)}" aria-label="Nazwa rodzaju"></td><td class="small mute">${esc(DF.KIND_NAMES[k])}</td><td class="num">${n}</td><td>${fixed ? '' : '<button class="link" data-del>usuń</button>'}</td></tr>`;
+  })).join('')}</tbody></table>`;
+  $$('#grpTbl tr[data-g]').forEach(tr => {
+    const g = db.groups.find(x => x.id === tr.dataset.g);
+    tr.querySelector('input').onchange = e => { const v = e.target.value.trim(); if (!v) { e.target.value = g.name; return; } g.name = v; g.upd = Date.now(); persist(); renderSet(); };
+    const d = tr.querySelector('[data-del]'); if (d) d.onclick = () => { try { const n = DF.deleteGroup(db, g.id); persist(); renderSet(); toast(`Usunięto rodzaj${n ? ', ' + n + ' kategorii w „Pozostałe”' : ''}`); } catch (e) { toast(e.message); } };
   });
   // moje konta
   const own = DF.ownList(db).sort((a, b) => Object.keys(DF.OWN_TYPES).indexOf(a.type) - Object.keys(DF.OWN_TYPES).indexOf(b.type));
@@ -1125,6 +1278,8 @@ function renderSet() {
     const del = tr.querySelector('[data-del]');
     if (del) del.onclick = () => { o.deleted = true; o.upd = Date.now(); const n = DF.recategorize(db); persist(); renderSet(); toast(`Usunięto${n ? ', przeliczono ' + n + ' transakcji' : ''}`); };
   });
+  $('#typeNames').innerHTML = Object.entries(DF.OWN_TYPES).map(([k, l]) => `<label style="margin:0;flex:1;min-width:170px">${esc(l)}<input data-t="${k}" value="${esc(((db.settings.typeNames || {})[k]) || '')}" placeholder="${esc(l)}"></label>`).join('');
+  $$('#typeNames input').forEach(i => i.onchange = () => { db.settings.typeNames = db.settings.typeNames || {}; const v = i.value.trim(); if (v) db.settings.typeNames[i.dataset.t] = v; else delete db.settings.typeNames[i.dataset.t]; db.settings.upd = Date.now(); $('#ownNewTp').innerHTML = TYPE_OPTS('savings'); persist(); renderSet(); toast('Zapisano nazwę typu'); });
   const rev = DF.reviewList(db);
   $('#revTitle').textContent = rev.length ? `Do sprawdzenia (${rev.length})` : 'Do sprawdzenia';
   $('#revList').innerHTML = rev.length ? rev.map(r => `<div class="cand" data-k="${esc(r.key)}"><span><b>${esc(r.name)}</b> <span class="small mute">${r.iban ? '…' + esc(r.iban.slice(-8)) + ' · ' : ''}${r.n} przelewów · ${zl0.format(r.sum)} · ostatni ${esc(fmtD(r.last))}</span></span>
@@ -1145,8 +1300,21 @@ function renderSet() {
   $('#pName').value = p.name || ''; $('#pLabel').value = p.label || ''; $('#pIb').value = (p.ibans || []).join('\n'); $('#pShare').value = p.share ?? 50; $('#pSince').value = p.since || '';
   // reguły
   const rules = db.rules.filter(r => !r.deleted);
-  $('#ruleTbl').innerHTML = rules.length ? `<table><thead><tr><th>Gdy</th><th>Kategoria</th><th>Podział</th><th></th></tr></thead><tbody>${rules.map(r => `<tr><td>${esc(r.label || r.value)}</td><td>${esc(r.cat)}</td><td>${r.split != null ? 'Twoje ' + pct(r.split) : '–'}</td><td><button class="link" data-id="${esc(r.id)}">usuń</button></td></tr>`).join('')}</tbody></table>` : '<p class="mute">Brak własnych reguł.</p>';
-  $$('#ruleTbl button').forEach(b => b.onclick = () => { const r = db.rules.find(x => x.id === b.dataset.id); r.deleted = true; r.upd = Date.now(); persist(); renderSet(); });
+  $('#ruleTbl').innerHTML = rules.length ? `<table><thead><tr><th>Gdy</th><th>Opis zawiera</th><th>Kwota od</th><th>do</th><th>Kategoria</th><th>Podział</th><th></th></tr></thead><tbody>${rules.map(r => { const k = r.cond || {}; return `<tr data-id="${esc(r.id)}"><td class="small">${esc(r.label || r.value)}${r.sign ? `<br><span class="mute">${r.sign < 0 ? 'tylko wydatki' : 'tylko wpływy'}</span>` : ''}</td>
+    <td><input data-f="text" value="${esc(k.text || '')}" placeholder="dowolny" style="min-width:110px"></td>
+    <td><input data-f="min" type="number" min="0" step="0.01" value="${esc(k.min ?? '')}" style="width:90px"></td>
+    <td><input data-f="max" type="number" min="0" step="0.01" value="${esc(k.max ?? '')}" style="width:90px"></td>
+    <td><select data-f="cat">${catOptions(r.cat)}</select></td><td class="small">${r.split != null ? 'Twoje ' + pct(r.split) : '–'}</td><td><button class="link" data-del>usuń</button></td></tr>`; }).join('')}</tbody></table>` : '<p class="mute">Brak własnych reguł.</p>';
+  $$('#ruleTbl tr[data-id]').forEach(tr => {
+    const r = db.rules.find(x => x.id === tr.dataset.id);
+    const save = () => {
+      const v = f => tr.querySelector(`[data-f=${f}]`).value.trim();
+      r.cond = { text: v('text'), min: v('min') === '' ? null : +v('min'), max: v('max') === '' ? null : +v('max') }; r.cat = v('cat'); r.upd = Date.now();
+      const n = DF.recategorize(db); persist(); toast('Zapisano regułę' + (n ? `, przeliczono ${n} niezatwierdzonych transakcji` : ''));
+    };
+    tr.querySelectorAll('[data-f]').forEach(i => i.onchange = save);
+    tr.querySelector('[data-del]').onclick = () => { r.deleted = true; r.upd = Date.now(); persist(); renderSet(); };
+  });
   // pozostałe
   $('#ryc').value = db.settings.ryczalt; $('#owners').value = (db.settings.owners || []).join(', ');
   $('#rates').innerHTML = Object.keys(db.settings.rates).filter(c => c !== 'PLN').map(c => `<label style="margin:0;flex:1;min-width:110px">${c}<input data-c="${c}" type="number" step="0.0001" value="${db.settings.rates[c]}"></label>`).join('');
@@ -1164,8 +1332,10 @@ $('#addCat').onclick = () => {
   const n = $('#newCat').value.trim(); if (!n) return;
   if (DF.catOf(db, n)) { toast('Taka kategoria już istnieje'); return; }
   delete db.catAlias[n]; db.aliasUpd = Date.now();
-  db.categories.push({ name: n, kind: $('#newKind').value, scope: '', upd: Date.now() }); $('#newCat').value = ''; persist(); renderSet(); toast('Dodano kategorię „' + n + '”');
+  db.categories.push({ name: n, kind: $('#newKind').value, group: $('#newGrp').value || DF.otherGroup($('#newKind').value), scope: '', upd: Date.now() }); $('#newCat').value = ''; persist(); renderSet(); toast('Dodano kategorię „' + n + '”');
 };
+$('#newKind').onchange = () => { $('#newGrp').innerHTML = DF.groupList(db, $('#newKind').value).map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join(''); $('#newGrp').value = DF.otherGroup($('#newKind').value); };
+$('#addGrp').onclick = () => { try { const g = DF.addGroup(db, $('#newGrpName').value, $('#newGrpKind').value); $('#newGrpName').value = ''; persist(); renderSet(); toast('Dodano rodzaj „' + g.name + '”'); } catch (e) { toast(e.message); } };
 $('#ownNewTp').innerHTML = TYPE_OPTS('savings');
 $('#ownAdd').onclick = () => {
   const nm = $('#ownNewNm').value.trim(), ib = DF.normIban($('#ownNewIb').value);

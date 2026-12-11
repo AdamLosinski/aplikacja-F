@@ -128,6 +128,37 @@
     ['Rozliczenia wspólne', 'tr'], [XFER, 'tr']
   ].map(([name, kind, scope]) => ({ name, kind, scope: scope || '' }));
   const LOCKED = [XFER]; // kategoria techniczna – nie do edycji ani wyboru
+  // Rodzaje (grupy) kategorii – drugi poziom drzewka: Wydatki/Wpływy → rodzaj → kategoria
+  const KIND_NAMES = { exp: 'Wydatki', inc: 'Wpływy', sav: 'Oszczędności', tr: 'Pomijane w sumach' };
+  const DEFAULT_GROUPS = [
+    ['g-exp-dom', 'Dom i rachunki', 'exp', ['Mieszkanie i media', 'Kredyty', 'Ubezpieczenia', 'Podatki i urzędy', 'Karta kredytowa']],
+    ['g-exp-cod', 'Codzienne', 'exp', ['Jedzenie', 'Zakupy', 'Zdrowie i sport', 'Gotówka']],
+    ['g-exp-tra', 'Transport', 'exp', ['Transport i auto']],
+    ['g-exp-prz', 'Przyjemności', 'exp', ['Restauracje', 'Rozrywka', 'Podróże', 'Prezenty i okazje', 'Subskrypcje']],
+    ['g-exp-fir', 'Firma', 'exp', ['Firma: ZUS i księgowość', 'Firma: koszty']],
+    ['g-inc-pra', 'Praca', 'inc', ['Wynagrodzenie', 'Przychód firmy']],
+    ['g-exp-other', 'Pozostałe', 'exp', []], ['g-inc-other', 'Pozostałe', 'inc', []], ['g-sav-other', 'Pozostałe', 'sav', []], ['g-tr-other', 'Pozostałe', 'tr', []]
+  ];
+  const otherGroup = kind => 'g-' + kind + '-other';
+  const groupList = (db, kind) => (db.groups || []).filter(g => !g.deleted && (!kind || g.kind === kind))
+    .sort((a, b) => (a.id === otherGroup(a.kind)) - (b.id === otherGroup(b.kind)) || a.name.localeCompare(b.name, 'pl'));
+  function groupOf(db, cat) {
+    const c = typeof cat === 'string' ? catOf(db, cat) : cat; if (!c) return null;
+    const g = (db.groups || []).find(x => x.id === c.group && !x.deleted && x.kind === c.kind);
+    return g || (db.groups || []).find(x => x.id === otherGroup(c.kind));
+  }
+  function addGroup(db, name, kind) {
+    name = String(name || '').trim(); if (!name) throw new Error('Podaj nazwę rodzaju.');
+    if (groupList(db, kind).some(g => g.name.toLowerCase() === name.toLowerCase())) throw new Error('Taki rodzaj już istnieje.');
+    const g = { id: 'g-' + Date.now().toString(36), name, kind, upd: Date.now() }; db.groups.push(g); return g;
+  }
+  function deleteGroup(db, id) {
+    const g = db.groups.find(x => x.id === id); if (!g || id === otherGroup(g.kind)) throw new Error('Tego rodzaju nie można usunąć.');
+    g.deleted = true; g.upd = Date.now();
+    let n = 0; for (const c of db.categories) if (c.group === id) { c.group = otherGroup(g.kind); c.upd = Date.now(); n++; }
+    return n;
+  }
+  const typeName = (db, k) => (((db && db.settings) || {}).typeNames || {})[k] || OWN_TYPES[k] || k;
 
   // [regex na znormalizowanym tekście, kategoria, znak kwoty: 1 = tylko wpływ, -1 = tylko wydatek]
   const R = (re, cat, sign) => ({ re: new RegExp(re), cat, sign: sign || 0 });
@@ -244,11 +275,21 @@
     return (t.cpAcc && pick(L.acc[g + t.cpAcc])) || pick(L.mer[g + merchantKey(t)]) || (t.cp ? pick(L.cp[g + norm(t.cp).split(' ').slice(0, 3).join(' ')]) : null);
   }
 
+  // Dodatkowe warunki reguły: słowo w opisie i zakres kwoty (wartość bezwzględna)
+  function condOk(r, t, text) {
+    const k = r.cond || {}, a = Math.abs(t.amount);
+    if (k.text && !(text || txText(t)).includes(norm(k.text))) return false;
+    if (k.min != null && k.min !== '' && a < +k.min) return false;
+    if (k.max != null && k.max !== '' && a > +k.max) return false;
+    return true;
+  }
   function categorize(t, db) {
     const text = txText(t), acc = (db.accounts || {})[t.acc] || {}, C = n => resolve(db, n);
-    for (const r of db.rules || []) {
+    // reguły z dodatkowymi warunkami są dokładniejsze – sprawdzane najpierw
+    const rules = (db.rules || []).slice().sort((a, b) => !!(b.cond && (b.cond.text || b.cond.min || b.cond.max)) - !!(a.cond && (a.cond.text || a.cond.min || a.cond.max)));
+    for (const r of rules) {
       if (r.deleted || (r.sign && Math.sign(t.amount) !== r.sign)) continue;
-      if ((r.type === 'acc' && t.cpAcc && t.cpAcc === r.value) || (r.type === 'text' && r.value && text.includes(r.value)) || (r.type === 'mer' && r.value && merchantKey(t) === r.value))
+      if (((r.type === 'acc' && t.cpAcc && t.cpAcc === r.value) || (r.type === 'text' && r.value && text.includes(r.value)) || (r.type === 'mer' && r.value && merchantKey(t) === r.value)) && condOk(r, t, text))
         return { cat: C(r.cat), scope: r.scope || null, split: r.split ?? null, by: 'rule' };
     }
     if (partnerMatch(t, db)) return { cat: C('Rozliczenia wspólne'), by: 'partner' };
@@ -267,8 +308,8 @@
     const x = detectXfer(t, db);
     t.xfer = x || undefined;
     if (x) { if (!t.manual || t.cat === XFER || !catOf(db, t.cat)) { t.cat = XFER; t.by = 'xfer'; } t.scope = accType(db, t.acc) === 'business' ? 'firma' : 'prywatne'; return t; }
-    if (t.cat === XFER) { t.manual = false; }
-    if (t.manual) return t;
+    if (t.cat === XFER) { t.manual = false; t.ok = false; }
+    if (t.manual || t.ok) return t;
     const r = categorize(t, db);
     const c = catOf(db, r.cat);
     t.cat = r.cat; t.by = r.by;
@@ -304,7 +345,7 @@
   // ---------- baza ----------
   function emptyDb() {
     return migrate({
-      v: 3, accounts: {}, tx: {}, rules: [], own: {}, notOwn: [], categories: DEFAULT_CATS.map(c => ({ ...c })),
+      v: 4, accounts: {}, tx: {}, rules: [], own: {}, notOwn: [], categories: DEFAULT_CATS.map(c => ({ ...c })),
       settings: { owners: [], rates: { PLN: 1, EUR: 4.25, USD: 3.7, GBP: 4.95, CHF: 4.5 }, ratesAuto: true, ryczalt: 12 },
       importedFiles: {}, log: []
     });
@@ -315,6 +356,8 @@
     db.settings.partner = db.settings.partner || { name: '', label: '', ibans: [], since: '', share: 50 };
     db.categories = db.categories || [];
     db.own = db.own || {}; db.notOwn = db.notOwn || [];
+    db.groups = db.groups || [];
+    for (const [id, name, kind] of DEFAULT_GROUPS) if (!db.groups.some(g => g.id === id)) db.groups.push({ id, name, kind, upd: 0 });
     if (old < 3) {
       for (const a of Object.values(db.accounts || {})) registerAccount(db, a);
       const legacy = { ...(db.ownAccounts || {}) }; for (const ib of db.ownIbans || []) legacy[ib] = legacy[ib] || { label: '', type: 'tr' };
@@ -331,7 +374,9 @@
       delete db.ownAccounts; delete db.ownIbans;
     }
     for (const c of DEFAULT_CATS) if (!db.catAlias[c.name] && !db.categories.some(x => x.name === c.name)) db.categories.push({ ...c });
-    db.v = 3;
+    for (const c of db.categories) if (!c.group) { const d = DEFAULT_GROUPS.find(g => g[2] === c.kind && g[3].includes(c.name)); c.group = d ? d[0] : otherGroup(c.kind); }
+    if (old < 4) for (const t of Object.values(db.tx)) if (t.by === 'rule' && !t.manual) t.ok = true; // dawniej „zastosuj do podobnych” = Twoja decyzja
+    db.v = 4;
     if (old < 3) { for (const t of Object.values(db.tx)) if (t.cat === 'Oszczędności' || t.cat === 'Przelew własny') { if (!catOf(db, t.cat)) t.manual = false; } recategorize(db); }
     return db;
   }
@@ -558,6 +603,8 @@
     out.rules = Object.values(rules).sort((x, y) => (y.upd || 0) - (x.upd || 0));
     for (const id in b.own) if (!out.own[id] || (b.own[id].upd || 0) > (out.own[id].upd || 0)) out.own[id] = b.own[id];
     out.notOwn = [...new Set([...(out.notOwn || []), ...(b.notOwn || [])])];
+    const gs = {}; for (const g of [...(out.groups || []), ...(b.groups || [])]) if (!gs[g.id] || (g.upd || 0) > (gs[g.id].upd || 0)) gs[g.id] = g;
+    out.groups = Object.values(gs);
     // mapa zmian nazw/usunięć zawsze w całości z nowszej strony – sumowanie przywracało usunięte wpisy
     if ((b.aliasUpd || 0) > (out.aliasUpd || 0)) { out.catAlias = { ...b.catAlias }; out.aliasUpd = b.aliasUpd; }
     for (const k in out.catAlias) if (out.catAlias[k] === k) delete out.catAlias[k];
@@ -592,6 +639,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, deriveKey, encrypt, decrypt };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, deriveKey, encrypt, decrypt };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
