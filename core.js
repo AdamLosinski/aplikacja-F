@@ -231,6 +231,7 @@
     const add = (m, k, c) => { if (!k) return; const v = m[k] = m[k] || {}; v[c] = (v[c] || 0) + 1; };
     for (const t of Object.values(db.tx)) {
       if (t.deleted || !t.manual || t.by !== 'manual' || !t.cat || t.cat === XFER) continue;
+      if (t.amount > 0 && kindOf(db, t.cat) === 'exp') continue; // zwrot za wydatek to decyzja jednorazowa – nie ucz się z niego
       const g = t.amount < 0 ? '-' : '+', cpk = norm(t.cp).split(' ').slice(0, 3).join(' ');
       if (t.cpAcc) add(by.acc, g + t.cpAcc, t.cat); const mk = merchantKey(t); if (mk) add(by.mer, g + mk, t.cat); if (cpk) add(by.cp, g + cpk, t.cat);
     }

@@ -848,7 +848,7 @@ function renderTx() {
   $('#txSum').innerHTML = `<span>${list.length} transakcji${all ? '' : ' · ' + esc(p.label)}</span> · ` + (ty === 'xfer' ? `<span>wysłane między kontami <b class="num">${zl0.format(moved)}</b></span>` : `<span>wpływy <b class="num">${zl0.format(s.inc)}</b></span> · <span>wydatki <b class="num">${zl0.format(s.exp)}</b></span>`);
   $('#txList').innerHTML = list.length ? list.slice(0, ui.limit).map(t => {
     const acc = db.accounts[t.acc] || {}, k = DF.kindOf(db, t.cat);
-    const chips = (t.payer === 'partner' ? `<span class="chip sh">płaci ${esc(partnerLabel())}</span>` : '') + (t.split != null ? `<span class="chip sh">wspólne · Twoje ${pct(t.split)}</span>` : '') + (t.by === 'learned' ? '<span class="chip" title="Kategoria nauczona z Twoich wcześniejszych decyzji">nauczona</span>' : '');
+    const chips = (t.payer === 'partner' ? `<span class="chip sh">płaci ${esc(partnerLabel())}</span>` : '') + (t.split != null ? `<span class="chip sh">wspólne · Twoje ${pct(t.split)}</span>` : '') + (t.by === 'learned' ? '<span class="chip" title="Kategoria nauczona z Twoich wcześniejszych decyzji">nauczona</span>' : '') + (t.amount > 0 && k === 'exp' ? '<span class="chip sh" title="Wpływ w kategorii wydatku – zmniejsza wydatki tej kategorii">zwrot · obniża wydatki</span>' : '');
     const mine = t.split != null || t.payer === 'partner' ? `<small>Twoje: ${money(t.amount * (t.split ?? 0.5), t.cur)}</small>` : '';
     const mid = t.xfer ? `<span class="xf${t.xfer.review ? ' rv' : ''}" title="Przelew między Twoimi kontami">${esc(xfDesc(t))}${t.xfer.review ? ' · sprawdź' : ''}</span><span></span>` :
       `<select aria-label="Kategoria">${catOptions(t.cat)}</select>
@@ -873,17 +873,19 @@ $('#addManual').onclick = () => manualDialog('partner');
 
 // Zmiana kategorii: podgląd podobnych z polami wyboru
 function similarList(t, rk, cat) { return allTx().filter(x => x !== t && !x.xfer && (x.amount < 0) === (t.amount < 0) && DF.matchesKey(x, rk) && x.cat !== cat && !(x.manual && x.by === 'manual')); }
-function simHtml(similar) {
+function simHtml(similar, off) {
   if (!similar.length) return '<p class="small mute">Brak innych podobnych transakcji.</p>';
   return `<p class="small">Podobne transakcje (${similar.length}) – odznacz te, które nie pasują:</p><div class="simlist">${similar.slice(0, 150).map(x =>
-    `<label class="sim"><input type="checkbox" data-id="${esc(x.id)}" checked><span class="small mute">${esc(fmtD(x.date))}</span><span class="nm">${esc(DF.label(x))}<small>${esc(x.cat)}</small></span><b class="num">${esc(money(x.amount, x.cur))}</b></label>`).join('')}</div>` +
+    `<label class="sim"><input type="checkbox" data-id="${esc(x.id)}"${off ? '' : ' checked'}><span class="small mute">${esc(fmtD(x.date))}</span><span class="nm">${esc(DF.label(x))}<small>${esc(x.cat)}</small></span><b class="num">${esc(money(x.amount, x.cur))}</b></label>`).join('')}</div>` +
     (similar.length > 150 ? `<p class="small mute">…i ${similar.length - 150} kolejnych (też zostaną zmienione).</p>` : '');
 }
+let refundMode = false;
 function applySimilar(similar, set) {
   const off = new Set([...$$('#dlgB .sim input')].filter(i => !i.checked).map(i => i.dataset.id));
+  const shown = new Set([...$$('#dlgB .sim input')].map(i => i.dataset.id));
   let n = 0;
   for (const x of similar) {
-    if (off.has(x.id)) { x.manual = true; x.by = 'manual'; x.upd = Date.now(); continue; } // świadomie inne – aplikacja się tego nauczy
+    if (off.has(x.id) || !shown.has(x.id) && refundMode) { if (off.has(x.id) && !refundMode) { x.manual = true; x.by = 'manual'; x.upd = Date.now(); } continue; } // świadomie inne – aplikacja się tego nauczy
     set(x); x.by = 'rule'; x.upd = Date.now(); n++;
   }
   return n;
@@ -893,8 +895,10 @@ function changeCat(t, cat) {
   const c = DF.catOf(db, cat); if (c && c.scope) t.scope = c.scope;
   persist();
   const rk = DF.ruleKey(t), similar = similarList(t, rk, cat);
-  dialog('Kategoria „' + cat + '”', `<p class="small">Dotyczy: ${esc(rk.text)}.</p>${simHtml(similar)}
-    <label class="chkl"><input type="checkbox" id="simRule" checked> zapamiętaj też dla przyszłych importów</label>`, [
+  refundMode = t.amount > 0 && c && c.kind === 'exp';
+  dialog('Kategoria „' + cat + '”', (refundMode ? `<p class="small"><b>Zwrot w kategorii wydatku:</b> ${esc(money(t.amount, t.cur))} zmniejszy wydatki „${esc(cat)}” w tym miesiącu i nie będzie liczony jako wpływ. Inne wpływy od tej osoby zaznacz tylko, jeśli też są zwrotami za „${esc(cat)}”.</p>` : '') +
+    `<p class="small">Dotyczy: ${esc(rk.text)}.</p>${simHtml(similar, refundMode)}
+    <label class="chkl"><input type="checkbox" id="simRule"${refundMode ? '' : ' checked'}> zapamiętaj też dla przyszłych importów</label>`, [
     { label: similar.length ? 'Zastosuj do zaznaczonych' : 'Zapisz', primary: true, onClick: () => {
       const rule = $('#simRule').checked;
       const n = applySimilar(similar, x => { x.cat = cat; if (c && c.scope) x.scope = c.scope; });
@@ -958,6 +962,7 @@ function txDialog(t) {
     return dialog(DF.label(t), body, btns);
   }
   const body = head + `<label for="dCat">Kategoria</label><select id="dCat">${catOptions(t.cat)}</select>
+    ${t.amount > 0 ? '<p class="small mute" id="dRef" style="margin-top:6px"></p>' : ''}
     <label>Wspólny wydatek z: ${esc(partnerLabel())}</label>${splitPicker(t.split, defShare())}
     <label for="dNote">Notatka</label><input id="dNote" value="${esc(t.note || '')}" placeholder="np. prezent dla mamy">
     ${t.src === 'manual' ? '' : '<label class="chkl"><input type="checkbox" id="dSim"> zastosuj kategorię i podział do podobnych (pokażę listę)</label>'}
@@ -968,8 +973,9 @@ function txDialog(t) {
     persist(); render();
     if (sim) {
       const rk = DF.ruleKey(t), similar = allTx().filter(x => x !== t && !x.xfer && (x.amount < 0) === (t.amount < 0) && DF.matchesKey(x, rk) && !(x.manual && x.by === 'manual'));
-      setTimeout(() => dialog('Podobne do: ' + DF.label(t), `<p class="small">Ustawię: <b>${esc(cat)}</b>${split != null ? ', wspólne – Twoje ' + pct(split) : ''}.</p>${simHtml(similar)}
-        <label class="chkl"><input type="checkbox" id="simRule" checked> zapamiętaj też dla przyszłych importów</label>`, [
+      refundMode = t.amount > 0 && c && c.kind === 'exp';
+      setTimeout(() => dialog('Podobne do: ' + DF.label(t), `<p class="small">Ustawię: <b>${esc(cat)}</b>${split != null ? ', wspólne – Twoje ' + pct(split) : ''}.</p>${simHtml(similar, refundMode)}
+        <label class="chkl"><input type="checkbox" id="simRule"${refundMode ? '' : ' checked'}> zapamiętaj też dla przyszłych importów</label>`, [
         { label: 'Zastosuj do zaznaczonych', primary: true, onClick: () => {
           const rule = $('#simRule').checked;
           const n = applySimilar(similar, x => { x.cat = cat; x.split = split; if (c && c.scope) x.scope = c.scope; });
@@ -982,6 +988,8 @@ function txDialog(t) {
   btns.push({ label: 'Anuluj' });
   dialog(DF.label(t), body, btns, root => {
     bindSplit(root);
+    const ref = () => { const el = $('#dRef'); if (!el) return; const c = DF.catOf(db, $('#dCat').value); el.textContent = c && c.kind === 'exp' ? 'Ten wpływ to zwrot: zmniejszy wydatki „' + c.name + '” i nie liczy się do wpływów.' : 'Wpływy w kategorii wydatku (np. zwrot od znajomego za kolację) zmniejszają wydatki tej kategorii.'; };
+    ref(); $('#dCat').onchange = ref;
     if ($('#dOwn')) $('#dOwn').onclick = () => { closeDlg(); assignDialog(t.cpAcc, DF.label(t), 'personal'); };
   });
 }
