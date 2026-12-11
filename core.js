@@ -116,7 +116,8 @@
   }
 
   // ---------- kategorie ----------
-  // kind: exp – wydatek, inc – wpływ, sav – oszczędności/inwestycje, tr – przelew własny (pomijany)
+  // kind: exp – wydatek, inc – wpływ, sav – oszczędności (ręcznie), tr – pomijana w sumach
+  const XFER = 'Przelew wewnętrzny', DRAW = 'Wypłata z firmy';
   const DEFAULT_CATS = [
     ['Jedzenie', 'exp'], ['Restauracje', 'exp'], ['Transport i auto', 'exp'], ['Mieszkanie i media', 'exp'],
     ['Kredyty', 'exp'], ['Karta kredytowa', 'exp'], ['Subskrypcje', 'exp'], ['Zakupy', 'exp'],
@@ -124,14 +125,13 @@
     ['Prezenty i okazje', 'exp'], ['Gotówka', 'exp'], ['Podatki i urzędy', 'exp'],
     ['Firma: ZUS i księgowość', 'exp', 'firma'], ['Firma: koszty', 'exp', 'firma'], ['Inne wydatki', 'exp'],
     ['Wynagrodzenie', 'inc'], ['Przychód firmy', 'inc', 'firma'], ['Zwroty', 'inc'], ['Inne wpływy', 'inc'],
-    ['Oszczędności', 'sav'], ['Przelew własny', 'tr'], ['Rozliczenia wspólne', 'tr']
+    ['Rozliczenia wspólne', 'tr'], [XFER, 'tr']
   ].map(([name, kind, scope]) => ({ name, kind, scope: scope || '' }));
+  const LOCKED = [XFER]; // kategoria techniczna – nie do edycji ani wyboru
 
   // [regex na znormalizowanym tekście, kategoria, znak kwoty: 1 = tylko wpływ, -1 = tylko wydatek]
   const R = (re, cat, sign) => ({ re: new RegExp(re), cat, sign: sign || 0 });
   const DEFAULT_RULES = [
-    R('erste zrownowazony|wplata do zlecenia|inwestycj|\\bbm\\b|biuro maklerskie|\\bvfs\\b|na cel\\b|z celu\\b|na cel-|wplata koncowek|wplata procent od wplywow|lokat|oszczednos', 'Oszczędności'),
-    R('przelew wlasny|^wlasny\\b|miedzy twoimi kontami|revolut\\*|\\btopup\\b|top-up|\\bexchange\\b|exchanged (to|from)|zamkniecie rachunku|przelew na rachunek bankowy', 'Przelew własny'),
     R('wynagrodzenie|pensja', 'Wynagrodzenie', 1),
     R('zwrot z podatku|zwrot przelewu|zwrot blednego|refund', 'Zwroty', 1),
     R('infakt|\\bzus\\b|ksiegow', 'Firma: ZUS i księgowość', -1),
@@ -151,10 +151,13 @@
     R('urzad skarbowy|mandat|urzad miasta|inspektorat|\\bgitd\\b|oplata skarbowa', 'Podatki i urzędy', -1),
     R('allegro|amazon|inpost|jysk|ikea|castorama|leroy|\\bobi\\b|mrowka|\\bpsb\\b|empik|zalando|alipay|temu|aliexpress|bizuteri|kubota|rossmann|hebe|decathlon|media ?markt|x-kom|payu|paypro|tpay|przelewy24|\\bp24\\b', 'Zakupy')
   ];
+  // Rozpoznanie przelewów między Twoimi kontami po opisie (gdy brak numeru rachunku w rejestrze)
+  const RE_GOAL = /na cel\b|z celu\b|na cel-|wplata automatyczna na cel|wyplata z celu|wplata koncowek|wplata procent od wplywow/;
+  const RE_REVOLUT = /revolut\*|\btopup\b|top-up|\bexchange\b|exchanged (to|from)|transfer to revolut|to pocket|from pocket/;
+  const RE_SAVINGS = /erste zrownowazony|wplata do zlecenia|inwestycj|\bbm\b|biuro maklerskie|\bvfs\b|lokat|oszczednos/;
+  const RE_OWN = /przelew wlasny|^wlasny\b|miedzy twoimi kontami|zamkniecie rachunku|przelew na rachunek bankowy|srodkow wlasnych/;
 
   const txText = t => norm([t.title, t.cp, t.type].filter(Boolean).join(' '));
-
-  // Kategorie mogą być przemianowane lub usunięte – stare nazwy prowadzą do nowych
   const resolve = (db, name) => { const a = db.catAlias || {}; let n = name, i = 0; while (a[n] && i++ < 20) n = a[n]; return n; };
 
   function ownerMatch(cp, owners) {
@@ -168,33 +171,108 @@
     return toks.length >= 2 && !!t.cp && toks.every(w => norm(t.cp).includes(w));
   }
 
+  // ---------- rejestr kont własnych ----------
+  // type: personal – bieżące prywatne, business – firmowe, savings – oszczędnościowe, invest – inwestycyjne, goal – cele w banku
+  const OWN_TYPES = { personal: 'bieżące prywatne', business: 'firmowe', savings: 'oszczędnościowe', invest: 'inwestycyjne', goal: 'cel w banku (neutralny)' };
+  const ownList = db => Object.values(db.own || {}).filter(o => !o.deleted);
+  const ownOfAcc = (db, accId) => ownList(db).find(o => o.accId === accId);
+  const accType = (db, accId) => { const o = ownOfAcc(db, accId); return o ? o.type : 'personal'; };
+  function ibanIndex(db) {
+    const ix = {};
+    for (const o of ownList(db)) for (const ib of o.ibans || []) ix[ib] = o;
+    return ix;
+  }
+  function registerAccount(db, a) { // konto z wczytanego wyciągu trafia do rejestru
+    const ix = ibanIndex(db);
+    if (a.iban && ix[a.iban]) { const o = ix[a.iban]; if (!o.accId) { o.accId = a.id; o.upd = Date.now(); } a.scope = o.type === 'business' ? 'firma' : 'prywatne'; return o; }
+    if (ownOfAcc(db, a.id)) return ownOfAcc(db, a.id);
+    const o = { id: 'o-' + a.id, name: a.name, type: a.scope === 'firma' ? 'business' : 'personal', ibans: a.iban && a.iban !== 'nieznane' ? [a.iban] : [], accId: a.id, bank: a.bank, points: [], upd: Date.now() };
+    db.own[o.id] = o; return o;
+  }
+  function revolutOwn(db) { return ownList(db).find(o => o.bank === 'Revolut' || /revolut/i.test(o.name)); }
+
+  // Czy transakcja to przelew między Twoimi kontami? Zwraca {key, type, name, review}
+  function detectXfer(t, db) {
+    if (t.xferOff || t.deleted) return null;
+    const text = txText(t), mine = ownOfAcc(db, t.acc);
+    if (t.cpAcc) {
+      const o = ibanIndex(db)[t.cpAcc];
+      if (o && (!mine || o.id !== mine.id)) return { key: o.id, type: o.type, name: o.name };
+      if ((db.notOwn || []).includes(t.cpAcc)) return null;
+    }
+    if (t.src === 'revolut' && /^(topup|exchange|transfer)$/i.test(t.type || '') && /topup|exchange|pocket|savings|vault/i.test((t.type || '') + ' ' + t.title))
+      return { key: 'self', type: 'personal', name: 'Revolut (doładowanie / wymiana)' };
+    if (RE_GOAL.test(text)) return { key: 'goal', type: 'goal', name: 'Cele w Erste' };
+    if (t.src !== 'revolut' && RE_REVOLUT.test(text)) { const r = revolutOwn(db); return { key: r ? r.id : 'revolut', type: 'personal', name: r ? r.name : 'Revolut' }; }
+    if (RE_SAVINGS.test(text)) return { key: t.cpAcc ? 'iban:' + t.cpAcc : 'sav:' + label(t), type: 'savings', name: label(t), review: true };
+    if (RE_OWN.test(text)) return { key: t.cpAcc ? 'iban:' + t.cpAcc : 'own:' + label(t), type: 'unknown', name: label(t), review: true };
+    if (t.cp && t.cpAcc && ownerMatch(t.cp, (db.settings || {}).owners) && !/wynagrodzenie|pensja/.test(text)) {
+      const merchant = DEFAULT_RULES.some(r => r.sign !== 1 && r.re.test(text));
+      if (!merchant) return { key: 'iban:' + t.cpAcc, type: 'unknown', name: label(t), review: true };
+    }
+    return null;
+  }
+
+  // ---------- uczenie na Twoich ręcznych decyzjach ----------
+  const CITY = new Set('poznan warszawa krakow wroclaw gdansk gdynia sopot lodz szczecin lublin katowice bydgoszcz torun olsztyn rzeszow kielce opole bialystok zielona gora pl pol polska dublin london paris berlin amsterdam vilnius praha wien krakowie poznaniu warszawie sp zoo z o.o. o.o s.a sa ltd gmbh inc com www'.split(' '));
+  function merchantKey(t) {
+    const words = norm(label(t)).replace(/[*_/\\|,;:"'()]+/g, ' ').replace(/\.(com|pl|eu|net)\b/g, ' ').split(' ')
+      .filter(w => w.length > 1 && !/\d/.test(w) && !CITY.has(w) && !/^(ul|al|nr|k|sklep|stacja|platnosc|karta|blik|zakup|payu|p24|sumup|zettle|sp|z)\.?$/.test(w));
+    if (!words.length) return '';
+    // płatności kartą / BLIK / Revolut: wystarczy pierwszy człon nazwy sklepu („netflix los gatos” = „netflix”)
+    const shop = /KART[ĄA]|BLIK|moBILET/i.test(t.title || '') || t.src === 'revolut';
+    const generic = /^(apteka|sklep|stacja|restauracja|bar|kawiarnia|piekarnia|hotel|phz|spo|jmp|fhu|phu|ppuh|firma|centrum|studio|salon|market|super)$/;
+    if (shop && words[0].length >= 3 && !generic.test(words[0])) return words[0];
+    return words.slice(0, 2).join(' ');
+  }
+  let learnCache = null;
+  function buildLearn(db) {
+    const by = { acc: {}, mer: {}, cp: {} };
+    const add = (m, k, c) => { if (!k) return; const v = m[k] = m[k] || {}; v[c] = (v[c] || 0) + 1; };
+    for (const t of Object.values(db.tx)) {
+      if (t.deleted || !t.manual || t.by !== 'manual' || !t.cat || t.cat === XFER) continue;
+      const g = t.amount < 0 ? '-' : '+', cpk = norm(t.cp).split(' ').slice(0, 3).join(' ');
+      if (t.cpAcc) add(by.acc, g + t.cpAcc, t.cat); const mk = merchantKey(t); if (mk) add(by.mer, g + mk, t.cat); if (cpk) add(by.cp, g + cpk, t.cat);
+    }
+    learnCache = by; return by;
+  }
+  function learned(t, db) {
+    const L = learnCache || buildLearn(db);
+    const pick = m => { if (!m) return null; const e = Object.entries(m).sort((a, b) => b[1] - a[1]); const tot = e.reduce((s, x) => s + x[1], 0); return e[0][1] / tot >= 0.6 ? { cat: e[0][0], n: e[0][1], conf: e[0][1] / tot } : null; };
+    const g = t.amount < 0 ? '-' : '+';
+    return (t.cpAcc && pick(L.acc[g + t.cpAcc])) || pick(L.mer[g + merchantKey(t)]) || (t.cp ? pick(L.cp[g + norm(t.cp).split(' ').slice(0, 3).join(' ')]) : null);
+  }
+
   function categorize(t, db) {
     const text = txText(t), acc = (db.accounts || {})[t.acc] || {}, C = n => resolve(db, n);
     for (const r of db.rules || []) {
-      if (r.deleted) continue;
-      if ((r.type === 'acc' && t.cpAcc && t.cpAcc === r.value) || (r.type === 'text' && r.value && text.includes(r.value)))
+      if (r.deleted || (r.sign && Math.sign(t.amount) !== r.sign)) continue;
+      if ((r.type === 'acc' && t.cpAcc && t.cpAcc === r.value) || (r.type === 'text' && r.value && text.includes(r.value)) || (r.type === 'mer' && r.value && merchantKey(t) === r.value))
         return { cat: C(r.cat), scope: r.scope || null, split: r.split ?? null, by: 'rule' };
     }
-    const own = t.cpAcc && (db.ownAccounts || {})[t.cpAcc];
-    if (own && !own.deleted) return { cat: C(own.type === 'sav' ? 'Oszczędności' : 'Przelew własny'), by: 'own' };
     if (partnerMatch(t, db)) return { cat: C('Rozliczenia wspólne'), by: 'partner' };
+    const l = learned(t, db);
+    if (l && catOf(db, C(l.cat))) return { cat: C(l.cat), by: 'learned', conf: l.conf };
     for (const r of DEFAULT_RULES) {
       if (r.sign === 1 && t.amount < 0) continue;
       if (r.sign === -1 && t.amount > 0) continue;
       if (r.re.test(text)) return { cat: C(r.cat), by: 'default' };
     }
-    if (t.cp && ownerMatch(t.cp, db.settings && db.settings.owners)) return { cat: C('Przelew własny'), by: 'owner' };
     if (acc.scope === 'firma') return { cat: C(t.amount >= 0 ? 'Przychód firmy' : 'Firma: koszty'), by: 'fallback' };
     return { cat: C(t.amount >= 0 ? 'Inne wpływy' : 'Inne wydatki'), by: 'fallback' };
   }
 
   function applyCategory(t, db) {
+    const x = detectXfer(t, db);
+    t.xfer = x || undefined;
+    if (x) { if (!t.manual || t.cat === XFER || !catOf(db, t.cat)) { t.cat = XFER; t.by = 'xfer'; } t.scope = accType(db, t.acc) === 'business' ? 'firma' : 'prywatne'; return t; }
+    if (t.cat === XFER) { t.manual = false; }
     if (t.manual) return t;
     const r = categorize(t, db);
     const c = catOf(db, r.cat);
     t.cat = r.cat; t.by = r.by;
     if (r.split != null) t.split = r.split;
-    t.scope = r.scope || (c && c.scope) || ((db.accounts || {})[t.acc] || {}).scope || 'prywatne';
+    t.scope = r.scope || (c && c.scope) || (accType(db, t.acc) === 'business' ? 'firma' : 'prywatne');
     return t;
   }
 
@@ -212,47 +290,67 @@
     if (t.cp) return t.cp.replace(/\s+(UL\.|ul\.|ELIXIR).*$/, '').trim();
     return t.title || '—';
   }
+  // Klucz „podobnych”: rachunek odbiorcy, a gdy go brak – oczyszczona nazwa sklepu (karta, BLIK i przelew dają ten sam klucz)
   function ruleKey(t) {
-    const l = norm(label(t)).replace(/[^a-z0-9 .\-*]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (t.cpAcc) return { type: 'acc', value: t.cpAcc, text: 'rachunek odbiorcy …' + t.cpAcc.slice(-6) };
-    const words = l.split(' ').filter(w => !/^\d/.test(w)).slice(0, 2).join(' ');
-    return { type: 'text', value: words || l, text: '„' + (words || l) + '”' };
+    if (t.cpAcc) return { type: 'acc', value: t.cpAcc, text: 'odbiorca ' + label(t).slice(0, 40) + ' (rachunek …' + t.cpAcc.slice(-6) + ')' };
+    const mk = merchantKey(t);
+    if (mk) return { type: 'mer', value: mk, text: 'sklep „' + mk + '”' };
+    const l = norm(label(t)).split(' ').slice(0, 2).join(' ');
+    return { type: 'text', value: l, text: '„' + l + '”' };
   }
-  const matchesKey = (t, rk) => rk.type === 'acc' ? t.cpAcc === rk.value : txText(t).includes(rk.value);
+  const matchesKey = (t, rk) => rk.type === 'acc' ? t.cpAcc === rk.value : rk.type === 'mer' ? merchantKey(t) === rk.value : txText(t).includes(rk.value);
 
   // ---------- baza ----------
   function emptyDb() {
     return migrate({
-      v: 2, accounts: {}, tx: {}, rules: [], categories: DEFAULT_CATS.map(c => ({ ...c })),
+      v: 3, accounts: {}, tx: {}, rules: [], own: {}, notOwn: [], categories: DEFAULT_CATS.map(c => ({ ...c })),
       settings: { owners: [], rates: { PLN: 1, EUR: 4.25, USD: 3.7, GBP: 4.95, CHF: 4.5 }, ratesAuto: true, ryczalt: 12 },
       importedFiles: {}, log: []
     });
   }
   function migrate(db) {
+    const old = db.v || 1;
     db.catAlias = db.catAlias || {};
-    db.ownAccounts = db.ownAccounts || {};
-    for (const ib of db.ownIbans || []) if (!db.ownAccounts[ib]) db.ownAccounts[ib] = { label: '', type: 'tr', upd: Date.now() };
-    db.ownIbans = [];
     db.settings.partner = db.settings.partner || { name: '', label: '', ibans: [], since: '', share: 50 };
     db.categories = db.categories || [];
+    db.own = db.own || {}; db.notOwn = db.notOwn || [];
+    if (old < 3) {
+      for (const a of Object.values(db.accounts || {})) registerAccount(db, a);
+      const legacy = { ...(db.ownAccounts || {}) }; for (const ib of db.ownIbans || []) legacy[ib] = legacy[ib] || { label: '', type: 'tr' };
+      const ix = ibanIndex(db);
+      for (const [ib, o] of Object.entries(legacy)) {
+        if (o.deleted || ix[ib]) continue;
+        const id = 'o-iban-' + ib.slice(-8);
+        db.own[id] = { id, name: o.label || 'Rachunek …' + ib.slice(-4), type: o.type === 'sav' ? 'savings' : 'personal', ibans: [ib], points: [], upd: Date.now() };
+      }
+      // stare kategorie techniczne zastępuje rozpoznawanie przelewów
+      for (const n of ['Oszczędności', 'Przelew własny']) if (db.categories.some(c => c.name === n) && !Object.values(db.tx).some(t => t.cat === n && t.manual && !(detectXfer(t, db)))) {
+        db.categories = db.categories.filter(c => c.name !== n);
+      }
+      delete db.ownAccounts; delete db.ownIbans;
+    }
     for (const c of DEFAULT_CATS) if (!db.catAlias[c.name] && !db.categories.some(x => x.name === c.name)) db.categories.push({ ...c });
-    db.v = 2;
+    db.v = 3;
+    if (old < 3) { for (const t of Object.values(db.tx)) if (t.cat === 'Oszczędności' || t.cat === 'Przelew własny') { if (!catOf(db, t.cat)) t.manual = false; } recategorize(db); }
     return db;
   }
 
   function importParsed(db, p, fileName) {
     let added = 0, dup = 0;
-    for (const a of p.accounts) if (!db.accounts[a.id]) db.accounts[a.id] = a;
+    for (const a of p.accounts) { if (!db.accounts[a.id]) db.accounts[a.id] = a; registerAccount(db, db.accounts[a.id]); }
     if (p.owner) {
       const o = p.owner.split(/\s+/).filter(w => /^[\p{L}-]+$/u.test(w) && w.length > 2).slice(0, 2).join(' ');
       if (o && !db.settings.owners.includes(o)) db.settings.owners.push(o);
     }
     if (p.rates && db.settings.ratesAuto) Object.assign(db.settings.rates, p.rates);
     const now = Date.now();
+    buildLearn(db);
     for (const t of p.tx) {
       if (db.tx[t.id]) { dup++; continue; }
       t.upd = now; applyCategory(t, db); db.tx[t.id] = t; added++;
     }
+    // nowe konto mogło zmienić ocenę starszych przelewów (np. wczytano wyciąg firmowy)
+    for (const t of Object.values(db.tx)) if (!t.deleted) { const b = JSON.stringify(t.xfer || null); t.xfer = detectXfer(t, db) || undefined; if (b !== JSON.stringify(t.xfer || null)) { applyCategory(t, db); t.upd = now; } }
     propagate(db);
     const acc = p.accounts.map(a => a.name).join(', ');
     db.log.unshift({ at: new Date().toISOString(), file: fileName || '', bank: p.bank, acc, added, dup });
@@ -263,11 +361,11 @@
   // Transakcje bez rozpoznanej kategorii dziedziczą ją po innych przelewach na ten sam rachunek
   function propagate(db) {
     const votes = {};
-    for (const t of Object.values(db.tx)) if (!t.deleted && t.cpAcc && (t.manual || (t.by && t.by !== 'fallback' && t.by !== 'similar'))) {
+    for (const t of Object.values(db.tx)) if (!t.deleted && !t.xfer && t.cpAcc && (t.manual || (t.by && t.by !== 'fallback' && t.by !== 'similar'))) {
       const v = votes[t.cpAcc] = votes[t.cpAcc] || {}; v[t.cat] = (v[t.cat] || 0) + 1;
     }
     let n = 0;
-    for (const t of Object.values(db.tx)) if (!t.manual && t.by === 'fallback' && votes[t.cpAcc]) {
+    for (const t of Object.values(db.tx)) if (!t.manual && !t.xfer && t.by === 'fallback' && votes[t.cpAcc]) {
       const best = Object.entries(votes[t.cpAcc]).sort((a, b) => b[1] - a[1])[0][0];
       if (best !== t.cat) { t.cat = best; t.by = 'similar'; const c = catOf(db, best); if (c && c.scope) t.scope = c.scope; t.upd = Date.now(); n++; }
     }
@@ -275,9 +373,10 @@
   }
 
   function recategorize(db) {
-    const sig = t => t.cat + '|' + t.scope + '|' + t.split, before = {};
+    const sig = t => t.cat + '|' + t.scope + '|' + t.split + '|' + JSON.stringify(t.xfer || null), before = {};
     for (const t of Object.values(db.tx)) before[t.id] = sig(t);
-    for (const t of Object.values(db.tx)) if (!t.manual && !t.deleted) applyCategory(t, db);
+    buildLearn(db);
+    for (const t of Object.values(db.tx)) if (!t.deleted) applyCategory(t, db);
     propagate(db);
     let n = 0;
     for (const t of Object.values(db.tx)) if (before[t.id] !== sig(t)) { t.upd = Date.now(); n++; }
@@ -298,12 +397,14 @@
   function renameCat(db, from, to) {
     to = String(to || '').trim();
     if (!to || to === from) return 0;
+    if (LOCKED.includes(from)) throw new Error('Tej kategorii nie można zmieniać.');
     if (catOf(db, to)) throw new Error('Kategoria „' + to + '” już istnieje.');
     const c = catOf(db, from); if (!c) return 0;
     c.name = to; c.upd = Date.now();
     return retarget(db, from, to);
   }
   function deleteCat(db, name, target) {
+    if (LOCKED.includes(name)) throw new Error('Tej kategorii nie można usunąć.');
     if (!catOf(db, target) || name === target) throw new Error('Wybierz inną kategorię docelową.');
     db.categories = db.categories.filter(c => c.name !== name);
     return retarget(db, name, target);
@@ -325,14 +426,26 @@
   // ---------- obliczenia ----------
   const pln = (db, t) => t.cur === 'PLN' ? t.amount : t.amount * (db.settings.rates[t.cur] || 0);
   const month = t => t.date.slice(0, 7);
-  // mode 'cash' – to, co przeszło przez Twoje konta; 'share' – Twój udział we wspólnych kosztach (też tych opłaconych przez partnerkę)
   const factor = (t, mode) => t.deleted ? 0 : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
 
-  function summary(db, txs, mode) {
-    const s = { inc: 0, exp: 0, sav: 0, cats: {}, incCats: {} };
+  // view: 'all' | 'prywatne' | 'firma' – przelewy wewnętrzne liczą się różnie w zależności od widoku
+  function summary(db, txs, mode, view) {
+    const s = { inc: 0, exp: 0, sav: 0, draw: 0, cats: {}, incCats: {} };
+    view = view || 'all';
     for (const t of txs) {
-      const k = kindOf(db, t.cat), v = pln(db, t) * factor(t, mode || 'cash');
-      if (k === 'tr' || !v) continue;
+      if (t.deleted) continue;
+      const v = pln(db, t) * factor(t, mode || 'cash');
+      if (!v) continue;
+      if (t.xfer) {
+        const own = accType(db, t.acc), other = t.xfer.type;
+        if (own === 'savings' || own === 'invest' || own === 'goal') continue;       // liczone ze strony konta bieżącego
+        if (other === 'savings' || other === 'invest') { if (view !== 'firma' || own === 'business') s.sav -= v; continue; }
+        if (own === 'personal' && other === 'business' && (view === 'prywatne' || (view === 'all' && !((db.own || {})[t.xfer.key] || {}).accId))) { /* bez wyciągu firmowego w „Wszystko” to jedyny ślad przychodu */ s.inc += v; s.incCats[DRAW] = (s.incCats[DRAW] || 0) + v; continue; }
+        if (own === 'business' && other === 'personal' && view === 'firma') { s.draw -= v; continue; }
+        continue;                                                                   // pozostałe – neutralne
+      }
+      const k = kindOf(db, t.cat);
+      if (k === 'tr') continue;
       if (k === 'inc') { s.inc += v; s.incCats[t.cat] = (s.incCats[t.cat] || 0) + v; }
       else if (k === 'sav') s.sav -= v;
       else { s.exp -= v; s.cats[t.cat] = (s.cats[t.cat] || 0) - v; }
@@ -346,7 +459,7 @@
     const p = db.settings.partner || {}, since = p.since || '', settle = resolve(db, 'Rozliczenia wspólne');
     const r = { owedToMe: 0, iOwe: 0, paidIn: 0, paidOut: 0, sharedMine: 0, sharedHers: 0 };
     for (const t of Object.values(db.tx)) {
-      if (t.deleted || (since && t.date < since) || (upTo && t.date > upTo)) continue;
+      if (t.deleted || t.xfer || (since && t.date < since) || (upTo && t.date > upTo)) continue;
       const v = pln(db, t);
       if (t.cat === settle) { if (v > 0) r.paidIn += v; else r.paidOut -= v; continue; }
       if (t.payer === 'partner') { r.iOwe += -v * (t.split ?? 0.5); r.sharedHers += -v; continue; }
@@ -356,32 +469,83 @@
     return r;
   }
 
-  // Przelewy między Twoimi kontami i na oszczędności – zgrupowane wg rachunku
+  // Przelewy między Twoimi kontami – zgrupowane wg kierunku
   function flows(db, txs) {
-    const g = {}, settle = resolve(db, 'Rozliczenia wspólne');
+    const g = {};
     for (const t of txs) {
-      const k = kindOf(db, t.cat); if ((k !== 'tr' && k !== 'sav') || t.cat === settle || t.deleted) continue;
-      const own = t.cpAcc && db.ownAccounts[t.cpAcc];
-      const key = t.cpAcc || norm(label(t)).split(' ').slice(0, 2).join(' ');
-      const e = g[key] = g[key] || { name: (own && own.label) || label(t), kind: k, out: 0, in: 0, n: 0 };
-      const v = pln(db, t); if (v < 0) e.out -= v; else e.in += v; e.n++;
+      if (!t.xfer || t.deleted) continue;
+      const from = (ownOfAcc(db, t.acc) || { name: (db.accounts[t.acc] || {}).name || '?' }).name;
+      const out = t.amount < 0, key = (out ? from + '→' + t.xfer.name : t.xfer.name + '→' + from);
+      const e = g[key] = g[key] || { from: out ? from : t.xfer.name, to: out ? t.xfer.name : from, type: t.xfer.type, own: accType(db, t.acc), sum: 0, n: 0 };
+      e.sum += Math.abs(pln(db, t)); e.n++;
     }
-    return Object.values(g).sort((a, b) => (b.out + b.in) - (a.out + a.in));
+    return Object.values(g).sort((a, b) => b.sum - a.sum);
   }
 
-  // Rachunki wyglądające na Twoje, a jeszcze nieoznaczone
-  function ownCandidates(db) {
-    const g = {}, incAcc = new Set();
-    for (const t of Object.values(db.tx)) if (!t.deleted && t.cpAcc && kindOf(db, t.cat) === 'inc') incAcc.add(t.cpAcc); // np. konto firmy wypłacające pensję
+  // Do sprawdzenia: przelewy wyglądające na własne, ale na rachunek spoza rejestru
+  function reviewList(db) {
+    const g = {};
     for (const t of Object.values(db.tx)) {
-      if (t.deleted || !t.cpAcc || db.ownAccounts[t.cpAcc] || incAcc.has(t.cpAcc)) continue;
-      const k = kindOf(db, t.cat);
-      if (k !== 'tr' && k !== 'sav') continue;
-      if (t.cat === resolve(db, 'Rozliczenia wspólne')) continue;
-      const e = g[t.cpAcc] = g[t.cpAcc] || { iban: t.cpAcc, name: label(t), n: 0, sum: 0, kind: k };
-      e.n++; e.sum += Math.abs(pln(db, t));
+      if (t.deleted || !t.xfer || !t.xfer.review) continue;
+      const k = t.xfer.key, e = g[k] = g[k] || { key: k, iban: t.cpAcc || '', name: t.xfer.name, type: t.xfer.type, n: 0, sum: 0, last: '' };
+      e.n++; e.sum += Math.abs(pln(db, t)); if (t.date > e.last) e.last = t.date;
     }
     return Object.values(g).sort((a, b) => b.n - a.n);
+  }
+  function assignOwn(db, iban, target) { // target: id istniejącego konta albo {name,type}
+    let o = typeof target === 'string' ? db.own[target] : null;
+    if (!o) { const id = 'o-' + Date.now().toString(36); o = db.own[id] = { id, name: target.name, type: target.type, ibans: [], points: [], upd: Date.now() }; }
+    if (iban && !o.ibans.includes(iban)) o.ibans.push(iban);
+    o.upd = Date.now(); db.notOwn = (db.notOwn || []).filter(x => x !== iban);
+    return recategorize(db);
+  }
+  function rejectOwn(db, iban) { if (iban && !db.notOwn.includes(iban)) db.notOwn.push(iban); return recategorize(db); }
+
+  // ---------- salda kont oszczędnościowych i inwestycyjnych ----------
+  // Konto z wyciągiem: saldo z kolumny salda. Bez wyciągu: wpisane stany (points) + przelewy z kont bieżących.
+  function ownFlows(db, o) {
+    return Object.values(db.tx).filter(t => !t.deleted && t.xfer && t.xfer.key === o.id && !['savings', 'invest', 'goal'].includes(accType(db, t.acc)))
+      .map(t => ({ date: t.date, d: -pln(db, t) })).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  function balanceFn(db, o) {
+    if (o.accId) {
+      const txs = Object.values(db.tx).filter(t => t.acc === o.accId && !t.deleted && t.bal != null);
+      if (txs.length) {
+        const days = {};
+        for (const t of txs) (days[t.date] = days[t.date] || []).push(t);
+        const end = Object.keys(days).sort().map(d => {
+          const arr = days[d], prev = new Set(arr.map(t => Math.round((t.bal - t.amount) * 100)));
+          const last = arr.find(t => !prev.has(Math.round(t.bal * 100))) || arr[0];
+          return { date: d, bal: last.bal };
+        });
+        const firstTx = txs.reduce((a, t) => (t.date < a.date ? t : a), txs[0]);
+        const startBal = firstTx.bal - firstTx.amount;
+        return d => { let b = null; for (const e of end) { if (e.date <= d) b = e.bal; else break; } return b == null ? (d < end[0].date ? startBal : null) : b; };
+      }
+    }
+    const pts = (o.points || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+    if (!pts.length) return null;
+    const fl = ownFlows(db, o);
+    const sumBetween = (a, b) => fl.filter(f => f.date > a && f.date <= b).reduce((s, f) => s + f.d, 0);
+    return d => {
+      let p = null; for (const x of pts) if (x.date <= d) p = x;
+      if (p) return p.amount + sumBetween(p.date, d);
+      return pts[0].amount - sumBetween(d, pts[0].date);
+    };
+  }
+  function savingsOverview(db, from, to) {
+    const list = ownList(db).filter(o => o.type === 'savings' || o.type === 'invest');
+    const prevDay = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - 1); return x.toISOString().slice(0, 10); };
+    return list.map(o => {
+      const f = balanceFn(db, o), fl = ownFlows(db, o).filter(x => x.date >= from && x.date <= to);
+      const acc = o.accId ? Object.values(db.tx).filter(t => t.acc === o.accId && !t.deleted && t.date >= from && t.date <= to) : [];
+      const inn = o.accId ? acc.filter(t => t.amount > 0).reduce((s, t) => s + pln(db, t), 0) : fl.filter(x => x.d > 0).reduce((s, x) => s + x.d, 0);
+      const out = o.accId ? -acc.filter(t => t.amount < 0).reduce((s, t) => s + pln(db, t), 0) : -fl.filter(x => x.d < 0).reduce((s, x) => s + x.d, 0);
+      const pts = (o.points || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+      let result = null;
+      if (o.type === 'invest' && pts.length >= 2) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; const flw = ownFlows(db, o).filter(x => x.date > a.date && x.date <= b.date).reduce((s, x) => s + x.d, 0); result = { from: a.date, to: b.date, value: b.amount - a.amount - flw }; }
+      return { o, has: !!f, now: f ? f(to) : null, start: f ? f(prevDay(from)) : null, inn, out, fn: f, last: pts.length ? pts[pts.length - 1] : null, result };
+    });
   }
 
   // ---------- scalanie (dwa urządzenia) ----------
@@ -391,7 +555,8 @@
     for (const id in b.accounts) if (!out.accounts[id] || (b.accounts[id].upd || 0) > (out.accounts[id].upd || 0)) out.accounts[id] = b.accounts[id];
     const rules = {}; for (const r of [...(b.rules || []), ...(out.rules || [])]) if (!rules[r.id] || (r.upd || 0) > (rules[r.id].upd || 0)) rules[r.id] = r;
     out.rules = Object.values(rules).sort((x, y) => (y.upd || 0) - (x.upd || 0));
-    for (const ib in b.ownAccounts) if (!out.ownAccounts[ib] || (b.ownAccounts[ib].upd || 0) > (out.ownAccounts[ib].upd || 0)) out.ownAccounts[ib] = b.ownAccounts[ib];
+    for (const id in b.own) if (!out.own[id] || (b.own[id].upd || 0) > (out.own[id].upd || 0)) out.own[id] = b.own[id];
+    out.notOwn = [...new Set([...(out.notOwn || []), ...(b.notOwn || [])])];
     // mapa zmian nazw/usunięć zawsze w całości z nowszej strony – sumowanie przywracało usunięte wpisy
     if ((b.aliasUpd || 0) > (out.aliasUpd || 0)) { out.catAlias = { ...b.catAlias }; out.aliasUpd = b.aliasUpd; }
     for (const k in out.catAlias) if (out.catAlias[k] === k) delete out.catAlias[k];
@@ -423,7 +588,9 @@
     return { db: JSON.parse(new TextDecoder().decode(plain)), key, salt };
   }
 
-  const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, categorize, applyCategory, catOf, kindOf,
-    label, ruleKey, matchesKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat, addManual, settlement, flows, ownCandidates, ownerMatch, deriveKey, encrypt, decrypt };
+  const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+    label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
+    addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
+    balanceFn, savingsOverview, deriveKey, encrypt, decrypt };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
