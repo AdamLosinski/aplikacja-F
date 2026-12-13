@@ -376,6 +376,7 @@
     for (const c of DEFAULT_CATS) if (!db.catAlias[c.name] && !db.categories.some(x => x.name === c.name)) db.categories.push({ ...c });
     for (const c of db.categories) if (!c.group) { const d = DEFAULT_GROUPS.find(g => g[2] === c.kind && g[3].includes(c.name)); c.group = d ? d[0] : otherGroup(c.kind); }
     if (old < 4) for (const t of Object.values(db.tx)) if (t.by === 'rule' && !t.manual) t.ok = true; // dawniej „zastosuj do podobnych” = Twoja decyzja
+    db.fixed = db.fixed || {}; db.budgets = db.budgets || {}; db.meters = db.meters || {};
     db.v = 4;
     if (old < 3) { for (const t of Object.values(db.tx)) if (t.cat === 'Oszczędności' || t.cat === 'Przelew własny') { if (!catOf(db, t.cat)) t.manual = false; } recategorize(db); }
     return db;
@@ -517,13 +518,27 @@
 
   // Przelewy między Twoimi kontami – zgrupowane wg kierunku
   function flows(db, txs) {
-    const g = {};
-    for (const t of txs) {
-      if (!t.xfer || t.deleted) continue;
-      const from = (ownOfAcc(db, t.acc) || { name: (db.accounts[t.acc] || {}).name || '?' }).name;
-      const out = t.amount < 0, key = (out ? from + '→' + t.xfer.name : t.xfer.name + '→' + from);
-      const e = g[key] = g[key] || { from: out ? from : t.xfer.name, to: out ? t.xfer.name : from, type: t.xfer.type, own: accType(db, t.acc), sum: 0, n: 0 };
-      e.sum += Math.abs(pln(db, t)); e.n++;
+    // Ten sam przelew widać dwa razy, gdy oba konta są importowane (wypływ z A i wpływ na B) –
+    // łączę takie pary w jedną pozycję. Tak samo wymiana walut w Revolut (PLN − / EUR +).
+    const g = {}, legs = txs.filter(t => t.xfer && !t.deleted);
+    const nameOf = t => (ownOfAcc(db, t.acc) || { name: (db.accounts[t.acc] || {}).name || '?' }).name;
+    const idOf = t => (ownOfAcc(db, t.acc) || {}).id;
+    const days = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
+    const outs = legs.filter(t => t.amount < 0), ins = legs.filter(t => t.amount > 0), paired = new Set(), pairOf = {};
+    for (const o of outs.sort((a, b) => a.date.localeCompare(b.date))) {
+      const v = -pln(db, o), self = o.xfer.key === 'self';
+      const m = ins.find(t => !paired.has(t.id) && t.acc !== o.acc && days(t.date, o.date) <= (self ? 1 : 4)
+        && (self ? t.xfer.key === 'self' : (o.xfer.key === idOf(t) || t.xfer.key === idOf(o)))
+        && (t.cur === o.cur ? Math.abs(pln(db, t) - v) < 0.015 : Math.abs(pln(db, t) - v) <= Math.max(1, v * 0.05)));
+      if (m) { paired.add(m.id); pairOf[o.id] = m; }
+    }
+    const add = (from, to, type, own, v) => { const key = from + '→' + to, e = g[key] = g[key] || { from, to, type, own, sum: 0, n: 0 }; e.sum += v; e.n++; };
+    for (const t of legs) {
+      if (paired.has(t.id)) continue;
+      const me = nameOf(t);
+      if (pairOf[t.id]) { const m = pairOf[t.id]; add(me, nameOf(m), t.xfer.key === 'self' ? (t.cur !== m.cur ? 'exchange' : t.xfer.type) : t.xfer.type, accType(db, t.acc), -pln(db, t)); continue; }
+      const out = t.amount < 0;
+      add(out ? me : t.xfer.name, out ? t.xfer.name : me, t.xfer.type, accType(db, t.acc), Math.abs(pln(db, t)));
     }
     return Object.values(g).sort((a, b) => b.sum - a.sum);
   }
@@ -611,8 +626,355 @@
     const cats = {}; for (const c of [...(b.categories || []), ...out.categories]) if (!cats[c.name] || (c.upd || 0) >= (cats[c.name].upd || 0)) cats[c.name] = c;
     out.categories = Object.values(cats).filter(c => !out.catAlias[c.name]);
     out.importedFiles = { ...(b.importedFiles || {}), ...(out.importedFiles || {}) };
+    if (b.infakt && (!out.infakt || (b.infakt.fetched || 0) > (out.infakt.fetched || 0))) out.infakt = b.infakt;
+    for (const k of ['fixed', 'budgets', 'meters']) { out[k] = out[k] || {}; for (const id in (b[k] || {})) if (!out[k][id] || (b[k][id].upd || 0) > (out[k][id].upd || 0)) out[k][id] = b[k][id]; }
     if ((b.settings && b.settings.upd || 0) > (out.settings.upd || 0)) out.settings = b.settings;
     return out;
+  }
+
+  // ---------- wyszukiwanie: kwota, zakres kwot, data, zakres dat, numer rachunku, tekst ----------
+  const pad2 = n => String(n).padStart(2, '0');
+  function parseDateTok(s, year) { // zwraca [od, do] w ISO albo null
+    let m;
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) return [s, s];
+    if ((m = s.match(/^(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?$/))) {
+      const d = +m[1], mo = +m[2]; let y = m[3] ? +m[3] : year; if (y < 100) y += 2000;
+      if (d < 1 || d > 31 || mo < 1 || mo > 12) return null;
+      const iso = y + '-' + pad2(mo) + '-' + pad2(d); return [iso, iso];
+    }
+    if ((m = s.match(/^(\d{1,2})\.(\d{4})$/)) || (m = s.match(/^(\d{4})-(\d{2})$/))) {
+      const [y, mo] = m[1].length === 4 ? [+m[1], +m[2]] : [+m[2], +m[1]]; if (mo < 1 || mo > 12) return null;
+      const last = new Date(y, mo, 0).getDate(); return [y + '-' + pad2(mo) + '-01', y + '-' + pad2(mo) + '-' + pad2(last)];
+    }
+    return null;
+  }
+  const numTok = s => /^\d+(?:[,.]\d{1,2})?$/.test(s) ? +s.replace(',', '.') : null;
+  function parseQuery(q, year) {
+    year = year || new Date().getFullYear();
+    const r = { text: [], amt: null, date: null, acc: [], num: [] };
+    let s = String(q || '').trim().replace(/\bzł\b|pln/gi, ' ');
+    // IBAN wklejony ze spacjami → jeden ciąg cyfr
+    s = s.replace(/(?:pl)?\s?\d{2}(?:\s\d{4}){2,}/gi, x => ' ' + x.replace(/\s|pl/gi, '') + ' ');
+    for (let tok of s.split(/\s+/).filter(Boolean)) {
+      tok = tok.replace(/[–—]/g, '-');
+      let m;
+      const dr = tok.includes('-') && !/^\d{4}-\d{2}(-\d{2})?$/.test(tok) ? tok.split('-') : null;
+      if (dr && dr.length === 2) {
+        const a = parseDateTok(dr[0], year), b = parseDateTok(dr[1], year);
+        if (a && b && /\./.test(dr[0])) { r.date = [a[0], b[1]]; continue; }
+        const x = numTok(dr[0]), y = numTok(dr[1]);
+        if (x != null && y != null) { r.amt = [Math.min(x, y), Math.max(x, y)]; continue; }
+        if (x != null && dr[1] === '') { r.amt = [x, Infinity]; continue; }
+      }
+      if ((m = tok.match(/^([<>])=?(\d+(?:[,.]\d{1,2})?)$/))) { const v = +m[2].replace(',', '.'); r.amt = m[1] === '>' ? [v, Infinity] : [0, v]; continue; }
+      if ((m = tok.match(/^(\d+(?:[,.]\d{1,2})?)\+$/))) { r.amt = [+m[1].replace(',', '.'), Infinity]; continue; }
+      const d = /[.-]/.test(tok) && !/,/.test(tok) ? parseDateTok(tok, year) : null;
+      if (d) { r.date = d; continue; }
+      if (/^\d{6,}$/.test(tok)) { r.acc.push(tok); continue; }
+      if (/^\d+,\d{1,2}$/.test(tok)) { const v = numTok(tok); r.amt = [v - 0.005, v + 0.005]; continue; }
+      if (/^\d{1,5}$/.test(tok)) { r.num.push(+tok); continue; }  // kwota albo końcówka rachunku
+      r.text.push(norm(tok));
+    }
+    return r;
+  }
+  const accDigits = (db, t) => (t.cpAcc || '') + ' ' + (((db.accounts || {})[t.acc] || {}).iban || '');
+  function matchQuery(db, t, pq, hay) {
+    const a = Math.abs(t.amount), ap = Math.abs(pln(db, t));
+    if (pq.amt && !((a >= pq.amt[0] && a <= pq.amt[1]) || (ap >= pq.amt[0] && ap <= pq.amt[1]))) return false;
+    if (pq.date && (t.date < pq.date[0] || t.date > pq.date[1])) return false;
+    if (pq.acc.length) { const d = accDigits(db, t); if (!pq.acc.every(x => d.includes(x))) return false; }
+    for (const n of pq.num) {
+      const okAmt = Math.abs(a - n) < 1 || Math.abs(ap - n) < 1 || Math.floor(a) === n;
+      const okAcc = String(n).length >= 4 && accDigits(db, t).includes(String(n));
+      const okTxt = hay.includes(String(n));
+      if (!okAmt && !okAcc && !okTxt) return false;
+    }
+    return pq.text.every(w => hay.includes(w));
+  }
+
+  // ---------- stałe koszty i wpływy: wykrywanie + ręczne ----------
+  const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const addM = (m, k) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + k, 1); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); };
+  const fixedKey = t => t.cpAcc ? 'acc:' + t.cpAcc + (t.amount < 0 ? '-' : '+') : 'mer:' + (merchantKey(t) || norm(label(t)).split(' ').slice(0, 3).join(' ')) + (t.amount < 0 ? '-' : '+');
+  function detectFixed(db, asOf) {
+    asOf = asOf || new Date().toISOString().slice(0, 10);
+    const cur = asOf.slice(0, 7), from = addM(cur, -6) + '-01', g = {};
+    for (const t of Object.values(db.tx)) {
+      if (t.deleted || t.xfer || t.date < from || t.date > asOf) continue;
+      const k = kindOf(db, t.cat); if (k === 'tr' || k === 'sav') continue;
+      if (t.amount > 0 && k === 'exp') continue;
+      const key = fixedKey(t), e = g[key] = g[key] || { key, txs: [] };
+      e.txs.push(t);
+    }
+    const out = [];
+    for (const e of Object.values(g)) {
+      const byM = {};
+      for (const t of e.txs) (byM[month(t)] = byM[month(t)] || []).push(t);
+      const ms = Object.keys(byM).sort(), full = ms.filter(m => m < cur);
+      if (full.length < 3) continue;
+      // co najmniej 3 z ostatnich 4 pełnych miesięcy i najwyżej 2 płatności w miesiącu
+      const last4 = [1, 2, 3, 4].map(k => addM(cur, -k));
+      if (last4.filter(m => byM[m]).length < 3) continue;
+      if (Object.values(byM).some(a => a.length > 2)) continue;
+      const sums = full.map(m => byM[m].reduce((s, t) => s + Math.abs(pln(db, t)), 0));
+      const med = median(sums); if (med < 5) continue;
+      const dev = median(sums.map(v => Math.abs(v - med))) / med;
+      if (dev > 0.25) continue;                                     // kwoty zbyt zmienne – to nie jest stały koszt
+      const lastT = e.txs.sort((x, y) => y.date.localeCompare(x.date))[0];
+      const day = Math.round(median(e.txs.map(t => +t.date.slice(8, 10))));
+      out.push({ key: e.key, auto: true, name: label(lastT), cat: lastT.cat, scope: lastT.scope || 'prywatne', kind: lastT.amount > 0 ? 'inc' : 'exp',
+        amount: Math.round(median(sums.slice(-3)) * 100) / 100, day, every: 1, start: ms[0], months: full.length, last: lastT.date, paidThis: !!byM[cur], dev });
+    }
+    return out;
+  }
+  // lista stałych: wykryte (z Twoimi poprawkami) + dopisane ręcznie; off = wyłączone
+  function fixedList(db, asOf) {
+    const ov = db.fixed || {}, res = [];
+    for (const f of detectFixed(db, asOf)) { const o = ov[f.key]; if (o && o.deleted) continue; res.push(o ? { ...f, ...o, auto: true, key: f.key, paidThis: f.paidThis, last: f.last } : f); }
+    for (const o of Object.values(ov)) if (o.manual && !o.deleted) res.push({ ...o, auto: false });
+    return res.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'inc' ? 1 : -1) || a.day - b.day || a.name.localeCompare(b.name));
+  }
+  const dueIn = (f, m) => { const k = Math.max(1, f.every || 1); if (!f.start) return k === 1; const d = (+m.slice(0, 4) - +f.start.slice(0, 4)) * 12 + (+m.slice(5, 7) - +f.start.slice(5, 7)); return d >= 0 && d % k === 0; };
+  const dayIn = (m, d) => { const last = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(); return m + '-' + pad2(Math.min(d, last)); };
+  const workday = iso => { const d = new Date(iso + 'T12:00'); while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+  // nadchodzące płatności (stałe + terminy firmowe) w oknie dni
+  function upcoming(db, asOf, days) {
+    asOf = asOf || new Date().toISOString().slice(0, 10); days = days || 45;
+    const end = new Date(asOf + 'T12:00'); end.setDate(end.getDate() + days); const endIso = end.toISOString().slice(0, 10);
+    const out = [], m0 = asOf.slice(0, 7);
+    for (const f of fixedList(db, asOf)) {
+      if (f.off) continue;
+      for (let k = 0; k <= 2; k++) {
+        const m = addM(m0, k); if (!dueIn(f, m)) continue;
+        const date = dayIn(m, f.day || 1);
+        if (date < asOf || date > endIso) continue;
+        if (m === m0 && f.paidThis) continue;
+        out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key });
+      }
+    }
+    const tax = (db.settings || {}).taxDates, ifTax = db.infakt && db.infakt.tax && Object.keys(db.infakt.tax).length ? Object.values(matchTaxes(db)) : [];
+    const covered = new Set(ifTax.map(x => x.type + ':' + (x.due || '').slice(0, 7)));
+    for (const x of ifTax) {
+      if (!x.due || x.due > endIso || x.state === 'zero') continue;
+      const done = x.state === 'paid' || x.state === 'paidInfakt' || (x.state === 'diff' && x.paid);
+      if (x.due < asOf && done) continue;
+      if (x.due < addM(m0, -2) + '-01') continue;
+      out.push({ date: x.due, name: x.name, amount: x.amount, src: 'infakt', kind: 'exp', scope: 'firma', state: x.state, overdue: x.due < asOf && !done, txDate: x.txDate, txAmount: x.txAmount, type: x.type });
+    }
+    if (!tax || tax.on !== false) {
+      for (let k = 0; k <= 2; k++) {
+        const m = addM(m0, k), pm0 = addM(m, -1), pm = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'][+pm0.slice(5) - 1] + ' ' + pm0.slice(0, 4);
+        const items = [[20, 'ZUS – składki za ' + pm], [20, 'PIT – ryczałt za ' + pm]];
+        if (!tax || tax.vat !== false) items.push([25, 'VAT (JPK_V7) za ' + pm]);
+        for (const [d, name] of items) { const date = workday(dayIn(m, d)), ty = /^ZUS/.test(name) ? 'zus' : /^PIT/.test(name) ? 'pit' : 'vat';
+          if (covered.has(ty + ':' + date.slice(0, 7))) continue;
+          if (date >= asOf && date <= endIso) out.push({ date, name, src: 'tax', kind: 'exp', scope: 'firma' }); }
+      }
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date) || (a.src === 'tax' ? -1 : 1));
+  }
+
+  // ---------- prognoza ----------
+  // historia miesięcznych sum kategorii (pełne miesiące przed m)
+  function catHistory(db, m, n, view) {
+    const all = Object.values(db.tx).filter(t => !t.deleted), res = {};
+    for (let k = 1; k <= n; k++) {
+      const mm = addM(m, -k), txs = all.filter(t => month(t) === mm && (view === 'all' || !view || t.scope === view || t.xfer));
+      if (!txs.length) continue;
+      const s = summary(db, txs, 'cash', view || 'all');
+      for (const [c, v] of Object.entries(s.cats)) (res[c] = res[c] || { exp: Array(n).fill(0), kind: 'exp' }).exp[k - 1] = v;
+      for (const [c, v] of Object.entries(s.incCats)) (res[c] = res[c] || { exp: Array(n).fill(0), kind: 'inc' }).exp[k - 1] = v;
+      res.__months = (res.__months || 0) + 1;
+    }
+    return res;
+  }
+  // m = miesiąc prognozy, asOf = dzisiaj; zwraca wiersze kategorii z plan / wydane / prognoza
+  function forecastMonth(db, m, asOf, view) {
+    view = view || 'all'; asOf = asOf || new Date().toISOString().slice(0, 10);
+    const n = 6, h = catHistory(db, m, n, view), nMonths = h.__months || 0; delete h.__months;
+    const txs = Object.values(db.tx).filter(t => !t.deleted && month(t) === m && t.date <= asOf && (view === 'all' || t.scope === view || t.xfer));
+    const act = summary(db, txs, 'cash', view);
+    const curM = asOf.slice(0, 7), past = m < curM, future = m > curM;
+    const dim = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+    const frac = past ? 1 : future ? 0 : Math.min(1, +asOf.slice(8, 10) / dim);
+    const fx = fixedList(db, asOf).filter(f => !f.off && dueIn(f, m) && (view === 'all' || f.scope === view));
+    const rows = {};
+    const row = (c, kind) => rows[c] = rows[c] || { cat: c, kind, est: 0, actual: 0, fixed: 0, fixedLeft: 0, budget: null };
+    for (const [c, e] of Object.entries(h)) { const vals = e.exp.slice(0, Math.max(nMonths, 1)); row(c, e.kind).est = Math.round(median(vals)); }
+    const hFrom = addM(m, -n) + '-01', hTo = addM(m, -1) + '-31', cnt = {};
+    for (const t of Object.values(db.tx)) if (!t.deleted && !t.xfer && t.date >= hFrom && t.date <= hTo && (view === 'all' || t.scope === view)) cnt[t.cat] = (cnt[t.cat] || 0) + 1;
+    for (const [c, v] of Object.entries(act.cats)) row(c, 'exp').actual = v;
+    for (const [c, v] of Object.entries(act.incCats)) row(c, 'inc').actual = v;
+    for (const f of fx) {
+      const r = row(f.cat, f.kind); r.fixed += f.amount;
+      const due = dayIn(m, f.day || 1), paid = m === curM ? f.paidThis : past;
+      if (!paid && due >= (m === curM ? asOf : m + '-01')) r.fixedLeft += f.amount;
+    }
+    for (const [c, b] of Object.entries(db.budgets || {})) if (b && b.amt > 0 && !b.deleted && (rows[c] || catOf(db, c))) { const r = row(c, kindOf(db, c)); r.budget = b.amt; }
+    for (const r of Object.values(rows)) {
+      r.plan = r.budget != null ? r.budget : Math.max(r.est, r.fixed);
+      const varEst = Math.max(0, r.est - r.fixed), varAct = Math.max(0, r.actual - (r.fixed - r.fixedLeft));
+      const lump = r.kind === 'inc' || (cnt[r.cat] || 0) / Math.max(nMonths, 1) <= 2.5;   // płatność raz w miesiącu (wypłata, spłata karty)
+      if (past) r.proj = r.actual;
+      else if (lump) r.proj = Math.round(r.actual >= varEst * 0.6 + (r.fixed - r.fixedLeft) && r.actual > 0 ? r.actual + r.fixedLeft : Math.max(r.actual, r.est, r.fixed));
+      else if (!frac) r.proj = Math.round(Math.max(r.actual, 0) + r.fixedLeft + varEst);
+      else { const pace = varAct / frac, projVar = Math.max(varAct, frac * pace + (1 - frac) * varEst); r.proj = Math.round(r.actual + r.fixedLeft + projVar - varAct); }
+      r.left = r.plan - r.actual;
+      r.usage = r.plan > 0 ? r.actual / r.plan : null;
+    }
+    const list = Object.values(rows).filter(r => r.est || r.actual || r.fixed || r.budget != null);
+    const tot = k => list.filter(r => r.kind === k).reduce((a, r) => ({ plan: a.plan + r.plan, actual: a.actual + r.actual, proj: a.proj + r.proj }), { plan: 0, actual: 0, proj: 0 });
+    return { m, frac, months: nMonths, rows: list.sort((a, b) => b.plan - a.plan || b.actual - a.actual), exp: tot('exp'), inc: tot('inc'), sav: act.sav };
+  }
+  // prognoza na kolejne miesiące: szacunek z mediany + stałe
+  function forecastRange(db, asOf, k, view) {
+    asOf = asOf || new Date().toISOString().slice(0, 10);
+    const out = [], m0 = asOf.slice(0, 7);
+    for (let i = 0; i < k; i++) {
+      const m = addM(m0, i), f = forecastMonth(db, i === 0 ? m : m0, asOf, view);
+      if (i === 0) { out.push({ m, inc: f.inc.proj, exp: f.exp.proj, cur: true }); continue; }
+      const fx = fixedList(db, asOf).filter(x => !x.off && (view === 'all' || !view || x.scope === view));
+      let inc = 0, exp = 0;
+      for (const r of f.rows) {
+        const fixedNow = fx.filter(x => x.cat === r.cat && dueIn(x, m0)).reduce((a, x) => a + x.amount, 0);
+        const fixedThen = fx.filter(x => x.cat === r.cat && dueIn(x, m)).reduce((a, x) => a + x.amount, 0);
+        const base = r.budget != null ? r.budget : Math.max(r.est - fixedNow, 0) + fixedThen;
+        if (r.kind === 'inc') inc += base; else exp += base;
+      }
+      out.push({ m, inc: Math.round(inc), exp: Math.round(exp) });
+    }
+    for (const r of out) r.left = r.inc - r.exp;
+    return out;
+  }
+
+  // ---------- liczniki mediów ----------
+  // odczyty → zużycie w miesiącach (liniowo między odczytami)
+  function meterMonthly(meter) {
+    const rd = [...(meter.readings || [])].filter(r => r.date && isFinite(r.value)).sort((a, b) => a.date.localeCompare(b.date));
+    const res = {};
+    for (let i = 1; i < rd.length; i++) {
+      const a = new Date(rd[i - 1].date + 'T12:00'), b = new Date(rd[i].date + 'T12:00'), days = Math.round((b - a) / 864e5);
+      const used = rd[i].value - rd[i - 1].value; if (days <= 0 || used < 0) continue;
+      const perDay = used / days;
+      for (let d = new Date(a); d < b; d.setDate(d.getDate() + 1)) { const m = d.getFullYear() + '-' + pad2(d.getMonth() + 1); res[m] = (res[m] || 0) + perDay; }
+    }
+    return res;
+  }
+  function meterStats(meter, asOf) {
+    asOf = asOf || new Date().toISOString().slice(0, 10);
+    const rd = [...(meter.readings || [])].sort((a, b) => a.date.localeCompare(b.date)), mm = meterMonthly(meter);
+    const last = rd[rd.length - 1] || null, prev = rd[rd.length - 2] || null;
+    let perDay = null;
+    if (last && prev) { const days = Math.round((new Date(last.date + 'T12:00') - new Date(prev.date + 'T12:00')) / 864e5); if (days > 0) perDay = (last.value - prev.value) / days; }
+    const yAgo = addM(asOf.slice(0, 7), -12), months = Object.keys(mm).sort().filter(m => m > yAgo);
+    const year = months.reduce((a, m) => a + mm[m], 0);
+    return { last, prev, perDay, monthly: mm, year, yearCost: meter.price ? year * meter.price : null, monthCost: perDay != null && meter.price ? perDay * 30.4 * meter.price : null };
+  }
+
+  // ---------- inFakt: normalizacja danych z API (kwoty w groszach) ----------
+  const gr = v => { if (v == null) return 0; if (typeof v === 'object') v = v.cents ?? v.amount_in_cents ?? v.value ?? v.amount ?? 0; const n = +v; return isFinite(n) ? n / 100 : 0; };
+  const digits = s => String(s || '').replace(/[^0-9]/g, '');
+  function normInfakt(raw) {
+    const inv = {}, cost = {}, tax = {};
+    for (const e of raw.invoices || []) {
+      if (['proforma', 'fiscal_report', 'internal'].includes(e.kind) || e.status === 'draft') continue;
+      const id = e.uuid || String(e.id);
+      inv[id] = { id, number: e.number || '', kind: e.kind, status: e.status, date: e.invoice_date || '', due: e.payment_date || '', paidDate: e.paid_date || '',
+        gross: gr(e.gross_price), net: gr(e.net_price), tax: gr(e.tax_price), left: e.left_to_pay != null ? gr(e.left_to_pay) : null, cur: e.currency || 'PLN',
+        client: e.client_company_name || [e.client_first_name, e.client_last_name].filter(Boolean).join(' '), nip: digits(e.client_tax_code) };
+    }
+    for (const e of raw.costs || []) {
+      if (e.kind && !['cost', 'document_scan'].includes(e.kind)) continue;
+      const id = e.uuid || String(e.id), st = (e.statuses || []).map(x => x.symbol);
+      cost[id] = { id, number: e.number || '', date: e.issue_date || '', due: e.due_date || '', gross: gr(e.gross_price), net: gr(e.net_price), cur: e.currency || 'PLN',
+        seller: e.seller_name || '', nip: digits(e.seller_tax_code), acc: digits(e.seller_bank_account), paid: st.includes('paid'), category: e.category || '', kind: e.kind || 'cost' };
+    }
+    const T = (type, e, amt) => { const id = type + '-' + (e.uuid || e.id); tax[id] = { id, type, symbol: e.symbol || '', period: e.period || '', periodName: e.period_name || '', due: e.payment_date || '',
+      amount: amt, status: e.status || '', paid: e.status === 'paid' || (type === 'zus' && e.status === 'not_applicable') }; };
+    for (const e of raw.zus || []) if (e.status !== 'not_applicable') T('zus', e, gr(e.sum_amount_price));
+    for (const e of raw.pit || []) T('pit', e, gr(e.to_pay_price));
+    for (const e of raw.vat || []) T('vat', e, gr(e.tax_to_pay_price ?? e.to_pay_price));
+    return { inv, cost, tax };
+  }
+  const TAXN = { zus: 'ZUS – składki', pit: 'Podatek – ryczałt', vat: 'VAT' };
+  const taxName = x => (x.type === 'pit' && x.symbol && x.symbol !== 'PPE' ? 'Podatek – ' + x.symbol : TAXN[x.type]) + (x.periodName ? ' za ' + x.periodName.toLowerCase() : '');
+  const dAdd = (iso, n) => { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  // rozpoznanie przelewów podatkowych: rachunek ZUS (6000 0002…), mikrorachunek US (1010 0071…), tytuł
+  function taxKind(t) {
+    const d = digits(t.cpAcc), bank = d.length >= 10 ? d.slice(2, 10) : '', txt = norm((t.title || '') + ' ' + (t.cp || ''));
+    if (bank === '60000002' || /\bzus\b|zaklad ubezpieczen spol/.test(txt)) return 'zus';
+    if (/\bppe\b|ryczalt|\bpit\b|zaliczk/.test(txt)) return 'pit';
+    if (/\bvat ?7\b|jpk|\bvat\b.*(urzad|us\b|deklar)/.test(txt)) return 'vat';
+    if (bank === '10100071') return 'us';
+    return '';
+  }
+  // dla każdego zobowiązania z inFaktu: czy jest przelew na wyciągu
+  function matchTaxes(db) {
+    const ifk = db.infakt || {}, items = Object.values(ifk.tax || {}), out = {};
+    const cand = Object.values(db.tx).filter(t => !t.deleted && !t.xfer && t.amount < 0).map(t => ({ t, k: taxKind(t), v: -pln(db, t) })).filter(c => c.k);
+    const used = new Set();
+    for (const x of items.sort((a, b) => a.due.localeCompare(b.due))) {
+      const from = x.period || dAdd(x.due, -40), to = dAdd(x.due || from, 25);
+      const pool = cand.filter(c => !used.has(c.t.id) && c.t.date >= from && c.t.date <= to && (c.k === x.type || (c.k === 'us' && x.type !== 'zus')));
+      let m = pool.find(c => Math.abs(c.v - x.amount) < 0.015) || pool.find(c => Math.abs(c.v - x.amount) <= 1);
+      let st;
+      if (m) { used.add(m.t.id); st = 'paid'; }
+      else if (x.amount < 0.01) st = 'zero';
+      else { m = pool.find(c => c.k === x.type); if (m) { used.add(m.t.id); st = 'diff'; } else st = x.paid ? 'paidInfakt' : 'missing'; }
+      out[x.id] = { ...x, name: taxName(x), state: st, tx: m ? m.t.id : null, txAmount: m ? m.v : null, txDate: m ? m.t.date : null };
+    }
+    return out;
+  }
+  // faktury sprzedaży ↔ wpływy: numer w tytule, potem kwota (brutto albo netto przy podzielonej płatności) + klient
+  const invKey = s => norm(s).replace(/[^a-z0-9]/g, '');
+  function matchInvoices(db) {
+    const ifk = db.infakt || {}, invs = Object.values(ifk.inv || {}), byTx = {}, byInv = {};
+    const inc = Object.values(db.tx).filter(t => !t.deleted && !t.xfer && t.amount > 0).sort((a, b) => a.date.localeCompare(b.date));
+    const ks = invs.map(i => ({ i, k: invKey(i.number) })).filter(x => x.k.length >= 4);
+    const add = (t, i, how) => { (byTx[t.id] = byTx[t.id] || []).push({ id: i.id, number: i.number, how }); (byInv[i.id] = byInv[i.id] || []).push({ tx: t.id, date: t.date, amount: pln(db, t), how }); };
+    const left = new Set(inc.map(t => t.id));
+    for (const t of inc) {   // 1) numer faktury w tytule przelewu
+      const hay = invKey(t.title + ' ' + (t.note || ''));
+      const hit = ks.filter(x => hay.includes(x.k)).sort((a, b) => b.k.length - a.k.length)[0];
+      if (hit) { add(t, hit.i, 'numer'); left.delete(t.id); }
+    }
+    for (const i of invs) {  // 2) kwota + klient/termin
+      if (byInv[i.id]) continue;
+      const amts = [i.gross, i.gross - i.tax, i.tax].filter(v => v > 0);
+      const nameW = norm(i.client).split(' ').filter(w => w.length > 3).slice(0, 2);
+      const c = inc.filter(t => left.has(t.id) && t.date >= dAdd(i.date || '2000-01-01', -5) && t.date <= dAdd(i.due || i.date || '2100-01-01', 90))
+        .map(t => ({ t, a: amts.findIndex(v => Math.abs(pln(db, t) - v) < 0.015), nm: nameW.length && nameW.some(w => norm(t.cp + ' ' + t.title).includes(w)), nip: i.nip && digits(t.title).includes(i.nip) }))
+        .filter(x => x.a >= 0 && (x.nm || x.nip || x.a === 0));
+      const best = c.sort((p, q) => ((q.nm || q.nip) ? 1 : 0) - ((p.nm || p.nip) ? 1 : 0) || p.a - q.a)[0];
+      if (best) {
+        add(best.t, i, 'kwota'); left.delete(best.t.id);
+        if (best.a === 1) { const v = c.find(x => x.a === 2 && x.t.id !== best.t.id); if (v) { add(v.t, i, 'VAT'); left.delete(v.t.id); } }   // netto + VAT osobno (MPP)
+        if (best.a === 2) { const n = c.find(x => x.a === 1 && x.t.id !== best.t.id); if (n) { add(n.t, i, 'kwota'); left.delete(n.t.id); } }
+      }
+    }
+    const list = invs.map(i => {
+      const pays = byInv[i.id] || [], got = pays.reduce((a, p) => a + p.amount, 0);
+      const paidBank = got >= i.gross - 0.02 || (pays.some(p => p.how === 'numer') && got >= i.gross - i.tax - 0.02);
+      return { ...i, pays, got, paidBank, paidInfakt: i.status === 'paid' || !!i.paidDate };
+    }).sort((a, b) => b.date.localeCompare(a.date));
+    return { byTx, list };
+  }
+  // wydatki firmowe bez dokumentu kosztowego w inFakcie
+  function missingCosts(db, from) {
+    const ifk = db.infakt || {}, costs = Object.values(ifk.cost || {}), usedC = new Set(), res = [];
+    if (!costs.length && !ifk.fetched) return [];
+    from = from || (ifk.costFrom || '');
+    const exps = Object.values(db.tx).filter(t => !t.deleted && !t.xfer && t.amount < 0 && t.scope === 'firma' && !t.noInv && t.date >= from && kindOf(db, t.cat) === 'exp' && !taxKind(t))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    for (const t of exps) {
+      const v = -pln(db, t), cd = digits(t.cpAcc), txt = norm(t.cp + ' ' + t.title);
+      const c = costs.filter(c => !usedC.has(c.id) && t.date >= dAdd(c.date || '2000-01-01', -10) && t.date <= dAdd(c.due || c.date || '2100-01-01', 60))
+        .map(c => ({ c, amt: Math.abs(c.gross - v) < 0.015 ? 2 : Math.abs(c.gross - v) <= Math.max(1, v * 0.01) ? 1 : 0, acc: !!(c.acc && cd && c.acc.endsWith(cd.slice(-10))), nm: norm(c.seller).split(' ').filter(w => w.length > 3).slice(0, 2).some(w => txt.includes(w)) }))
+        .filter(x => x.amt && (x.amt === 2 || x.acc || x.nm))
+        .sort((a, b) => b.amt - a.amt || (b.acc + b.nm) - (a.acc + a.nm))[0];
+      if (c) usedC.add(c.c.id); else res.push(t);
+    }
+    return res;
   }
 
   // ---------- szyfrowanie (AES-GCM, klucz z hasła przez PBKDF2) ----------
@@ -639,6 +1001,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, deriveKey, encrypt, decrypt };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, deriveKey, encrypt, decrypt };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
