@@ -1237,7 +1237,7 @@
           continue;
         }
         const old = dayDiff(set.today || new Date().toISOString().slice(0, 10), x.date) >= (set.autoDays || 7);
-        if (set.auto !== false && old && x.herOwed > 0) { swCorrection(db, x, null, true); res.created++; res.auto = (res.auto || 0) + 1; continue; }
+        if (set.auto !== false && old && x.herOwed > 0 && !(set.noAuto || []).includes(x.id)) { swCorrection(db, x, null, true); res.created++; res.auto = (res.auto || 0) + 1; continue; }
         res.unmatched.push({ item: x, why: 'bank' }); continue;
       } else if (shePaid) {
         let t = linked[0];

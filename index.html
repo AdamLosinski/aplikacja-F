@@ -1483,6 +1483,7 @@ function txDialog(t) {
     btns.push({ label: 'Anuluj' });
     return dialog(DF.label(t), body, btns);
   }
+  if (t.by === 'sw') return swTxDialog(t, head);
   const body = head + `<label for="dCat">Kategoria</label><select id="dCat">${catOptions(t.cat)}</select>
     ${t.amount > 0 ? '<p class="small mute" id="dRef" style="margin-top:6px"></p>' : ''}
     <label>Wspólny wydatek z: ${esc(partnerLabel())}</label>${splitPicker(t.split, defShare())}
@@ -2421,14 +2422,39 @@ function renderProxyPanel() {
   $('#pxCopy').onclick = async () => { try { await navigator.clipboard.writeText(IFK_PROXY); toast('Skopiowano kod pośrednika'); } catch { toast('Nie udało się skopiować – zaznacz kod ręcznie'); } };
   $('#pxUrl').onchange = e => { db.settings.infakt = { ...(db.settings.infakt || {}), proxy: e.target.value.trim(), upd: Date.now() }; db.settings.upd = Date.now(); persist(); toast('Zapisano adres pośrednika'); };
 }
+// wpis utworzony ze Splitwise: korekta zbiorcza, wydatek opłacony przez drugą osobę albo spłata – podział pochodzi ze Splitwise
+function swTxDialog(t, head) {
+  const it = ((db.sw || {}).items || {})[t.sw] || {}, L = (db.settings.sw || {}).friendName || partnerLabel(), sc = t.cat === settleCat();
+  const pctS = v => Math.round(v * 100) + '%';
+  const info = t.swCorr
+    ? `<p class="small">To <b>nie jest osobny wydatek</b>, tylko część ${esc(L)} (${zl2.format(it.herOwed ?? t.amount)}) z wydatku „${esc(it.desc || '')}” na ${zl2.format(it.cost || 0)} z ${esc(fmtD(t.date))}, który opłaciłeś. Nie znalazłem go w wyciągach, więc rozliczyłem go zbiorczo: zmniejsza Twoje koszty w wybranej kategorii (widok „Mój udział”) i dopisuje ${esc(L)} dług wobec Ciebie. Nie dziel go drugi raz.</p>`
+    : sc ? `<p class="small">Spłata zapisana w Splitwise („${esc(it.desc || '')}”), której nie znalazłem w wyciągach – np. gotówka. Nie zmienia Twoich wydatków.</p>`
+    : `<p class="small">Wydatek opłacony przez ${esc(L)}, przepisany ze Splitwise. Twoja część: <b>${zl2.format(it.myOwed ?? 0)}</b> (${pctS(t.split ?? 0.5)}) – tyle liczy się do Twoich kosztów w widoku „Mój udział”. Podział zmieniasz w Splitwise.</p>`;
+  const body = head + info + (sc ? '' : `<label for="dCat">Kategoria</label><select id="dCat">${catOptions(t.cat)}</select><p class="small mute" style="margin-top:4px">Zapamiętam ją dla opisu „${esc(it.desc || t.title)}” – kolejne wpisy ze Splitwise dostaną ją same.</p>`)
+    + `<label for="dNote">Notatka</label><input id="dNote" value="${esc(t.note || '')}">`;
+  const s = db.settings.sw = db.settings.sw || {};
+  const btns = [{ label: 'Zapisz', primary: true, onClick: () => {
+    t.note = $('#dNote').value.trim(); t.upd = Date.now();
+    if (!sc) { const cat = DF.resolve(db, $('#dCat').value); DF.swSetCat(db, it.desc || t.title, cat); t.cat = cat; t.ok = true; t.swAuto = false; }
+    persist(); render(); } }];
+  if (t.swCorr) {
+    btns.push({ label: 'Połącz z transakcjami z wyciągu', onClick: () => {
+      s.noAuto = [...new Set([...(s.noAuto || []), t.sw])]; s.upd = Date.now(); db.settings.upd = Date.now(); t.deleted = true; t.upd = Date.now();
+      swRecompute(); persist(); render(); setTimeout(() => swUnmatchedDialog(t.sw), 50); } });
+  }
+  btns.push({ label: 'Pomiń ten wpis ze Splitwise', onClick: () => { s.ignore = [...new Set([...(s.ignore || []), t.sw])]; s.upd = Date.now(); db.settings.upd = Date.now(); swRecompute(); persist(); render(); toast('Pominięto – nie wpłynie na koszty ani saldo z wyciągów'); } });
+  btns.push({ label: 'Anuluj' });
+  dialog(t.swCorr ? `Część ${L} – ${it.desc || ''}` : t.title || 'Splitwise', body, btns);
+}
 // okres zakupów z opisu, np. „Zakupy 25.02-10.03”; inaczej 14 dni przed wpisem
 function swRange(x) {
   const m = /(\d{1,2})\.(\d{1,2})\s*[-–]\s*(\d{1,2})\.(\d{1,2})/.exec(x.desc || ''), y = +x.date.slice(0, 4), p2 = n => String(n).padStart(2, '0');
   if (m) { const tm = +m[4], fm = +m[2], ty = tm > +x.date.slice(5, 7) ? y - 1 : y, fy = fm > tm ? ty - 1 : ty; return [`${fy}-${p2(fm)}-${p2(+m[1])}`, `${ty}-${p2(tm)}-${p2(+m[3])}`]; }
   const d = new Date(x.date + 'T12:00'); d.setDate(d.getDate() - 14); return [d.toISOString().slice(0, 10), x.date];
 }
-function swUnmatchedDialog() {
-  const list = (ui.swRes || {}).unmatched || [], L = (db.settings.sw || {}).friendName || partnerLabel();
+function swUnmatchedDialog(only) {
+  let list = (ui.swRes || {}).unmatched || []; if (only) list = list.filter(u => u.item.id === only).concat(list.filter(u => u.item.id !== only));
+  const L = (db.settings.sw || {}).friendName || partnerLabel();
   if (!list.length) return toast('Nic do połączenia');
   const x = list[0].item, mixed = list[0].why === 'mixed', [from, to] = swRange(x);
   const lo = new Date(from + 'T12:00'); lo.setDate(lo.getDate() - 1); const hi = new Date(to + 'T12:00'); hi.setDate(hi.getDate() + 3);
