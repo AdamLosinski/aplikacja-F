@@ -107,8 +107,71 @@
     return { accounts: Object.values(accounts), tx, rates };
   }
 
+  // ---------- eksport ze Splitwise („Eksportuj jako arkusz”) ----------
+  const SW_HEAD = /^(data|date)$/i;
+  function isSplitwise(rows) {
+    return rows.slice(0, 6).some(r => r.length >= 7 && SW_HEAD.test((r[0] || '').trim()) && /^(opis|description)$/i.test((r[1] || '').trim()) && /^(koszt|cost)$/i.test((r[3] || '').trim()));
+  }
+  const hashStr = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+  // opt: { name: nazwa pliku, partner: [słowa z imienia partnerki], swap: true – zamień kolumny }
+  function parseSplitwise(text, opt) {
+    opt = opt || {};
+    const rows = parseCSV(text), hi = rows.findIndex(r => r.length >= 7 && SW_HEAD.test((r[0] || '').trim()));
+    if (hi < 0) throw new Error('To nie jest eksport ze Splitwise');
+    const head = rows[hi].map(x => (x || '').trim()), people = head.slice(5);
+    if (people.length < 2) throw new Error('W eksporcie ze Splitwise brakuje kolumn z osobami');
+    const nm = s => norm(s || '');
+    const m = /dla[_ ]+([^_.\s]+)/i.exec(opt.name || ''), hints = [...(m ? [m[1]] : []), ...(opt.partner || [])].map(nm).filter(w => w.length > 2);
+    let fi = people.findIndex(p => hints.some(w => nm(p).includes(w)));
+    if (fi < 0) fi = people.length - 1;
+    let mi = fi === 0 ? 1 : 0;
+    if (opt.swap && people.length === 2) [mi, fi] = [fi, mi];
+    const num = v => { const x = parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')); return isFinite(x) ? x : 0; };
+    const items = {}, seen = {}, balance = [];
+    for (const r of rows.slice(hi + 1)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test((r[0] || '').trim())) continue;
+      const date = r[0].trim(), desc = (r[1] || '').trim(), cat = (r[2] || '').trim(), cost = Math.round(num(r[3]) * 100) / 100, cur = (r[4] || 'PLN').trim().toUpperCase();
+      const net = Math.round(num(r[5 + mi]) * 100) / 100;
+      if (/^(całkowite saldo|total balance)$/i.test(desc)) { balance.push({ currency_code: cur, amount: String(net) }); continue; }
+      const base = [date, desc, cost.toFixed(2), cur, net.toFixed(2)].join('|'); seen[base] = (seen[base] || 0) + 1;
+      const id = 'csv-' + hashStr(base + '#' + seen[base]);
+      items[id] = swCsvItem({ id, date, desc, cat, cost, cur, others: people.length > 2 }, net);
+    }
+    return { items, balance, me: people[mi], friend: people[fi], people };
+  }
+  // z salda pozycji (+ = druga osoba jest mi winna) odtwarza, kto zapłacił i jaka jest moja część
+  function swCsvItem(b, net) {
+    const cost = b.rawCost ?? b.cost, pay = /^(płatność|payment)$/i.test(b.cat) || /zapłacił|\bpaid\b|settle all balances/i.test(b.desc);
+    const x = { id: b.id, date: b.date, desc: b.desc, cat: b.cat, cur: b.cur, cost, rawCost: cost, net, pay, del: !!b.del, myPaid: 0, myOwed: 0, herPaid: 0, herOwed: 0, others: !!b.others, upd: '', csv: true };
+    const r2 = v => Math.round(v * 100) / 100;
+    if (pay) { if (net < 0) x.herPaid = -net; else x.myPaid = net; x.cost = Math.abs(net); }
+    else if (net > 0.004) { x.myPaid = cost; x.myOwed = r2(cost - net); x.herOwed = net; }
+    else if (net < -0.004) { x.herPaid = cost; x.myOwed = -net; x.herOwed = r2(cost + net); }
+    else x.zero = true;                                           // nikt nikomu nic nie winien – pomijam
+    return x;
+  }
+  // gdy aplikacja źle odgadła, która kolumna to Ty
+  function swCsvSwap(db) {
+    const sw = db.sw || {}, s = db.settings.sw || {};
+    for (const [id, x] of Object.entries(sw.items || {})) if (x.csv && x.net != null) sw.items[id] = swCsvItem(x, -x.net);
+    sw.balance = (sw.balance || []).map(b => ({ ...b, amount: String(-(+b.amount)) }));
+    db.settings.sw = { ...s, meName: s.friendName, friendName: s.meName, swap: !s.swap, upd: Date.now() }; db.settings.upd = Date.now();
+  }
+  // zastępuje dane ze Splitwise nowym eksportem (eksport to zawsze cała historia)
+  function swImportCsv(db, parsed, name) {
+    const prev = db.sw || {}, old = prev.items || {}, items = { ...parsed.items };
+    for (const [id, x] of Object.entries(old)) if (!items[id] && x.csv) items[id] = { ...x, del: true };
+    const first = Object.values(db.tx).filter(t => !t.deleted && !t.manual).map(t => t.date).sort()[0];
+    const s = db.settings.sw || {};
+    db.settings.sw = { ...s, mode: s.key ? s.mode : 'csv', meName: parsed.me, friendName: s.friendName && s.key ? s.friendName : parsed.friend, since: s.since || first || '', file: name || '', upd: Date.now() };
+    db.settings.upd = Date.now();
+    db.sw = { items, fetched: Date.now(), balance: parsed.balance, sent: prev.sent || [], err: '', src: 'csv' };
+    const all = Object.values(parsed.items), range = all.map(x => x.date).sort();
+    return { n: all.length, from: range[0], to: range[range.length - 1], removed: Object.keys(items).length - all.length };
+  }
   function parseFile(text, name) {
     const rows = parseCSV(text);
+    if (isSplitwise(rows)) { const e = new Error('splitwise'); e.splitwise = true; throw e; }
     const bank = detect(rows);
     if (bank === 'erste') return { bank, ...parseErste(rows) };
     if (bank === 'revolut') return { bank, ...parseRevolut(rows) };
@@ -1078,7 +1141,7 @@
         }
         continue;
       }
-      if (x.others || !x.cost) continue;
+      if (x.others || x.zero || !x.cost) continue;
       const share = x.cost ? Math.round(x.myOwed / x.cost * 1e4) / 1e4 : 0;
       if (x.pay) {                                                   // rozliczenie (Settle up)
         const inn = x.herPaid > 0, amount = inn ? x.herPaid : x.myPaid;
@@ -1238,6 +1301,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);

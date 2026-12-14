@@ -541,6 +541,8 @@ ol li{margin-bottom:6px}
       <ol class="small"><li>Zaloguj się do bankowości internetowej (w aplikacji mobilnej eksport CSV nie jest dostępny).</li><li>Historia → wybierz okres → <b>Pobierz → CSV</b>.</li><li>Zapisz plik w folderze <b>Wyciagi</b> na Dysku.</li></ol>
       <h3>Revolut</h3>
       <ol class="small"><li>W aplikacji: konto → <b>…</b> → Wyciąg → format <b>Excel/CSV</b>, wybierz zakres dat.</li><li>„Udostępnij” → <b>Finanse</b> (gdy aplikacja jest zainstalowana na telefonie z Androidem – plik zaimportuje się sam po odblokowaniu) albo → Dysk Google → folder <b>Wyciagi</b>.</li></ol>
+      <h3>Splitwise</h3>
+      <ol class="small"><li>W Splitwise (strona albo aplikacja) otwórz znajomego, z którym się rozliczasz.</li><li>Ustawienia (koło zębate) → <b>Eksportuj jako arkusz</b> – powstanie plik CSV.</li><li>Wczytaj go tutaj, udostępnij do Finanse albo wrzuć do folderu <b>Wyciagi</b>. Każdy nowy eksport zastępuje poprzedni.</li></ol>
       <p class="small mute">Ten sam okres możesz wczytać kilka razy – duplikaty są pomijane.</p>
     </div>
   </div>
@@ -895,12 +897,21 @@ $('#lockBtn').onclick = async () => { await Trust.clear(); location.reload(); };
 
 // ================= IMPORT =================
 async function importBuffer(buf, name) {
-  const p = DF.parseFile(DF.decode(buf), name);
-  return DF.importParsed(db, p, name);
+  const text = DF.decode(buf);
+  try { return DF.importParsed(db, DF.parseFile(text, name), name); }
+  catch (e) {
+    if (!e.splitwise) throw e;
+    const P = db.settings.partner || {}, s = db.settings.sw || {};
+    const p = DF.parseSplitwise(text, { name, partner: ((P.name || '') + ' ' + (P.label || '')).split(/\s+/), swap: !!s.swap });
+    return { sw: true, ...DF.swImportCsv(db, p, name), me: p.me, friend: p.friend };
+  }
 }
+// Splitwise działa przez klucz API albo przez wczytany eksport CSV
+const swOn = () => { const s = db.settings.sw || {}; return !!((s.key && s.friendId) || s.mode === 'csv'); };
 function showResults(res) {
   try { swRecompute(); } catch (e) {}
   $('#impResult').innerHTML = res.map(r => `<div class="panel small" style="margin-bottom:8px">${r.error ? '<b style="color:var(--accent)">Błąd:</b> ' + esc(r.error) :
+    r.sw ? `<b>${esc(r.file)}</b> – eksport ze Splitwise (${esc(r.me)} ↔ ${esc(r.friend)}): <b>${r.n}</b> pozycji z okresu ${fmtD(r.from)} – ${fmtD(r.to)}. Łączę z wyciągami od ${fmtD((db.settings.sw || {}).since)}.` :
     `<b>${esc(r.file)}</b> – ${esc(r.bank === 'erste' ? 'Erste' : 'Revolut')} (${esc(r.acc)}): <b>${r.added}</b> nowych, ${r.dup} już było`}</div>`).join('');
 }
 async function scanDrive(silent) {
@@ -940,8 +951,8 @@ async function takeShared() {
       const u = new URL(k.url), ts = +(u.pathname.split('/').pop().split('-')[0]) || 0, r = await c.match(k), b = await r.blob(), nm = decodeURIComponent(u.searchParams.get('name') || 'wyciag.csv');
       if (Date.now() - ts > 864e5 || b.size > 5e6 || files.length >= 5) continue; // stare, za duże albo za dużo – odrzucamy
       const f = new File([b], nm); let d = '';
-      try { const p = DF.parseFile(DF.decode(await b.arrayBuffer()), nm), ds = p.tx.map(t => t.date).sort(); d = `${p.bank === 'erste' ? 'Erste' : 'Revolut'} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
-      catch (e) { d = 'nierozpoznany format'; }
+      try { const tx = DF.decode(await b.arrayBuffer()); if (DF.isSplitwise(DF.parseCSV(tx))) throw Object.assign(new Error(), { sw: true }); const p = DF.parseFile(tx, nm), ds = p.tx.map(t => t.date).sort(); d = `${p.bank === 'erste' ? 'Erste' : 'Revolut'} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
+      catch (e) { d = e.sw ? 'eksport ze Splitwise' : 'nierozpoznany format'; }
       files.push(f); info.push(`<li><b>${esc(nm)}</b> <span class="small mute">(${Math.round(b.size / 1024)} kB) · ${esc(d)}</span></li>`);
     } catch (e) {}
   }
@@ -996,7 +1007,7 @@ $$('nav.tabs button[data-v]').forEach(b => b.onclick = () => show(b.dataset.v));
 $('#gearBtn').onclick = () => show('set');
 $('#srchBtn').onclick = () => { ui.todo = false; show('tx'); setTimeout(() => { const q = $('#fQ'); q.focus(); q.select(); }, 50); };
 $('#addBtn').onclick = () => dialog('Dodaj', `<div class="tdq">
-    <div class="it"><span class="dot in"></span><span class="tt">Wyciąg z banku<small>plik CSV z Erste lub Revoluta</small></span><button data-a="imp" class="primary">Import</button></div>
+    <div class="it"><span class="dot in"></span><span class="tt">Wyciąg z banku<small>CSV z Erste, Revoluta albo eksport ze Splitwise</small></span><button data-a="imp" class="primary">Import</button></div>
     <div class="it"><span class="dot"></span><span class="tt">Wydatek gotówką<small>albo z konta, którego nie importujesz</small></span><button data-a="cash">Dodaj</button></div>
     <div class="it"><span class="dot hi"></span><span class="tt">Wspólny wydatek<small>zapłacony przez ${esc(partnerLabel())} albo gotówką przez Ciebie</small></span><button data-a="sh">Dodaj</button></div>
     <div class="it"><span class="dot ok"></span><span class="tt">Odczyt licznika<small>prąd, woda, gaz</small></span><button data-a="mt">Dodaj</button></div></div>`, [{ label: 'Zamknij' }], root => {
@@ -2229,7 +2240,7 @@ function homeTodo() {
   if (li && dayDiffUi(asOf, li) > 7) out.push({ p: 3, dot: 'in', t: 'Dawno nie było nowych wyciągów', s: `ostatnia transakcja z banku: ${fmtD(li)}`, b: 'Import', go: () => show('imp') });
   if (!li) out.push({ p: 1, dot: 'hi', t: 'Wczytaj pierwszy wyciąg', s: 'CSV z Erste albo Revoluta', b: 'Import', go: () => show('imp') });
   const P = db.settings.partner || {};
-  if ((P.name || (P.ibans || []).length) && !(db.settings.sw || {}).key && !(db.settings.hint || {}).sw) out.push({ p: 5, dot: '', t: 'Połącz Splitwise', s: 'wspólne wydatki i saldo z ' + L + ' pobiorą się same', b: 'Połącz', go: () => show('set:para'), x: 'sw' });
+  if ((P.name || (P.ibans || []).length) && !swOn() && !(db.settings.hint || {}).sw) out.push({ p: 5, dot: '', t: 'Połącz Splitwise', s: 'wspólne wydatki i saldo z ' + L + ' pobiorą się same', b: 'Połącz', go: () => show('set:para'), x: 'sw' });
   const loanFx = loanGuess();
   if (loanFx && !Object.values(db.loans || {}).some(l => !l.deleted) && !(db.settings.hint || {}).loan) out.push({ p: 5, dot: '', t: 'Ustaw moduł Kredyt', s: `wykryta rata ${zl2.format(loanFx.amount)} – policzę saldo i oszczędność z nadpłat`, b: 'Ustaw', go: () => show('loan'), x: 'loan' });
   return out.sort((a, b) => a.p - b.p);
@@ -2237,7 +2248,7 @@ function homeTodo() {
 const dayDiffUi = (a, b) => Math.round((new Date(a + 'T12:00') - new Date(b + 'T12:00')) / 864e5);
 function swBalance() {
   const sw = db.sw || {}, s = db.settings.sw || {};
-  if (s.key && sw.fetched && sw.balance) { const b = (sw.balance || []).find(x => x.currency_code === 'PLN') || sw.balance[0]; return { v: b ? +b.amount : 0, src: 'sw', cur: b ? b.currency_code : 'PLN' }; }
+  if (swOn() && sw.fetched && sw.balance) { const b = (sw.balance || []).find(x => x.currency_code === 'PLN') || sw.balance[0]; return { v: b ? +b.amount : 0, src: 'sw', cur: b ? b.currency_code : 'PLN' }; }
   const P = db.settings.partner || {}; if (!P.name && !(P.ibans || []).length) return null;
   return { v: DF.settlement(db).balance, src: 'app', cur: 'PLN' };
 }
@@ -2311,7 +2322,7 @@ async function swSync(manual) {
     if (manual) toast(swErr(e), 7000);
   } finally { ui.swBusy = false; render(); }
 }
-function swRecompute() { if ((db.settings.sw || {}).key && db.sw && db.sw.items) ui.swRes = DF.swApply(db); }
+function swRecompute() { if (swOn() && db.sw && db.sw.items) ui.swRes = DF.swApply(db); }
 function maybeSwSync() { const s = db.settings.sw || {}, f = (db.sw || {}).fetched || 0; swRecompute(); if (s.key && s.friendId && navigator.onLine && Date.now() - f > 3600e3) swSync(false); }
 function renderSw() {
   const el = $('#swPanel'); if (!el) return;
@@ -2332,7 +2343,25 @@ function renderSw() {
     if ($('#swGoHome')) $('#swGoHome').onclick = () => show('home');
     return;
   }
+  if (s.mode === 'csv') {
+    const n = Object.values(d.items || {}).filter(x => !x.del && !x.zero).length, r = ui.swRes || { unmatched: [], unsent: [] }, b = swBalance();
+    el.innerHTML = `<h2>Splitwise (z eksportu)</h2>
+      <p>Ostatni eksport: <b>${esc(s.file || 'plik CSV')}</b>${d.fetched ? ', wczytany ' + new Date(d.fetched).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' }) : ''} · ${n} pozycji.</p>
+      <p class="small">Ty: <b>${esc(s.meName || '?')}</b> · druga osoba: <b>${esc(s.friendName || '?')}</b> <button class="link" id="swSwap">zamień</button></p>
+      ${b && b.src === 'sw' ? `<p>Saldo w Splitwise: <b>${zl2.format(Math.abs(b.v))}</b> – ${Math.abs(b.v) < 1 ? 'rozliczeni' : b.v > 0 ? esc(s.friendName || L) + ' jest Ci winna' : 'jesteś winien'}.</p>` : ''}
+      ${r.unmatched.length || r.unsent.length ? `<p class="small">Do decyzji: ${r.unmatched.length} bez pary w banku, ${r.unsent.length} brakujących w Splitwise. <button class="link" id="swGoHome">Przejdź do „Do zrobienia”</button></p>` : ''}
+      <label for="swSince">Łącz z wyciągami wydatki od dnia</label><input id="swSince" type="date" value="${esc(s.since || '')}">
+      <p class="note">Jak zaktualizować: w Splitwise otwórz znajomego → <b>Eksportuj jako arkusz</b> (CSV) i wczytaj plik tak jak wyciąg (Import, „Udostępnij” albo folder Wyciagi). Każdy eksport zastępuje poprzedni. Wydatki, za które zapłaciłeś, łączę z transakcjami z wyciągu i ustawiam Twoją część; wydatki opłacone przez drugą osobę dopisuję jako jej płatności.</p>
+      <div class="row" style="margin-top:12px"><button class="primary" id="swImp">Wczytaj nowy eksport</button><button class="link" id="swOff">Wyłącz Splitwise</button></div>`;
+    $('#swImp').onclick = () => show('imp');
+    $('#swSwap').onclick = () => { DF.swCsvSwap(db); swRecompute(); persist(); render(); };
+    $('#swSince').onchange = e => { db.settings.sw = { ...s, since: e.target.value || s.since, upd: Date.now() }; db.settings.upd = Date.now(); swRecompute(); persist(); render(); };
+    $('#swOff').onclick = () => dialog('Wyłączyć Splitwise?', `<p>Usunę wczytany eksport. Wydatki dopisane ze Splitwise znikną, a połączone transakcje wrócą do zwykłego podziału.</p>`, [{ label: 'Wyłącz', primary: true, onClick: () => { for (const x of Object.values((db.sw || {}).items || {})) x.del = true; DF.swApply(db); db.sw = null; db.settings.sw = { since: s.since, upd: Date.now() }; db.settings.upd = Date.now(); ui.swRes = null; persist(); render(); } }, { label: 'Anuluj' }]);
+    if ($('#swGoHome')) $('#swGoHome').onclick = () => show('home');
+    return;
+  }
   el.innerHTML = `<h2>Splitwise</h2>
+    <p class="note" style="margin-top:0"><b>Bez Splitwise Pro:</b> w Splitwise otwórz znajomego → <b>Eksportuj jako arkusz</b> i wczytaj plik CSV tak jak wyciąg – aplikacja sama go rozpozna. Klucz API (niżej) działa tylko z subskrypcją Pro.</p>
     <p class="small">Połącz, a wydatki z ${esc(L)} i saldo pobiorą się same. Klucz wklejasz tylko tutaj – zapisuje się zaszyfrowany razem z Twoimi danymi.</p>
     <details class="small" style="margin:6px 0 10px"><summary style="cursor:pointer">Skąd wziąć klucz API</summary><ol>
       <li>Zaloguj się na <b>secure.splitwise.com/apps</b> (w przeglądarce, nie w aplikacji na telefon).</li>
@@ -2404,6 +2433,11 @@ function swUnmatchedDialog() {
 function swUnsentDialog() {
   const list = ((ui.swRes || {}).unsent || []).slice().sort((a, b) => b.date.localeCompare(a.date)), L = partnerLabel(), s = db.settings.sw || {};
   if (!list.length) return toast('Wszystko jest w Splitwise');
+  if (!s.key) {
+    const body = `<p class="small">Te wydatki są oznaczone w aplikacji jako wspólne, ale nie ma ich w ostatnim eksporcie ze Splitwise. Dodaj je w aplikacji Splitwise – po wczytaniu nowego eksportu połączą się same.</p>
+      <div class="simlist">${list.map(t => `<label class="sim"><input type="checkbox" value="${esc(t.id)}"><span class="num">${zl2.format(Math.abs(DF.pln(db, t)))}</span><span class="nm">${esc(t.manual && t.title ? t.title : DF.label(t))}<small>${esc(fmtD(t.date))}</small></span></label>`).join('')}</div>`;
+    return dialog('Brakuje w Splitwise', body, [{ label: 'Nie pokazuj zaznaczonych', onClick: () => { const ids = $$('#dlgB input[type=checkbox]:checked').map(i => i.value); if (!ids.length) return false; s.skip = [...new Set([...(s.skip || []), ...ids])]; s.upd = Date.now(); db.settings.upd = Date.now(); persist(); swRecompute(); render(); } }, { label: 'Zamknij' }]);
+  }
   const body = `<p class="small">Te wydatki są oznaczone w aplikacji jako wspólne, ale nie ma ich w Splitwise. Zaznacz, które wysłać – ${esc(L)} zobaczy je u siebie.</p>
     <div class="simlist">${list.map(t => `<label class="sim"><input type="checkbox" value="${esc(t.id)}" checked><span class="num">${zl2.format(Math.abs(DF.pln(db, t)))}</span><span class="nm">${esc(t.manual && t.title ? t.title : DF.label(t))}<small>${esc(fmtD(t.date))} · ${t.payer === 'partner' ? 'płaciła ' + esc(L) : 'płaciłeś Ty'} · ${esc(splitText(t))}</small></span><span></span></label>`).join('')}</div>`;
   dialog('Wyślij do Splitwise', body, [{ label: 'Wyślij zaznaczone', primary: true, onClick: async () => {
