@@ -2218,8 +2218,8 @@ function homeTodo() {
   if (rev) out.push({ p: 2, dot: 'hi', t: `${rev} ${rev === 1 ? 'transakcja czeka' : 'transakcji czeka'} na zatwierdzenie kategorii`, s: matchMedia('(pointer:coarse)').matches ? 'Przesuń w prawo, aby zatwierdzić, w lewo – aby zmienić' : 'Najpierw odbiorcy z największą liczbą transakcji – jedna decyzja porządkuje najwięcej', b: 'Przejrzyj', go: () => show('rev') });
   const sr = ui.swRes;
   if (sr && sr.unmatched.length) { const n = sr.unmatched.length; out.push({ p: 2, dot: 'hi', t: `${n} ${n === 1 ? 'wydatek' : 'wydatków'} ze Splitwise bez pary w banku`, s: 'Wskaż transakcję z wyciągu albo zapisz jako gotówkę', b: 'Połącz', go: () => swUnmatchedDialog() }); }
-  const cq = allTx().filter(t => t.swCorr && !t.ok).length;
-  if (cq) out.push({ p: 3, dot: 'in', t: `${cq} ${cq === 1 ? 'korekta' : 'korekt'} ze Splitwise bez kategorii`, s: 'Rozliczone zbiorczo – wskaż, których kosztów dotyczą', b: 'Wybierz', go: swCorrDialog });
+  const cq = swReviewList().length;
+  if (cq) out.push({ p: 3, dot: 'in', t: `${cq} ${cq === 1 ? 'wpis' : 'wpisów'} ze Splitwise do sprawdzenia kategorii`, s: 'Wydatki opłacone przez ' + ((db.settings.sw || {}).friendName || L) + ' i rozliczenia zbiorcze – mam podpowiedzi, wystarczy zatwierdzić', b: 'Sprawdź', go: swCorrDialog });
   if (sr && sr.unsent.length) { const n = sr.unsent.length; out.push({ p: 3, dot: 'in', t: `${n} ${n === 1 ? 'wspólny wydatek nie jest' : 'wspólnych wydatków nie ma'} w Splitwise`, s: 'Oznaczone w aplikacji jako wspólne – wyślij je, żeby ' + L + ' je widziała', b: 'Wyślij', go: () => swUnsentDialog() }); }
   const rl = DF.reviewList(db).length;
   if (rl) out.push({ p: 3, dot: 'in', t: `${rl} ${rl === 1 ? 'rachunek wygląda' : 'rachunki wyglądają'} na Twoje konto`, s: 'Przypisz, żeby przelewy nie liczyły się jako wydatki', b: 'Sprawdź', go: () => show('set:konta') });
@@ -2451,7 +2451,7 @@ function swUnmatchedDialog() {
     for (const id of ids) { const t = db.tx[id]; t.sw = x.id; t.swMulti = ids.length > 1 || Math.abs(Math.abs(DF.pln(db, t)) - x.cost) > Math.max(2, x.cost * 0.03); t.payer = 'me'; t.upd = Date.now(); }
     persist(); next(); toast(ids.length > 1 ? `Połączono ${ids.length} transakcje` : 'Połączono'); } });
   if (!mixed) btns.push({ label: 'Rozlicz zbiorczo', primary: !pre.size, onClick: () => {
-    const cat = DF.resolve(db, $('#swCorrCat').value), s = db.settings.sw; s.corrCat = { ...(s.corrCat || {}), [DF.swDescKey(x.desc)]: cat }; s.upd = Date.now(); db.settings.upd = Date.now();
+    const cat = DF.resolve(db, $('#swCorrCat').value); DF.swSetCat(db, x.desc, cat);
     DF.swCorrection(db, x, cat, false); persist(); next(); toast('Rozliczono zbiorczo'); } });
   if (!mixed) btns.push({ label: 'Zapłaciłem gotówką / z innego konta', onClick: () => { const t = DF.addManual(db, { date: x.date, title: x.desc, amount: x.cost, cat: DF.resolve(db, $('#swCorrCat') ? $('#swCorrCat').value : 'Inne wydatki'), payer: 'me', split: Math.round(x.myOwed / x.cost * 1e4) / 1e4 }); t.sw = x.id; persist(); next(); toast('Dodano jako wydatek gotówką'); } });
   btns.push({ label: 'Pomiń ten wydatek', onClick: ign }, { label: 'Zamknij' });
@@ -2460,17 +2460,20 @@ function swUnmatchedDialog() {
     el.innerHTML = `Zaznaczone: <b>${zl2.format(v)}</b> z ${zl2.format(x.cost)}${Math.abs(d) < 0.5 ? ' ✓' : ` (${d > 0 ? '+' : '−'}${zl2.format(Math.abs(d))})`}. Od Twoich kosztów odejmę dokładnie ${zl2.format(x.herOwed)}.`; };
   $$('#dlgB input[name=swc]').forEach(i => i.onchange = upd); upd();
 }
-// korekty dodane automatycznie, którym nie udało się dobrać kategorii
+// wpisy ze Splitwise bez pewnej kategorii: wydatki opłacone przez drugą osobę i korekty zbiorcze – pogrupowane po opisie
+const swReviewList = () => allTx().filter(t => t.by === 'sw' && !t.ok && (t.swCorr || t.payer === 'partner'));
 function swCorrDialog() {
-  const list = allTx().filter(t => t.swCorr && !t.ok).sort((a, b) => b.date.localeCompare(a.date));
+  const list = swReviewList();
   if (!list.length) return toast('Nic do sprawdzenia');
-  const items = (db.sw || {}).items || {};
-  const body = `<p class="small">Te pozycje ze Splitwise nie miały pary w wyciągach, więc rozliczyłem je zbiorczo. Wybierz kategorię, której koszty mają się zmniejszyć – zapamiętam ją dla podobnych opisów.</p>
-    ${list.map(t => `<div style="margin:10px 0"><div class="small"><b>${esc((items[t.sw] || {}).desc || t.title)}</b> · ${esc(fmtD(t.date))} · ${zl2.format(t.amount)}</div><select data-id="${esc(t.id)}">${catOptions((DF.catOf(db, t.cat) || {}).name)}</select></div>`).join('')}`;
-  dialog('Kategorie korekt ze Splitwise', body, [{ label: 'Zapisz', primary: true, onClick: () => {
-    const s = db.settings.sw; s.corrCat = { ...(s.corrCat || {}) };
-    for (const el of $$('#dlgB select[data-id]')) { const t = db.tx[el.dataset.id]; if (!t) continue; t.cat = DF.resolve(db, el.value); t.ok = true; t.swAuto = false; t.upd = Date.now(); const it = items[t.sw]; if (it) s.corrCat[DF.swDescKey(it.desc)] = t.cat; }
-    s.upd = Date.now(); db.settings.upd = Date.now(); persist(); render(); toast('Zapisano'); } }, { label: 'Później' }]);
+  const items = (db.sw || {}).items || {}, L = (db.settings.sw || {}).friendName || partnerLabel(), groups = {};
+  for (const t of list) { const d = (items[t.sw] || {}).desc || t.title, k = DF.swDescKey(d) || d; (groups[k] = groups[k] || { d, ts: [], sum: 0 }).ts.push(t); groups[k].sum += Math.abs(t.amount); }
+  const gs = Object.entries(groups).sort((a, b) => b[1].ts.length - a[1].ts.length || b[1].sum - a[1].sum);
+  const body = `<p class="small">Wpisy ze Splitwise, dla których nie mam pewnej kategorii – opłacone przez ${esc(L)} albo rozliczone zbiorczo. Podpowiedziałem kategorię; popraw, co trzeba. Wybór zapamiętam dla każdego opisu, więc kolejne eksporty skategoryzują się same.</p>
+    ${gs.map(([k, g]) => { const t0 = g.ts[0], who = g.ts.every(t => t.swCorr) ? 'część ' + L : g.ts.every(t => !t.swCorr) ? 'płaciła ' + L : 'różne';
+      return `<div style="margin:10px 0"><div class="small"><b>${esc(g.d)}</b>${g.ts.length > 1 ? ` · ${g.ts.length}×` : ' · ' + esc(fmtD(t0.date))} · ${zl2.format(g.sum)} <span class="mute">(${esc(who)})</span></div><select data-k="${esc(k)}">${catOptions((DF.catOf(db, t0.cat) || {}).name)}</select></div>`; }).join('')}`;
+  dialog('Kategorie wpisów ze Splitwise', body, [{ label: 'Zapisz wszystkie', primary: true, onClick: () => {
+    let n = 0; for (const el of $$('#dlgB select[data-k]')) { const g = groups[el.dataset.k]; if (g) n += DF.swSetCat(db, g.d, DF.resolve(db, el.value)); }
+    swRecompute(); persist(); render(); toast(`Zapisano kategorie dla ${n} wpisów`); } }, { label: 'Później' }]);
 }
 function swUnsentDialog() {
   const list = ((ui.swRes || {}).unsent || []).slice().sort((a, b) => b.date.localeCompare(a.date)), L = partnerLabel(), s = db.settings.sw || {};

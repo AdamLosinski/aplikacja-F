@@ -1132,18 +1132,39 @@
     'Muzyka': 'Rozrywka', 'Gry': 'Rozrywka', 'Rozrywka - Inne': 'Rozrywka', 'Sport': 'Zdrowie i sport', 'Opieka medyczna': 'Zdrowie i sport', 'Prezenty': 'Prezenty i okazje', 'Ubrania': 'Zakupy', 'Elektronika': 'Zakupy' };
   // kategoria dla korekty zbiorczej: zapamiętana dla opisu → reguły aplikacji → kategoria Splitwise; sure = czy pewna
   const swDescKey = d => norm(String(d || '').replace(/[\d.,\-–\/]+/g, ' ')).replace(/\s+/g, ' ').trim();
+  // słowa kluczowe → kategorie (pierwsza istniejąca u Ciebie); kolejność ma znaczenie
+  const SW_KEYS = [
+    [/karm|weteryn|\bpies\b|\bpsa\b|psie|gryzak|smycz|kaganiec|kleszcz|piłecz|domek pędzl|worki pies|woreczki pies|szczeniak/i, ['Pies', 'Zwierzęta', 'Zwierzęta domowe', 'Inne wydatki']],
+    [/\bbuty\b|koszul|kurtk|spodni|ubran|skarpet|gatki|płaszcz|sukien|bluz|zelando|zalando/i, ['Ubrania', 'Odzież', 'Zakupy']],
+    [/sushi|restaur|obiad|kolacj|śniadani|burger|pizz|mc ?donald|\bmc\b|kawiarn|kebab|bistro|\bbar\b|piwko|prosecco|delikatnie|fat bob/i, ['Restauracje', 'Jedzenie na mieście']],
+    [/szczepion|\bleki?\b|apte|recept|syrop|suplement|tabletk|dentyst|lekarz/i, ['Zdrowie', 'Zdrowie i sport']],
+    [/prezent|kwiat|urodzin|wesel|panieńsk|kawalersk|parapetów|imienin|święta|świąteczn/i, ['Prezenty i okazje', 'Prezenty']],
+    [/\bkino\b|teatr|stand ?up|escape|\bgra\b|\bgry\b|koncert|bilet|pubquiz|quiz|tańc|kręgl|gokart|kajak|wystaw|beksiński|deadpool|diuna|spa\b/i, ['Rozrywka']],
+    [/benzyn|paliw|parking|\buber|\bbolt\b|taxi|autostrad|winiet|spryskiw|\bauto\b|samoch|myjni/i, ['Transport i auto', 'Transport']],
+    [/\bloty?\b|hotel|nocleg|airbnb|booking|wakacj|teneryf|kreta|włochy|hiszpan|sycyli/i, ['Podróże']],
+    [/multisport|siłown|basen|fitness/i, ['Zdrowie i sport', 'Sport']],
+    [/chemi|płyn do|plyn do|prani|worki na|śmieci|zmywark|odkamien|papier|serwetk|ręczni|filtr|gąbk|proszek|kapsułk/i, ['Dom', 'Chemia', 'Dom i chemia', 'Zakupy']],
+    [/kaw|herbat|zakup|spożyw|spozyw|pieczyw|warzyw|owoc|mleko|oliw|lidl|biedr|selgros|carre?f|auchan|stokrot|żabk|zabk|dino|kaufland|netto|piekarn|pasta\b|alkohol|wino|whisky|gin\b/i, ['Jedzenie']],
+    [/ikea|mebl|allegro|przedłużacz|wieszak|listw|ledy|lamp|rurki|ostrza|patelni|castorama|leroy|obi\b|zasłon|tablic|magnes|śmietnik|pojemnik|forma do/i, ['Dom', 'Zakupy']],
+    [/ubezpiecz/i, ['Ubezpieczenia']], [/czynsz/i, ['Mieszkanie i media']]
+  ];
+  const catByName = (db, names) => { for (const n of names) { const r = resolve(db, n), c = catOf(db, r) || (db.categories || []).find(c => norm(c.name) === norm(n)); if (c && c.kind === 'exp') return c.name; } return null; };
+  // kategoria dla wpisu ze Splitwise: zapamiętana dla opisu → reguły aplikacji → słowa kluczowe → kategoria ze Splitwise; sure = bez pytania
   function swGuessCat(db, x) {
     const mem = (((db.settings || {}).sw || {}).corrCat || {})[swDescKey(x.desc)];
     if (mem && catOf(db, mem)) return { cat: mem, sure: true };
     try { const r = categorize({ title: x.desc, cp: '', cpAcc: '', amount: -x.cost, acc: 'manual-partner' }, db); if (r.by !== 'fallback' && kindOf(db, r.cat) === 'exp') return { cat: r.cat, sure: true }; } catch (e) {}
-    const m = SW_CATS[x.cat]; if (m && catOf(db, resolve(db, m))) return { cat: resolve(db, m), sure: true };
-    // podpowiedź: zakupy spożywcze po słowach kluczowych, inaczej najczęstsza kategoria codziennych płatności kartą z 14 dni przed wpisem
-    if (/zakup|lidl|biedr|selgros|carre?f|auchan|stokrot|żabk|zabk|dino|kaufland|netto|spożyw|spozyw|pieczyw|warzyw|market/i.test(x.desc || '') && catOf(db, resolve(db, 'Jedzenie'))) return { cat: resolve(db, 'Jedzenie'), sure: false };
-    const skip = new Set(['Kredyty', 'Karta kredytowa', 'Mieszkanie i media', 'Ubezpieczenia', 'Subskrypcje', 'Podatki i urzędy', 'Gotówka'].map(n => resolve(db, n)));
-    const d0 = new Date(x.date + 'T12:00'); d0.setDate(d0.getDate() - 14); const from = d0.toISOString().slice(0, 10), w = {};
-    for (const t of Object.values(db.tx)) if (!t.deleted && !t.manual && !t.xfer && t.amount < 0 && t.date >= from && t.date <= x.date && kindOf(db, t.cat) === 'exp' && t.scope !== 'firma' && !(catOf(db, t.cat) || {}).scope && !skip.has(t.cat)) w[t.cat] = (w[t.cat] || 0) + 1;
-    const top = Object.entries(w).sort((a, b) => b[1] - a[1])[0];
-    return { cat: top ? top[0] : resolve(db, 'Inne wydatki'), sure: false };
+    for (const [re, names] of SW_KEYS) if (re.test(x.desc || '')) { const c = catByName(db, names); if (c) return { cat: c, sure: false }; }
+    const m = SW_CATS[x.cat]; if (m && catOf(db, resolve(db, m))) return { cat: resolve(db, m), sure: false };
+    return { cat: resolve(db, 'Inne wydatki'), sure: false };
+  }
+  // zapamiętuje kategorię dla opisu i stosuje ją do wszystkich niezatwierdzonych wpisów ze Splitwise o tym opisie
+  function swSetCat(db, desc, cat) {
+    const s = db.settings.sw = db.settings.sw || {}, k = swDescKey(desc); if (!k) return 0;
+    s.corrCat = { ...(s.corrCat || {}), [k]: cat }; s.upd = Date.now(); db.settings.upd = Date.now();
+    const items = (db.sw || {}).items || {}; let n = 0;
+    for (const t of Object.values(db.tx)) if (!t.deleted && t.by === 'sw' && (t.swCorr || t.payer === 'partner') && !t.ok && swDescKey((items[t.sw] || {}).desc || t.title) === k) { t.cat = cat; t.ok = true; t.swAuto = false; t.upd = Date.now(); n++; }
+    return n;
   }
   // korekta zbiorcza: wpis „+ część drugiej osoby” w kategorii wydatku – zmniejsza Twoje koszty bez wskazywania transakcji
   function swCorrection(db, x, cat, auto) {
@@ -1210,6 +1231,7 @@
           continue;
         }
         if (corr) {
+          if (!corr.ok) { const g = swGuessCat(db, x); if (g.sure) { corr.cat = g.cat; corr.ok = true; corr.upd = now; } }
           const amt = Math.round(x.herOwed * 100) / 100;
           if (corr.amount !== amt || corr.date !== x.date || corr.cur !== x.cur) Object.assign(corr, { amount: amt, date: x.date, book: x.date, cur: x.cur, title: swCorrTitle(db, x), upd: now });
           continue;
@@ -1226,12 +1248,12 @@
         if (!t) {
           mkAcc('manual-partner', 'Płaci: ' + (((db.settings || {}).partner || {}).label || 'partnerka'));
           const id = newId(), probe = { title: x.desc, cp: '', cpAcc: '', amount: -x.cost, acc: 'manual-partner' };
-          let cat = null; try { const r = categorize(probe, db); cat = r.by === 'fallback' ? null : r.cat; } catch (e) {}
-          if (!cat) { const m = SW_CATS[x.cat]; if (m && catOf(db, resolve(db, m))) cat = resolve(db, m); }
-          t = db.tx[id] = { id, acc: 'manual-partner', src: 'manual', manual: true, by: 'sw', ok: !!cat, cat: cat || resolve(db, 'Inne wydatki'), scope: 'prywatne', payer: 'partner', cp: '', cpAcc: '', swCat: x.cat };
+          const g = swGuessCat(db, x);
+          t = db.tx[id] = { id, acc: 'manual-partner', src: 'manual', manual: true, by: 'sw', ok: g.sure, cat: g.cat, scope: 'prywatne', payer: 'partner', cp: '', cpAcc: '', swCat: x.cat, swHers: true };
           res.created++;
         }
         if (t.by === 'sw') Object.assign(t, { date: x.date, book: x.date, title: x.desc, amount: -x.cost, cur: x.cur });
+        if (t.by === 'sw' && !t.ok) { const g = swGuessCat(db, x); if (g.sure) { t.cat = g.cat; t.ok = true; t.upd = now; } else if (!t.swHers) { t.cat = g.cat; t.swHers = true; } }   // zapamiętana kategoria trafia też do starszych wpisów
         if (t.split !== share || t.sw !== x.id) { t.split = share; t.sw = x.id; t.payer = 'partner'; t.upd = now; }
       } else res.unmatched.push({ item: x, why: 'mixed' });
     }
@@ -1355,6 +1377,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, swCorrection, swSubset, swDescKey, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
