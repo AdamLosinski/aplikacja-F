@@ -1187,6 +1187,11 @@
   function swApply(db) {
     const sw = db.sw || {}, items = sw.items || {}, set = (db.settings || {}).sw || {}, since = set.since || '';
     const settle = resolve(db, 'Rozliczenia wspólne'), now = Date.now(), res = { linked: 0, created: 0, removed: 0, unmatched: [], unsent: [] };
+    // naprawa: korekta zapisana starym oknem transakcji traciła oznaczenie „ze Splitwise” i znikała
+    for (const t of Object.values(db.tx)) if (t.swCorr && t.by !== 'sw') {
+      const other = Object.values(db.tx).some(u => u !== t && u.swCorr && !u.deleted && u.sw === t.sw);
+      Object.assign(t, { by: 'sw', deleted: other, payer: 'me', upd: now }); delete t.split; delete t.swSplit;
+    }
     const byId = {}; for (const t of Object.values(db.tx)) if (t.sw && !t.deleted) (byId[t.sw] = byId[t.sw] || []).push(t);
     const mkAcc = (id, name) => { if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name, cur: 'PLN', scope: 'prywatne' }; };
     const newId = () => 'm' + now.toString(36) + Math.random().toString(36).slice(2, 7);
