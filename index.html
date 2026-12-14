@@ -2557,41 +2557,67 @@ function renderLoan() {
       <button class="primary" id="loanNew">${g ? 'Ustaw dla: ' + esc(g.name) : 'Dodaj kredyt'}</button></div>`;
     $('#loanNew').onclick = () => loanDialog(null, g); return;
   }
-  const asOf = todayIso();
-  box.innerHTML = loans.map(l => { const r = DF.loanSim(db, l, asOf), paid = Math.max(0, l.bal - r.bal), pctPaid = l.bal ? paid / l.bal : 0;
-    const yrs = n => n === Infinity ? '—' : (n >= 12 ? Math.floor(n / 12) + ' l. ' : '') + (n % 12 ? n % 12 + ' mies.' : '');
+  const asOf = todayIso(), ml = m => m ? MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4) : '—';
+  box.innerHTML = loans.map(l => { const r = DF.loanSim(db, l, asOf), pctPaid = r.principal ? r.paid / r.principal : 0;
+    const yrs = n => n === Infinity || n == null ? '—' : (n >= 12 ? Math.floor(n / 12) + ' l. ' : '') + (n % 12 ? n % 12 + ' mies.' : '');
+    const from = r.full ? 'uruchomienia (' + ml(r.start) + ')' : fmtD(l.balDate);
+    const rateTxt = (l.rates && l.rates.length > 1) ? `oprocentowanie ${l.rates.map(x => String(x.rate).replace('.', ',') + '% od ' + ml(x.from)).join(', ')}` : `stałe oprocentowanie ${String(r.rateNow).replace('.', ',')}%`;
     return `<div class="panel loan" data-id="${esc(l.id)}" style="margin-bottom:18px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(l.name || 'Kredyt')}</h2><button class="link" data-a="edit">Edytuj</button></div>
-      <div class="bigs"><div><div class="l">Zostało do spłaty (szacunek)</div><div class="v">${zl0.format(r.bal)}</div></div>
+      <div class="bigs"><div><div class="l">Zostało do spłaty${r.calib ? '' : ' (szacunek)'}</div><div class="v">${zl0.format(r.bal)}</div></div>
         <div><div class="l">Rata</div><div class="v">${zl2.format(r.inst)}</div></div>
-        <div><div class="l">Koniec spłaty</div><div class="v">${r.endM ? MONTHS[+r.endM.slice(5) - 1] + " " + r.endM.slice(0, 4) : '—'}</div></div>
-        <div><div class="l">Nadpłaty od ${esc(fmtD(l.balDate))}</div><div class="v">${zl0.format(r.paidExtra)}</div></div>
+        <div><div class="l">Koniec spłaty</div><div class="v">${r.endM ? ml(r.endM) : '—'}</div></div>
+        <div><div class="l">Nadpłaty ${r.full ? '(z wyciągów)' : 'od ' + esc(fmtD(l.balDate))}</div><div class="v">${zl0.format(r.paidExtra)}</div></div>
         <div><div class="l">Oszczędzone odsetki</div><div class="v" style="color:var(--ok)">${r.saved != null ? zl0.format(r.saved) : '—'}</div></div>
         <div><div class="l">Krócej o</div><div class="v">${r.monthsSaved != null ? yrs(r.monthsSaved) || '0 mies.' : '—'}</div></div></div>
-      <div class="prog" role="img" aria-label="Spłacono ${Math.round(pctPaid * 100)}% od ${esc(fmtD(l.balDate))}"><i style="width:${(pctPaid * 100).toFixed(1)}%"></i></div>
-      <p class="small mute">Od ${esc(fmtD(l.balDate))} spłacono ${zl0.format(paid)} kapitału (${Math.round(pctPaid * 100)}%), w tym odsetki ${zl0.format(r.interest)}. Bez kolejnych nadpłat zostało ${yrs(r.left)} i ok. ${zl0.format(r.futInt)} odsetek.</p>
-      <p class="verdict">${r.saved != null && r.saved > 0 ? `Dzięki nadpłatom (${zl0.format(r.paidExtra)}) zapłacisz ok. <b>${zl0.format(r.saved)}</b> mniej odsetek${r.monthsSaved ? ' i skończysz o ' + yrs(r.monthsSaved) + ' wcześniej' : ''}.` : 'Jeszcze brak nadpłat od daty salda – po pierwszej pokażę oszczędność.'}</p>
-      ${r.hist.length ? `<details style="margin-top:10px"><summary class="small mute" style="cursor:pointer">Miesiąc po miesiącu</summary><div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">Rata</th><th class="num">Nadpłata</th><th class="num">Odsetki</th><th class="num">Saldo</th></tr></thead><tbody>${r.hist.slice().reverse().map(h => `<tr><td>${mLabel(h.m)}</td><td class="num">${zl2.format(h.inst)}</td><td class="num">${h.extra ? zl2.format(h.extra) : '—'}</td><td class="num">${zl2.format(h.int)}</td><td class="num">${zl0.format(h.bal)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-      <p class="note">Szacunek przy stałym oprocentowaniu ${esc(String(l.rate).replace('.', ','))}% i racie annuitetowej. Saldo w banku może się różnić o kilkadziesiąt złotych (dni w miesiącu, data księgowania). Gdy bank zmieni ratę lub oprocentowanie – wpisz nowe saldo i datę w „Edytuj”.</p></div>`; }).join('') + `<button id="loanAdd">+ Dodaj kolejny kredyt</button>`;
+      <div class="prog" role="img" aria-label="Spłacono ${Math.round(pctPaid * 100)}%"><i style="width:${(pctPaid * 100).toFixed(1)}%"></i></div>
+      <p class="small mute">Od ${esc(from)} spłacono ${zl0.format(r.paid)} kapitału (${Math.round(pctPaid * 100)}%) i ${zl0.format(r.interest)} odsetek. Bez kolejnych nadpłat zostało ${yrs(r.left)} i ok. ${r.futInt === Infinity ? '—' : zl0.format(r.futInt)} odsetek${r.full ? `; wg umowy koniec ${ml(r.baseEnd)}, odsetki razem ok. ${zl0.format(r.baseInt)}` : ''}.</p>
+      ${r.passed === 0 && !r.full ? `<p class="verdict">Saldo podałeś na dzień ${esc(fmtD(l.balDate))}, więc nie mam jeszcze historii. Kliknij „Edytuj” i uzupełnij <b>dane początkowe</b> (kwota, data uruchomienia, liczba rat, zmiany oprocentowania) – policzę wszystko od początku, także oszczędność z dotychczasowych nadpłat.</p>`
+        : `<p class="verdict">${r.saved != null && r.saved > 0 ? `Dzięki nadpłatom (${zl0.format(r.paidExtra)}) zapłacisz ok. <b>${zl0.format(r.saved)}</b> mniej odsetek${r.monthsSaved ? ' i skończysz o ' + yrs(r.monthsSaved) + ' wcześniej' : ''}.` : 'Jeszcze brak nadpłat – po pierwszej pokażę oszczędność.'}</p>`}
+      ${r.calib && Math.abs(r.calib.diff) >= 1 ? `<p class="small">Saldo z banku na ${esc(fmtD(r.calib.date))} różni się od wyliczenia o ${zl0.format(Math.abs(r.calib.diff))} (${r.calib.diff < 0 ? 'jest niższe – pewnie nadpłaty sprzed pierwszego wyciągu' : 'jest wyższe'}). Dalej liczę od salda z banku.</p>` : ''}
+      ${r.hist.length ? `<details style="margin-top:10px"><summary class="small mute" style="cursor:pointer">Miesiąc po miesiącu</summary><div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">%</th><th class="num">Rata</th><th class="num">Nadpłata</th><th class="num">Odsetki</th><th class="num">Saldo</th></tr></thead><tbody>${r.hist.slice().reverse().map(h => `<tr><td>${mLabel(h.m)}${h.est ? ' <span class="mute" title="bez wyciągu – wg harmonogramu">*</span>' : ''}</td><td class="num">${String(Math.round(h.rate * 100) / 100).replace('.', ',')}</td><td class="num">${zl2.format(h.inst)}</td><td class="num">${h.extra ? zl2.format(h.extra) : '—'}</td><td class="num">${zl2.format(h.int)}</td><td class="num">${zl0.format(h.bal)}</td></tr>`).join('')}</tbody></table></div>${r.assumed ? `<p class="small mute">* ${r.assumed} mies. przed pierwszym wyciągiem (${ml(r.dataFrom)}) liczę wg harmonogramu, bez nadpłat.</p>` : ''}</details>` : ''}
+      <p class="note">Szacunek przy racie annuitetowej, ${esc(rateTxt)}. Saldo w banku może się różnić o kilkadziesiąt złotych (dni w miesiącu, data księgowania). Gdy bank zmieni oprocentowanie – dopisz zmianę w „Edytuj”.</p></div>`; }).join('') + `<button id="loanAdd">+ Dodaj kolejny kredyt</button>`;
   $$('#loanBox .loan').forEach(el => el.querySelector('[data-a=edit]').onclick = () => loanDialog(db.loans[el.dataset.id]));
   $('#loanAdd').onclick = () => loanDialog(null);
 }
 function loanDialog(l, guess) {
   const fx = DF.fixedList(db).filter(f => f.kind === 'exp'), isNew = !l;
   l = l || { name: guess ? guess.name : 'Kredyt hipoteczny', key: guess ? guess.key : '', bal: '', balDate: todayIso(), rate: '', months: '' };
+  const rates = (l.rates && l.rates.length ? l.rates : (l.rate !== '' && l.rate != null ? [{ from: (l.start || '').slice(0, 7), rate: l.rate }] : [{ from: '', rate: '' }]));
+  const rRow = (x, i) => `<div class="row lnRate" style="align-items:flex-end"><div style="flex:1;min-width:140px"><label>${i === 0 ? 'Oprocentowanie na start (%)' : 'Nowe oprocentowanie (%)'}</label><input type="number" min="0" step="0.01" inputmode="decimal" data-r value="${esc(x.rate)}" placeholder="np. 7,45"></div>
+    <div style="flex:1;min-width:140px"><label>${i === 0 ? 'od miesiąca (opcjonalnie)' : 'od miesiąca'}</label><input type="month" data-f value="${esc(x.from || '')}"></div>${i ? '<button type="button" class="link" data-del>usuń</button>' : ''}</div>`;
   dialog(isNew ? 'Nowy kredyt' : l.name, `<label for="lnN">Nazwa</label><input id="lnN" value="${esc(l.name)}">
     <label for="lnK">Płatność z wyciągów (rata i nadpłaty)</label><select id="lnK"><option value="">— wybierz —</option>${fx.map(f => `<option value="${esc(f.key)}"${f.key === l.key ? ' selected' : ''}>${esc(f.name)} · ${zl2.format(f.amount)}${f.extraAvg ? ' + nadpłaty' : ''}</option>`).join('')}</select>
-    <div class="row"><div style="flex:1;min-width:150px"><label for="lnB">Saldo kapitału (zł)</label><input id="lnB" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.bal)}"></div>
-    <div style="flex:1;min-width:140px"><label for="lnD">na dzień</label><input id="lnD" type="date" value="${esc(l.balDate)}"></div></div>
-    <div class="row"><div style="flex:1;min-width:140px"><label for="lnR">Oprocentowanie (% rocznie)</label><input id="lnR" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.rate)}" placeholder="np. 6,85"></div>
-    <div style="flex:1;min-width:140px"><label for="lnM">Pozostało rat wg umowy (opcjonalnie)</label><input id="lnM" type="number" min="0" step="1" value="${esc(l.months || '')}"></div></div>
-    <p class="note">Wszystko znajdziesz w aplikacji banku albo w harmonogramie spłat. Liczba rat wg umowy pozwala policzyć, ile oszczędzasz w porównaniu z planem bez nadpłat; bez niej porównam z obecną ratą.</p>`,
+    <h3 style="margin:16px 0 4px">Dane z umowy</h3>
+    <p class="small mute" style="margin:0">Z umowy albo pierwszego harmonogramu – wtedy policzę wszystko od początku.</p>
+    <div class="row"><div style="flex:1;min-width:150px"><label for="lnA">Kwota kredytu (zł)</label><input id="lnA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.amount || '')}"></div>
+    <div style="flex:1;min-width:140px"><label for="lnS">Data uruchomienia</label><input id="lnS" type="date" value="${esc(l.start || '')}"></div>
+    <div style="flex:1;min-width:120px"><label for="lnT">Liczba rat wg umowy</label><input id="lnT" type="number" min="1" step="1" value="${esc(l.total || '')}" placeholder="np. 360"></div></div>
+    <h3 style="margin:16px 0 4px">Oprocentowanie</h3>
+    <div id="lnRates">${rates.map(rRow).join('')}</div>
+    <button type="button" class="link" id="lnAddR">+ dodaj zmianę oprocentowania</button>
+    <h3 style="margin:16px 0 4px">Stan obecny (opcjonalnie)</h3>
+    <p class="small mute" style="margin:0">Saldo z aplikacji banku poprawia dokładność – wyliczenie zostanie do niego dopasowane. Bez danych z umowy jest wymagane.</p>
+    <div class="row"><div style="flex:1;min-width:150px"><label for="lnB">Saldo kapitału (zł)</label><input id="lnB" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.bal || '')}"></div>
+    <div style="flex:1;min-width:140px"><label for="lnD">na dzień</label><input id="lnD" type="date" value="${esc(l.balDate || '')}"></div>
+    <div style="flex:1;min-width:120px"><label for="lnI">Rata (zł, opcjonalnie)</label><input id="lnI" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.inst || '')}" placeholder="z wyciągów"></div></div>`,
     [{ label: 'Zapisz', primary: true, onClick: () => {
-      const b = parseFloat($('#lnB').value), r = parseFloat($('#lnR').value), k = $('#lnK').value;
-      if (!k) { toast('Wybierz płatność z wyciągów'); return false; } if (!(b > 0)) { toast('Podaj saldo'); return false; } if (!(r >= 0)) { toast('Podaj oprocentowanie'); return false; }
+      const num = id => parseFloat(String($(id).value).replace(',', '.')), k = $('#lnK').value, A = num('#lnA'), T = parseInt($('#lnT').value), S = $('#lnS').value, B = num('#lnB'), D = $('#lnD').value;
+      const rs = $$('#lnRates .lnRate').map(el => ({ rate: parseFloat(String(el.querySelector('[data-r]').value).replace(',', '.')), from: el.querySelector('[data-f]').value })).filter(x => x.rate >= 0);
+      if (!k) { toast('Wybierz płatność z wyciągów'); return false; }
+      if (!rs.length) { toast('Podaj oprocentowanie'); return false; }
+      const full = A > 0 && S && T > 0;
+      if (!full && !(B > 0 && D)) { toast('Podaj dane z umowy (kwota, data, liczba rat) albo obecne saldo z datą'); return false; }
+      if (rs.slice(1).some(x => !x.from)) { toast('Przy zmianie oprocentowania podaj miesiąc'); return false; }
+      if (full && !rs[0].from) rs[0].from = S.slice(0, 7);
+      rs.sort((a, b) => (a.from || '').localeCompare(b.from || ''));
       const id = l.id || 'ln' + Date.now().toString(36);
-      db.loans[id] = { id, name: $('#lnN').value.trim() || 'Kredyt', key: k, bal: b, balDate: $('#lnD').value || todayIso(), rate: r, months: parseInt($('#lnM').value) || 0, upd: Date.now() };
+      db.loans[id] = { id, name: $('#lnN').value.trim() || 'Kredyt', key: k, amount: full ? A : 0, start: full ? S : '', total: full ? T : 0, rates: rs, rate: rs[rs.length - 1].rate,
+        bal: B > 0 ? B : 0, balDate: B > 0 ? (D || todayIso()) : '', inst: num('#lnI') > 0 ? num('#lnI') : 0, months: l.months || 0, upd: Date.now() };
       persist(); render(); toast('Zapisano kredyt');
     } }, ...(isNew ? [] : [{ label: 'Usuń', onClick: () => { db.loans[l.id] = { ...l, deleted: true, upd: Date.now() }; persist(); render(); } }]), { label: 'Anuluj' }]);
+  const bindDel = () => $$('#lnRates [data-del]').forEach(b => b.onclick = () => { b.closest('.lnRate').remove(); });
+  $('#lnAddR').onclick = () => { $('#lnRates').insertAdjacentHTML('beforeend', rRow({ from: '', rate: '' }, $$('#lnRates .lnRate').length)); bindDel(); };
+  bindDel();
 }
 
 // ================= przesuwanie wierszy w „Do przejrzenia” =================

@@ -1284,33 +1284,56 @@
 
   // ---------- kredyt ----------
   // loan: { key (klucz stałej płatności), bal (saldo na dzień balDate), rate (% rocznie), months (pozostałe raty na dzień balDate, opcjonalnie) }
+  // Kredyt: dwa tryby.
+  //  A) dane początkowe (kwota, data uruchomienia, liczba rat wg umowy, oprocentowanie ze zmianami) – pełna historia od początku;
+  //     miesiące bez wyciągów liczę wg harmonogramu, a podane saldo z banku (jeśli jest) koryguje wyliczenie.
+  //  B) tylko saldo na dzień – liczę od tej daty.
   function loanSim(db, loan, asOf) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
-    const r = (+loan.rate || 0) / 1200, start = loan.balDate;
-    const pays = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0 && t.date > start && t.date <= asOf && (fixedKey(t) === loan.key || (loan.extraKeys || []).includes(fixedKey(t))))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    const keys = [loan.key, ...(loan.extraKeys || [])].filter(Boolean), aM = asOf.slice(0, 7);
+    const pays = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0 && t.date <= asOf && keys.includes(fixedKey(t))).sort((a, b) => a.date.localeCompare(b.date));
     const byM = {}; for (const t of pays) (byM[month(t)] = byM[month(t)] || []).push(-pln(db, t));
+    const dataFrom = Object.values(db.tx).filter(t => !t.deleted && !t.manual && !t.xfer).map(t => t.date).sort()[0]?.slice(0, 7) || aM;
     const near = (a, b) => Math.abs(a - b) <= Math.max(5, Math.max(a, b) * 0.05);
+    const rates = (loan.rates || []).filter(x => x && x.from && +x.rate >= 0).sort((x, y) => x.from.localeCompare(y.from));
+    const rateAt = m => { let r = rates.length ? +rates[0].rate : +loan.rate || 0; for (const x of rates) if (x.from <= m) r = +x.rate; return r / 1200; };
+    const annu = (b, r, n) => n <= 0 ? b : r ? b * r / (1 - Math.pow(1 + r, -n)) : b / n;
+    // rata: z ustawień → najczęstsza kwota w wyciągach → kwota stałej płatności
     let inst = +loan.inst || 0;
-    if (!inst) { const all = Object.values(byM).flat(); let best = null; for (const v of all) { const h = Object.values(byM).filter(a => a.some(x => near(x, v))).length; if (!best || h > best.h || (h === best.h && v < best.v)) best = { v, h }; } inst = best ? best.v : 0; }
-    let bal = +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0;
+    if (!inst) { let best = null; for (const v of Object.values(byM).flat()) { const h = Object.values(byM).filter(a => a.some(x => near(x, v))).length; if (!best || h > best.h || (h === best.h && v < best.v)) best = { v, h }; } if (best && best.h >= 2) inst = best.v; }
+    if (!inst && loan.key) { const f = fixedList(db, asOf).find(f => f.key === loan.key); if (f) inst = f.amount; }
+    const proj = (b, pay, r) => { let n = 0, ii = 0; if (pay <= b * r + 0.005) return { n: Infinity, int: Infinity }; while (b > 0.005 && n < 1200) { const x = b * r; ii += x; b = b + x - Math.min(pay, b + x); n++; } return { n, int: ii }; };
+    const mDiff = (a, b) => (+a.slice(0, 4) - +b.slice(0, 4)) * 12 + (+a.slice(5, 7) - +b.slice(5, 7));
+    const full = +loan.amount > 0 && loan.start && +loan.total > 0;
+    const S = full ? loan.start.slice(0, 7) : (loan.balDate || asOf).slice(0, 7);
+    let bal = full ? +loan.amount : +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0, assumed = 0, calib = null, k = 0;
     const hist = [];
-    for (let m = addM(start.slice(0, 7), 1); m <= asOf.slice(0, 7) && bal > 0; m = addM(m, 1)) {
-      const xs = byM[m] || []; let i = 0, ex = 0, gotInst = false;
-      for (const v of xs) { if (!gotInst && near(v, inst)) { i += v; gotInst = true; } else ex += v; }
-      const int = bal * r; interest += int; bal = bal + int - i - ex; paidInst += i; paidExtra += ex;
-      hist.push({ m, bal: Math.max(0, bal), inst: i, extra: ex, int });
+    for (let m = addM(S, 1); m <= aM && bal > 0.005; m = addM(m, 1), k++) {
+      const r = rateAt(m), int = bal * r, left = full ? +loan.total - k : 0;
+      let i = 0, ex = 0, est = false;
+      if (m >= dataFrom || !full) { let got = false; for (const v of byM[m] || []) { if (!got && (!inst || near(v, inst))) { i += v; got = true; } else ex += v; } }
+      else { i = Math.min(bal + int, inst && m >= dataFrom ? inst : annu(bal, r, left)); est = true; assumed++; }
+      interest += int; bal = bal + int - i - ex; paidInst += i; paidExtra += ex;
+      if (full && loan.bal > 0 && loan.balDate && m === loan.balDate.slice(0, 7)) { calib = { diff: +loan.bal - bal, date: loan.balDate }; bal = +loan.bal; }
+      hist.push({ m, bal: Math.max(0, bal), inst: i, extra: ex, int, est, rate: r * 1200 });
     }
     bal = Math.max(0, bal);
-    const proj = (b, pay) => { let n = 0, ii = 0; if (pay <= b * r) return { n: Infinity, int: Infinity }; while (b > 0.005 && n < 1200) { const x = b * r; ii += x; b = b + x - pay; n++; } return { n, int: ii }; };
-    const fut = proj(bal, inst);                                     // od dziś, bez dalszych nadpłat
-    // scenariusz bez żadnych nadpłat od balDate
+    const rNow = rateAt(aM);
+    if (!inst) inst = annu(bal, rNow, full ? Math.max(1, +loan.total - k) : (+loan.months || 300));
+    const fut = proj(bal, inst, rNow), endM = fut.n === Infinity ? null : addM(aM, fut.n);
+    // plan bez nadpłat: harmonogram z umowy (rata przeliczana przy zmianie oprocentowania)
     let base;
-    if (+loan.months > 0) { const n = +loan.months, pay = r ? (+loan.bal) * r / (1 - Math.pow(1 + r, -n)) : (+loan.bal) / n; base = { n, int: pay * n - (+loan.bal), pay }; }
-    else { const b = proj(+loan.bal, inst); base = { ...b, pay: inst }; }
-    const passed = hist.length, saved = base.int === Infinity || fut.int === Infinity ? null : Math.max(0, base.int - (interest + fut.int));
-    const endM = fut.n === Infinity ? null : addM(asOf.slice(0, 7), fut.n), baseEnd = base.n === Infinity ? null : addM(start.slice(0, 7), base.n);
-    return { bal, inst, interest, paidInst, paidExtra, hist, left: fut.n, futInt: fut.int, endM, baseEnd, baseInt: base.int, saved, monthsSaved: endM && baseEnd ? Math.max(0, (+baseEnd.slice(0, 4) - +endM.slice(0, 4)) * 12 + (+baseEnd.slice(5) - +endM.slice(5))) : null, passed };
+    if (full) {
+      let b = +loan.amount, bi = 0; const T = +loan.total;
+      for (let j = 0; j < T && b > 0.005; j++) { const m = addM(S, j + 1), r = rateAt(m), pay = annu(b, r, T - j), x = b * r; bi += x; b = b + x - pay; }
+      base = { int: bi, end: addM(S, T), pay: annu(+loan.amount, rateAt(addM(S, 1)), T) };
+    } else if (+loan.months > 0) { const n = +loan.months, r = rateAt(addM(S, 1)), pay = annu(+loan.bal, r, n); base = { int: pay * n - (+loan.bal), end: addM(S, n), pay }; }
+    else { const b = proj(+loan.bal, inst, rateAt(addM(S, 1))); base = { int: b.int, end: b.n === Infinity ? null : addM(S, b.n), pay: inst }; }
+    const saved = base.int === Infinity || fut.int === Infinity ? null : Math.max(0, base.int - (interest + fut.int));
+    const monthsSaved = endM && base.end ? Math.max(0, mDiff(base.end, endM)) : null;
+    const principal = full ? +loan.amount : +loan.bal || 0;
+    return { full, start: S, bal, inst, rateNow: rNow * 1200, interest, paidInst, paidExtra, hist, left: fut.n, futInt: fut.int, endM, baseEnd: base.end, baseInt: base.int, basePay: base.pay,
+      saved, monthsSaved, passed: hist.length, assumed, dataFrom, calib, principal, paid: Math.max(0, principal - bal) };
   }
 
   // ---------- wolne środki i „ile mogę wypłacić” ----------
