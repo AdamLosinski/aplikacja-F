@@ -2218,6 +2218,8 @@ function homeTodo() {
   if (rev) out.push({ p: 2, dot: 'hi', t: `${rev} ${rev === 1 ? 'transakcja czeka' : 'transakcji czeka'} na zatwierdzenie kategorii`, s: matchMedia('(pointer:coarse)').matches ? 'Przesuń w prawo, aby zatwierdzić, w lewo – aby zmienić' : 'Najpierw odbiorcy z największą liczbą transakcji – jedna decyzja porządkuje najwięcej', b: 'Przejrzyj', go: () => show('rev') });
   const sr = ui.swRes;
   if (sr && sr.unmatched.length) { const n = sr.unmatched.length; out.push({ p: 2, dot: 'hi', t: `${n} ${n === 1 ? 'wydatek' : 'wydatków'} ze Splitwise bez pary w banku`, s: 'Wskaż transakcję z wyciągu albo zapisz jako gotówkę', b: 'Połącz', go: () => swUnmatchedDialog() }); }
+  const cq = allTx().filter(t => t.swCorr && !t.ok).length;
+  if (cq) out.push({ p: 3, dot: 'in', t: `${cq} ${cq === 1 ? 'korekta' : 'korekt'} ze Splitwise bez kategorii`, s: 'Rozliczone zbiorczo – wskaż, których kosztów dotyczą', b: 'Wybierz', go: swCorrDialog });
   if (sr && sr.unsent.length) { const n = sr.unsent.length; out.push({ p: 3, dot: 'in', t: `${n} ${n === 1 ? 'wspólny wydatek nie jest' : 'wspólnych wydatków nie ma'} w Splitwise`, s: 'Oznaczone w aplikacji jako wspólne – wyślij je, żeby ' + L + ' je widziała', b: 'Wyślij', go: () => swUnsentDialog() }); }
   const rl = DF.reviewList(db).length;
   if (rl) out.push({ p: 3, dot: 'in', t: `${rl} ${rl === 1 ? 'rachunek wygląda' : 'rachunki wyglądają'} na Twoje konto`, s: 'Przypisz, żeby przelewy nie liczyły się jako wydatki', b: 'Sprawdź', go: () => show('set:konta') });
@@ -2350,10 +2352,12 @@ function renderSw() {
       <p class="small">Ty: <b>${esc(s.meName || '?')}</b> · druga osoba: <b>${esc(s.friendName || '?')}</b> <button class="link" id="swSwap">zamień</button></p>
       ${b && b.src === 'sw' ? `<p>Saldo w Splitwise: <b>${zl2.format(Math.abs(b.v))}</b> – ${Math.abs(b.v) < 1 ? 'rozliczeni' : b.v > 0 ? esc(s.friendName || L) + ' jest Ci winna' : 'jesteś winien'}.</p>` : ''}
       ${r.unmatched.length || r.unsent.length ? `<p class="small">Do decyzji: ${r.unmatched.length} bez pary w banku, ${r.unsent.length} brakujących w Splitwise. <button class="link" id="swGoHome">Przejdź do „Do zrobienia”</button></p>` : ''}
+      <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input type="checkbox" id="swAuto"${s.auto === false ? '' : ' checked'} style="width:auto;margin-top:3px"><span>Wydatki, za które zapłaciłeś, a które po 7 dniach nadal nie mają pary w wyciągach (np. zbiorcze „Zakupy”), rozliczaj automatycznie zbiorczo – odejmę część ${esc(s.friendName || L)} od Twoich kosztów.</span></label>
       <label for="swSince">Łącz z wyciągami wydatki od dnia</label><input id="swSince" type="date" value="${esc(s.since || '')}">
       <p class="note">Jak zaktualizować: w Splitwise otwórz znajomego → <b>Eksportuj jako arkusz</b> (CSV) i wczytaj plik tak jak wyciąg (Import, „Udostępnij” albo folder Wyciagi). Każdy eksport zastępuje poprzedni. Wydatki, za które zapłaciłeś, łączę z transakcjami z wyciągu i ustawiam Twoją część; wydatki opłacone przez drugą osobę dopisuję jako jej płatności.</p>
       <div class="row" style="margin-top:12px"><button class="primary" id="swImp">Wczytaj nowy eksport</button><button class="link" id="swOff">Wyłącz Splitwise</button></div>`;
     $('#swImp').onclick = () => show('imp');
+    $('#swAuto').onchange = e => { db.settings.sw = { ...s, auto: e.target.checked, upd: Date.now() }; db.settings.upd = Date.now(); swRecompute(); persist(); render(); };
     $('#swSwap').onclick = () => { DF.swCsvSwap(db); swRecompute(); persist(); render(); };
     $('#swSince').onchange = e => { db.settings.sw = { ...s, since: e.target.value || s.since, upd: Date.now() }; db.settings.upd = Date.now(); swRecompute(); persist(); render(); };
     $('#swOff').onclick = () => dialog('Wyłączyć Splitwise?', `<p>Usunę wczytany eksport. Wydatki dopisane ze Splitwise znikną, a połączone transakcje wrócą do zwykłego podziału.</p>`, [{ label: 'Wyłącz', primary: true, onClick: () => { for (const x of Object.values((db.sw || {}).items || {})) x.del = true; DF.swApply(db); db.sw = null; db.settings.sw = { since: s.since, upd: Date.now() }; db.settings.upd = Date.now(); ui.swRes = null; persist(); render(); } }, { label: 'Anuluj' }]);
@@ -2411,24 +2415,62 @@ function renderProxyPanel() {
   $('#pxCopy').onclick = async () => { try { await navigator.clipboard.writeText(IFK_PROXY); toast('Skopiowano kod pośrednika'); } catch { toast('Nie udało się skopiować – zaznacz kod ręcznie'); } };
   $('#pxUrl').onchange = e => { db.settings.infakt = { ...(db.settings.infakt || {}), proxy: e.target.value.trim(), upd: Date.now() }; db.settings.upd = Date.now(); persist(); toast('Zapisano adres pośrednika'); };
 }
+// okres zakupów z opisu, np. „Zakupy 25.02-10.03”; inaczej 14 dni przed wpisem
+function swRange(x) {
+  const m = /(\d{1,2})\.(\d{1,2})\s*[-–]\s*(\d{1,2})\.(\d{1,2})/.exec(x.desc || ''), y = +x.date.slice(0, 4), p2 = n => String(n).padStart(2, '0');
+  if (m) { const tm = +m[4], fm = +m[2], ty = tm > +x.date.slice(5, 7) ? y - 1 : y, fy = fm > tm ? ty - 1 : ty; return [`${fy}-${p2(fm)}-${p2(+m[1])}`, `${ty}-${p2(tm)}-${p2(+m[3])}`]; }
+  const d = new Date(x.date + 'T12:00'); d.setDate(d.getDate() - 14); return [d.toISOString().slice(0, 10), x.date];
+}
 function swUnmatchedDialog() {
-  const list = (ui.swRes || {}).unmatched || [], L = partnerLabel();
+  const list = (ui.swRes || {}).unmatched || [], L = (db.settings.sw || {}).friendName || partnerLabel();
   if (!list.length) return toast('Nic do połączenia');
-  const x = list[0].item, mixed = list[0].why === 'mixed';
-  const cands = mixed ? [] : allTx().filter(t => !t.sw && t.amount < 0 && !t.xfer && Math.abs(dayDiffUi(t.date, x.date)) <= 14 && Math.abs(Math.abs(DF.pln(db, t)) - x.cost) <= Math.max(2, x.cost * 0.1))
-    .sort((a, b) => Math.abs(Math.abs(DF.pln(db, a)) - x.cost) - Math.abs(Math.abs(DF.pln(db, b)) - x.cost) || Math.abs(dayDiffUi(a.date, x.date)) - Math.abs(dayDiffUi(b.date, x.date))).slice(0, 8);
+  const x = list[0].item, mixed = list[0].why === 'mixed', [from, to] = swRange(x);
+  const lo = new Date(from + 'T12:00'); lo.setDate(lo.getDate() - 1); const hi = new Date(to + 'T12:00'); hi.setDate(hi.getDate() + 3);
+  const pool = mixed ? [] : allTx().filter(t => !t.sw && !t.manual && t.amount < 0 && !t.xfer && t.scope !== 'firma' && DF.kindOf(db, t.cat) === 'exp' && t.date >= lo.toISOString().slice(0, 10) && t.date <= hi.toISOString().slice(0, 10))
+    .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 60);
+  const exact = pool.filter(t => Math.abs(Math.abs(DF.pln(db, t)) - x.cost) <= Math.max(2, x.cost * 0.03));
+  let pick = exact.length ? [exact[0]] : DF.swSubset(pool.map(t => ({ t, v: DF.pln(db, t) })), x.cost).map(o => o.t);
+  if (Math.abs(pick.reduce((a, t) => a + Math.abs(DF.pln(db, t)), 0) - x.cost) > x.cost * 0.15) pick = [];   // nic sensownego – nie zaznaczam
+  const pre = new Set(pick.map(t => t.id));
+  const g = DF.swGuessCat(db, x), catName = (DF.catOf(db, g.cat) || {}).name || 'Inne wydatki';
   const body = `<p class="small mute">${list.length > 1 ? `1 z ${list.length} · ` : ''}Splitwise, ${esc(fmtD(x.date))}</p>
-    <p><b>${esc(x.desc || 'Wydatek')}</b> · ${zl2.format(x.cost)} · Twoja część ${zl2.format(x.myOwed)}</p>
-    ${mixed ? `<p class="small">Za ten wydatek płaciliście oboje. Takich nie łączę automatycznie – saldo ze Splitwise i tak go uwzględnia.</p>` :
-    `<p class="small">Zapłaciłeś Ty, ale nie znalazłem tej kwoty w wyciągach (±5 dni). ${cands.length ? 'Może to któraś z tych transakcji:' : 'Brak podobnych transakcji – może wyciąg jeszcze nie został wczytany.'}</p>
-    ${cands.length ? `<div class="simlist">${cands.map((t, i) => `<label class="sim"><input type="radio" name="swc" value="${esc(t.id)}"${i === 0 ? ' checked' : ''}><span class="num">${zl2.format(-DF.pln(db, t))}</span><span class="nm">${esc(DF.label(t))}<small>${esc(fmtD(t.date))} · ${esc((db.accounts[t.acc] || {}).name || '')}</small></span><span></span></label>`).join('')}</div>` : ''}`}`;
+    <p><b>${esc(x.desc || 'Wydatek')}</b> · ${zl2.format(x.cost)} · Twoja część ${zl2.format(x.myOwed)} · część ${esc(L)} ${zl2.format(x.herOwed)}</p>
+    ${mixed ? `<p class="small">Za ten wydatek płaciliście oboje. Takich nie łączę automatycznie – saldo ze Splitwise i tak go uwzględnia.</p>` : `
+    <h3 style="margin:14px 0 4px">Połącz z transakcjami z wyciągu</h3>
+    <p class="small">Zaznacz jedną albo kilka płatności (np. wszystkie zakupy z tego okresu). Część ${esc(L)} rozłożę na nie proporcjonalnie.</p>
+    ${pool.length ? `<div class="simlist" style="max-height:260px;overflow:auto">${pool.map(t => `<label class="sim"><input type="checkbox" name="swc" value="${esc(t.id)}" data-v="${Math.abs(DF.pln(db, t))}"${pre.has(t.id) ? ' checked' : ''}><span class="num">${zl2.format(-DF.pln(db, t))}</span><span class="nm">${esc(DF.label(t))}<small>${esc(fmtD(t.date))} · ${esc((DF.catOf(db, t.cat) || {}).name || '')}</small></span></label>`).join('')}</div>
+    <p class="small" id="swSum"></p>` : `<p class="small mute">Brak transakcji z okresu ${fmtD(from)} – ${fmtD(to)}.</p>`}
+    <h3 style="margin:14px 0 4px">…albo rozlicz zbiorczo</h3>
+    <p class="small">Bez wskazywania transakcji: dopiszę „część ${esc(L)}” ${zl2.format(x.herOwed)} w kategorii, o tyle zmniejszą się Twoje koszty (widok „Mój udział”).</p>
+    <label for="swCorrCat">Kategoria</label><select id="swCorrCat">${catOptions(catName)}</select>`}`;
   const next = () => { swRecompute(); render(); if (((ui.swRes || {}).unmatched || []).length) setTimeout(swUnmatchedDialog, 50); };
   const ign = () => { const s = db.settings.sw; s.ignore = [...new Set([...(s.ignore || []), x.id])]; s.upd = Date.now(); db.settings.upd = Date.now(); persist(); next(); };
   const btns = [];
-  if (cands.length) btns.push({ label: 'Połącz z zaznaczoną', primary: true, onClick: () => { const id = ($('#dlgB input[name=swc]:checked') || {}).value; const t = db.tx[id]; if (!t) return false; t.sw = x.id; t.split = Math.round(x.myOwed / x.cost * 1e4) / 1e4; t.swSplit = true; t.payer = 'me'; t.upd = Date.now(); persist(); next(); } });
-  if (!mixed) btns.push({ label: 'Zapłaciłem gotówką / z innego konta', onClick: () => { const t = DF.addManual(db, { date: x.date, title: x.desc, amount: x.cost, cat: DF.resolve(db, 'Inne wydatki'), payer: 'me', split: Math.round(x.myOwed / x.cost * 1e4) / 1e4 }); t.sw = x.id; persist(); next(); toast('Dodano jako wydatek gotówką – możesz zmienić kategorię w Transakcjach'); } });
+  if (pool.length) btns.push({ label: 'Połącz zaznaczone', primary: pre.size > 0, onClick: () => {
+    const ids = $$('#dlgB input[name=swc]:checked').map(i => i.value).filter(id => db.tx[id]); if (!ids.length) { toast('Zaznacz co najmniej jedną transakcję'); return false; }
+    for (const id of ids) { const t = db.tx[id]; t.sw = x.id; t.swMulti = ids.length > 1 || Math.abs(Math.abs(DF.pln(db, t)) - x.cost) > Math.max(2, x.cost * 0.03); t.payer = 'me'; t.upd = Date.now(); }
+    persist(); next(); toast(ids.length > 1 ? `Połączono ${ids.length} transakcje` : 'Połączono'); } });
+  if (!mixed) btns.push({ label: 'Rozlicz zbiorczo', primary: !pre.size, onClick: () => {
+    const cat = DF.resolve(db, $('#swCorrCat').value), s = db.settings.sw; s.corrCat = { ...(s.corrCat || {}), [DF.swDescKey(x.desc)]: cat }; s.upd = Date.now(); db.settings.upd = Date.now();
+    DF.swCorrection(db, x, cat, false); persist(); next(); toast('Rozliczono zbiorczo'); } });
+  if (!mixed) btns.push({ label: 'Zapłaciłem gotówką / z innego konta', onClick: () => { const t = DF.addManual(db, { date: x.date, title: x.desc, amount: x.cost, cat: DF.resolve(db, $('#swCorrCat') ? $('#swCorrCat').value : 'Inne wydatki'), payer: 'me', split: Math.round(x.myOwed / x.cost * 1e4) / 1e4 }); t.sw = x.id; persist(); next(); toast('Dodano jako wydatek gotówką'); } });
   btns.push({ label: 'Pomiń ten wydatek', onClick: ign }, { label: 'Zamknij' });
   dialog('Wydatek ze Splitwise', body, btns);
+  const upd = () => { const el = $('#swSum'); if (!el) return; const v = $$('#dlgB input[name=swc]:checked').reduce((a, i) => a + +i.dataset.v, 0), d = v - x.cost;
+    el.innerHTML = `Zaznaczone: <b>${zl2.format(v)}</b> z ${zl2.format(x.cost)}${Math.abs(d) < 0.5 ? ' ✓' : ` (${d > 0 ? '+' : '−'}${zl2.format(Math.abs(d))})`}. Od Twoich kosztów odejmę dokładnie ${zl2.format(x.herOwed)}.`; };
+  $$('#dlgB input[name=swc]').forEach(i => i.onchange = upd); upd();
+}
+// korekty dodane automatycznie, którym nie udało się dobrać kategorii
+function swCorrDialog() {
+  const list = allTx().filter(t => t.swCorr && !t.ok).sort((a, b) => b.date.localeCompare(a.date));
+  if (!list.length) return toast('Nic do sprawdzenia');
+  const items = (db.sw || {}).items || {};
+  const body = `<p class="small">Te pozycje ze Splitwise nie miały pary w wyciągach, więc rozliczyłem je zbiorczo. Wybierz kategorię, której koszty mają się zmniejszyć – zapamiętam ją dla podobnych opisów.</p>
+    ${list.map(t => `<div style="margin:10px 0"><div class="small"><b>${esc((items[t.sw] || {}).desc || t.title)}</b> · ${esc(fmtD(t.date))} · ${zl2.format(t.amount)}</div><select data-id="${esc(t.id)}">${catOptions((DF.catOf(db, t.cat) || {}).name)}</select></div>`).join('')}`;
+  dialog('Kategorie korekt ze Splitwise', body, [{ label: 'Zapisz', primary: true, onClick: () => {
+    const s = db.settings.sw; s.corrCat = { ...(s.corrCat || {}) };
+    for (const el of $$('#dlgB select[data-id]')) { const t = db.tx[el.dataset.id]; if (!t) continue; t.cat = DF.resolve(db, el.value); t.ok = true; t.swAuto = false; t.upd = Date.now(); const it = items[t.sw]; if (it) s.corrCat[DF.swDescKey(it.desc)] = t.cat; }
+    s.upd = Date.now(); db.settings.upd = Date.now(); persist(); render(); toast('Zapisano'); } }, { label: 'Później' }]);
 }
 function swUnsentDialog() {
   const list = ((ui.swRes || {}).unsent || []).slice().sort((a, b) => b.date.localeCompare(a.date)), L = partnerLabel(), s = db.settings.sw || {};

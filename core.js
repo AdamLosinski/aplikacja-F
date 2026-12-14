@@ -536,7 +536,8 @@
   // ---------- obliczenia ----------
   const pln = (db, t) => t.cur === 'PLN' ? t.amount : t.amount * (db.settings.rates[t.cur] || 0);
   const month = t => t.date.slice(0, 7);
-  const factor = (t, mode) => t.deleted ? 0 : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
+  // korekta ze Splitwise nie jest ruchem pieniędzy – liczy się tylko w „Mój udział”
+  const factor = (t, mode) => t.deleted ? 0 : t.swCorr ? (mode === 'share' ? 1 : 0) : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
 
   // view: 'all' | 'prywatne' | 'firma' – przelewy wewnętrzne liczą się różnie w zależności od widoku
   function summary(db, txs, mode, view) {
@@ -572,6 +573,7 @@
       if (t.deleted || t.xfer || (since && t.date < since) || (upTo && t.date > upTo)) continue;
       const v = pln(db, t);
       if (t.cat === settle) { if (v > 0) r.paidIn += v; else r.paidOut -= v; continue; }
+      if (t.swCorr) { r.owedToMe += v; continue; }                    // korekta zbiorcza ze Splitwise = jej część
       if (t.payer === 'partner') { r.iOwe += -v * (t.split ?? 0.5); r.sharedHers += -v; continue; }
       if (t.split != null && t.split < 1 && kindOf(db, t.cat) !== 'tr') { r.owedToMe += -v * (1 - t.split); r.sharedMine += -v; }
     }
@@ -1122,7 +1124,44 @@
     return c.map(t => ({ t, s: nameScore(t, x.desc) * 3 - Math.abs(dayDiff(t.date, x.date)) * 0.2 })).sort((a, b) => b.s - a.s)[0]?.t || null;
   }
   const SW_CATS = { 'Dining out': 'Restauracje', 'Groceries': 'Jedzenie', 'Food and drink': 'Jedzenie', 'Liquor': 'Jedzenie', 'Rent': 'Mieszkanie i media', 'Mortgage': 'Kredyty', 'Electricity': 'Mieszkanie i media', 'Heat/gas': 'Mieszkanie i media', 'Water': 'Mieszkanie i media', 'Utilities': 'Mieszkanie i media', 'TV/Phone/Internet': 'Subskrypcje', 'Household supplies': 'Zakupy', 'Furniture': 'Zakupy', 'Clothing': 'Zakupy', 'Electronics': 'Zakupy', 'Gifts': 'Prezenty i okazje', 'Medical expenses': 'Zdrowie i sport', 'Sports': 'Zdrowie i sport', 'Insurance': 'Ubezpieczenia', 'Taxes': 'Podatki i urzędy',
-    'Gas/fuel': 'Transport i auto', 'Car': 'Transport i auto', 'Parking': 'Transport i auto', 'Taxi': 'Transport i auto', 'Bus/train': 'Transport i auto', 'Bicycle': 'Transport i auto', 'Plane': 'Podróże', 'Hotel': 'Podróże', 'Movies': 'Rozrywka', 'Music': 'Rozrywka', 'Games': 'Rozrywka', 'Entertainment': 'Rozrywka' };
+    'Gas/fuel': 'Transport i auto', 'Car': 'Transport i auto', 'Parking': 'Transport i auto', 'Taxi': 'Transport i auto', 'Bus/train': 'Transport i auto', 'Bicycle': 'Transport i auto', 'Plane': 'Podróże', 'Hotel': 'Podróże', 'Movies': 'Rozrywka', 'Music': 'Rozrywka', 'Games': 'Rozrywka', 'Entertainment': 'Rozrywka',
+    // nazwy z polskiej wersji Splitwise (eksport CSV)
+    'Artykuły spożywcze': 'Jedzenie', 'Jedzenie i picie': 'Jedzenie', 'Alkohol': 'Jedzenie', 'Jedzenie na mieście': 'Restauracje', 'Czynsz': 'Mieszkanie i media', 'Prąd': 'Mieszkanie i media',
+    'Ogrzewanie/gaz': 'Mieszkanie i media', 'Woda': 'Mieszkanie i media', 'Media': 'Mieszkanie i media', 'Utrzymanie': 'Mieszkanie i media', 'Meble': 'Zakupy', 'Benzyna': 'Transport i auto',
+    'Samochód': 'Transport i auto', 'Parking': 'Transport i auto', 'Taxi': 'Transport i auto', 'Autobus/pociąg': 'Transport i auto', 'Samolot': 'Podróże', 'Hotel': 'Podróże', 'Filmy': 'Rozrywka',
+    'Muzyka': 'Rozrywka', 'Gry': 'Rozrywka', 'Rozrywka - Inne': 'Rozrywka', 'Sport': 'Zdrowie i sport', 'Opieka medyczna': 'Zdrowie i sport', 'Prezenty': 'Prezenty i okazje', 'Ubrania': 'Zakupy', 'Elektronika': 'Zakupy' };
+  // kategoria dla korekty zbiorczej: zapamiętana dla opisu → reguły aplikacji → kategoria Splitwise; sure = czy pewna
+  const swDescKey = d => norm(String(d || '').replace(/[\d.,\-–\/]+/g, ' ')).replace(/\s+/g, ' ').trim();
+  function swGuessCat(db, x) {
+    const mem = (((db.settings || {}).sw || {}).corrCat || {})[swDescKey(x.desc)];
+    if (mem && catOf(db, mem)) return { cat: mem, sure: true };
+    try { const r = categorize({ title: x.desc, cp: '', cpAcc: '', amount: -x.cost, acc: 'manual-partner' }, db); if (r.by !== 'fallback' && kindOf(db, r.cat) === 'exp') return { cat: r.cat, sure: true }; } catch (e) {}
+    const m = SW_CATS[x.cat]; if (m && catOf(db, resolve(db, m))) return { cat: resolve(db, m), sure: true };
+    // podpowiedź: zakupy spożywcze po słowach kluczowych, inaczej najczęstsza kategoria codziennych płatności kartą z 14 dni przed wpisem
+    if (/zakup|lidl|biedr|selgros|carre?f|auchan|stokrot|żabk|zabk|dino|kaufland|netto|spożyw|spozyw|pieczyw|warzyw|market/i.test(x.desc || '') && catOf(db, resolve(db, 'Jedzenie'))) return { cat: resolve(db, 'Jedzenie'), sure: false };
+    const skip = new Set(['Kredyty', 'Karta kredytowa', 'Mieszkanie i media', 'Ubezpieczenia', 'Subskrypcje', 'Podatki i urzędy', 'Gotówka'].map(n => resolve(db, n)));
+    const d0 = new Date(x.date + 'T12:00'); d0.setDate(d0.getDate() - 14); const from = d0.toISOString().slice(0, 10), w = {};
+    for (const t of Object.values(db.tx)) if (!t.deleted && !t.manual && !t.xfer && t.amount < 0 && t.date >= from && t.date <= x.date && kindOf(db, t.cat) === 'exp' && t.scope !== 'firma' && !(catOf(db, t.cat) || {}).scope && !skip.has(t.cat)) w[t.cat] = (w[t.cat] || 0) + 1;
+    const top = Object.entries(w).sort((a, b) => b[1] - a[1])[0];
+    return { cat: top ? top[0] : resolve(db, 'Inne wydatki'), sure: false };
+  }
+  // korekta zbiorcza: wpis „+ część drugiej osoby” w kategorii wydatku – zmniejsza Twoje koszty bez wskazywania transakcji
+  function swCorrection(db, x, cat, auto) {
+    if (!db.accounts['manual-sw']) db.accounts['manual-sw'] = { id: 'manual-sw', bank: 'Ręczne', name: 'Splitwise – korekty', cur: 'PLN', scope: 'prywatne' };
+    const g = cat ? { cat, sure: true } : swGuessCat(db, x), now = Date.now(), id = 'm' + now.toString(36) + Math.random().toString(36).slice(2, 7);
+    const t = db.tx[id] = { id, acc: 'manual-sw', src: 'manual', manual: true, by: 'sw', swCorr: true, swAuto: !!auto, ok: g.sure, cat: g.cat, scope: 'prywatne', payer: 'me', cp: '', cpAcc: '',
+      sw: x.id, date: x.date, book: x.date, title: swCorrTitle(db, x), amount: Math.round(x.herOwed * 100) / 100, cur: x.cur, upd: now };
+    return t;
+  }
+  const swCorrTitle = (db, x) => 'Część ' + ((((db.settings || {}).sw || {}).friendName) || 'drugiej osoby') + ' – ' + (x.desc || 'Splitwise');
+  // wybór kilku transakcji, których suma jest najbliższa kwocie (płatności zbiorcze)
+  function swSubset(list, target) {
+    const T = Math.round(target * 100), xs = list.map(t => Math.round(Math.abs(t.v) * 100)).slice(0, 40), lim = Math.round(T * 1.15);
+    const best = new Map([[0, []]]);
+    xs.forEach((v, i) => { for (const [sum, ids] of [...best]) { const n = sum + v; if (n <= lim && !best.has(n)) best.set(n, [...ids, i]); } });
+    let k = 0; for (const sum of best.keys()) if (Math.abs(sum - T) < Math.abs(k - T)) k = sum;
+    return (best.get(k) || []).map(i => list[i]);
+  }
   // Uzgadnia dane ze Splitwise z transakcjami. Zwraca listy do kolejki „Do zrobienia”.
   function swApply(db) {
     const sw = db.sw || {}, items = sw.items || {}, set = (db.settings || {}).sw || {}, since = set.since || '';
@@ -1156,13 +1195,28 @@
       }
       const iPaid = x.myPaid >= x.cost - 0.01, shePaid = x.herPaid >= x.cost - 0.01;
       if (iPaid) {
-        let t = linked.find(u => u.by !== 'sw');
-        if (!t) {
-          t = swFindBank(db, x, x.cost, -1, u => u.acc === 'manual-cash' ? true : (u.manual ? false : true));
-          if (!t) { res.unmatched.push({ item: x, why: 'bank' }); continue; }
-          t.sw = x.id; res.linked++;
+        let bank = linked.filter(u => u.by !== 'sw'), corr = linked.find(u => u.swCorr);
+        if (corr && corr.swAuto && set.auto === false) { corr.deleted = true; corr.upd = now; corr = null; }   // automat wyłączony
+        if (!bank.length && (!corr || corr.swAuto)) {                // auto-korekta ustępuje, gdy pojawi się transakcja z wyciągu
+          const t = swFindBank(db, x, x.cost, -1, u => u.acc === 'manual-cash' ? true : (u.manual ? false : true));
+          if (t) { t.sw = x.id; bank = [t]; res.linked++; if (corr) { corr.deleted = true; corr.upd = now; corr = null; } }
         }
-        if (t.split !== share) { t.split = share; t.swSplit = true; t.payer = 'me'; t.upd = now; }
+        if (bank.length) {
+          for (const c of linked) if (c.swCorr && !c.deleted) { c.deleted = true; c.upd = now; }
+          if (bank.length === 1 && !bank[0].swMulti) { const t = bank[0]; if (t.split !== share) { t.split = share; t.swSplit = true; t.payer = 'me'; t.upd = now; } continue; }
+          // kilka transakcji: część drugiej osoby rozkładam proporcjonalnie do kwot
+          const vs = bank.map(t => Math.abs(pln(db, t))), tot = vs.reduce((a, b) => a + b, 0) || 1, her = x.herOwed * (x.cur === 'PLN' ? 1 : (((db.settings || {}).rates || {})[x.cur] || 1));
+          bank.forEach((t, i) => { const sp = Math.max(0, Math.round((1 - her / tot) * 1e4) / 1e4); if (t.split !== sp) { t.split = sp; t.swSplit = true; t.payer = 'me'; t.upd = now; } });
+          continue;
+        }
+        if (corr) {
+          const amt = Math.round(x.herOwed * 100) / 100;
+          if (corr.amount !== amt || corr.date !== x.date || corr.cur !== x.cur) Object.assign(corr, { amount: amt, date: x.date, book: x.date, cur: x.cur, title: swCorrTitle(db, x), upd: now });
+          continue;
+        }
+        const old = dayDiff(set.today || new Date().toISOString().slice(0, 10), x.date) >= (set.autoDays || 7);
+        if (set.auto !== false && old && x.herOwed > 0) { swCorrection(db, x, null, true); res.created++; res.auto = (res.auto || 0) + 1; continue; }
+        res.unmatched.push({ item: x, why: 'bank' }); continue;
       } else if (shePaid) {
         let t = linked[0];
         if (!t) {                                                    // wpis dodany wcześniej ręcznie w aplikacji?
@@ -1301,6 +1355,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, swCorrection, swSubset, swDescKey, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
