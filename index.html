@@ -9,8 +9,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://*.workers.dev https://api.infakt.pl https://secure.splitwise.com; frame-src https://accounts.google.com/gsi/; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
 <style>
 /* VOICE: rzeczowy, spokojny – jak dobrze prowadzona księga domowa
    IDEA: ruled ledger / planning office – liczby w liniowanych tabelach, werdykt na marginesie
@@ -23,7 +23,7 @@
 --ok:light-dark(#00703a,#3fbf7a);--soft:light-dark(#f4f2ee,#2a2622)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--ink);background:var(--panel);border-radius:8px;padding:10px 16px;min-height:44px}
 button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}
@@ -88,7 +88,7 @@ h2{font-size:22px;margin-bottom:12px}h3{font-size:17px;margin-bottom:8px}
         <input id="pw2" type="password" autocomplete="new-password">
       </div>
       <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--ink);margin-top:14px"><input type="checkbox" id="trustChk" style="width:auto;min-height:0"> Zapamiętaj to urządzenie na
-        <select id="trustDays" style="width:auto;min-height:36px;padding:4px 8px"><option value="7">7 dni</option><option value="30" selected>30 dni</option><option value="90">90 dni</option></select></label>
+        <select id="trustDays" style="width:auto;min-height:36px;padding:4px 8px"><option value="1">1 dzień</option><option value="7">7 dni</option><option value="14" selected>14 dni</option><option value="30">30 dni</option></select></label>
       <p class="small mute" style="margin:4px 0 0">Na zaufanym urządzeniu aplikacja otworzy się bez hasła. Nie zaznaczaj na cudzym ani wspólnym komputerze.</p>
       <div class="row" style="margin-top:16px">
         <button class="primary" id="btnDrive" type="submit">Otwórz z Dysku Google</button>
@@ -417,7 +417,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
   <div class="panel" style="margin-top:18px">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0" id="fcCatTitle">Plan i prognoza kategorii</h2>
       <label style="margin:0;display:flex;gap:6px;align-items:center;font-size:14px;color:var(--ink)"><input type="checkbox" id="fcAllCats" style="width:auto;min-height:0"> pokaż wszystkie</label></div>
-    <p class="note">Plan = Twój budżet, a bez budżetu mediana z ostatnich 6 miesięcy. Prognoza = co już wydane + stałe płatności, które jeszcze przyjdą + dotychczasowe tempo. Kliknij ✎, aby ustawić budżet. Przy 80% planu pasek robi się żółty, po przekroczeniu – czerwony.</p>
+    <p class="note"><b>Plan</b> – ile chcesz wydać: Twój budżet, a bez budżetu typowy miesiąc z ostatniego półrocza (mediana). <b>Prognoza</b> – ile wydasz naprawdę, jeśli nic się nie zmieni: wydane do dziś + stałe płatności, które jeszcze przyjdą + reszta według dotychczasowego tempa. Prognoza wyższa niż plan = kategoria zagrożona. Kliknij ✎, aby ustawić budżet. Pasek pokazuje wydane względem planu: od 80% żółty, po przekroczeniu czerwony.</p>
     <div id="fcExp"></div>
     <h3 style="margin-top:22px">Wpływy</h3>
     <div id="fcInc"></div>
@@ -603,7 +603,9 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
     <div class="panel" data-sp="bez"><h2>Dysk Google</h2>
       <label for="setClient">Client ID</label><input id="setClient" spellcheck="false">
       <label for="setFolder">Folder główny</label><input id="setFolder">
-      <label for="setAfter">Plik po imporcie</label><select id="setAfter"><option value="move">przenieś do „Zaimportowane”</option><option value="trash">przenieś do kosza Dysku</option></select>
+      <label for="setScope">Dostęp do Dysku</label><select id="setScope"><option value="file">Tylko pliki aplikacji (zalecane)</option><option value="wide">Cały Dysk – automatyczny import z folderu Wyciagi</option></select>
+      <p class="note">„Tylko pliki aplikacji”: aplikacja widzi wyłącznie swój zaszyfrowany plik i foldery, które sama utworzyła – nic więcej z Twojego Dysku. Wyciągi importujesz wtedy przyciskiem „+” lub przez „Udostępnij” na telefonie. Po zmianie zaloguj się ponownie; stare szerokie uprawnienie usuń na myaccount.google.com/permissions.</p>
+      <label for="setAfter">Plik po imporcie (tylko przy dostępie do całego Dysku)</label><select id="setAfter"><option value="trash">przenieś do kosza Dysku (zalecane – wyciągi nie są szyfrowane)</option><option value="move">przenieś do „Zaimportowane”</option></select>
       <p class="small mute">Adres aplikacji (dla Google Cloud): <code id="originTxt2"></code></p>
       <button id="saveDrive">Zapisz</button></div>
     <div class="panel" data-sp="bez"><h2>Bezpieczeństwo i kopia</h2>
@@ -646,14 +648,14 @@ const prevM = (m, k = 1) => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 1
 
 // ---------- konfiguracja (niezaszyfrowana, tylko na tym urządzeniu) ----------
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
-let conf = { clientId: '', folder: 'Finanse', after: 'move' };
+let conf = { clientId: '', folder: 'Finanse', after: 'trash', scope: 'file' };
 try { Object.assign(conf, JSON.parse(store.get('df-conf') || '{}')); } catch (e) {}
 const saveConf = () => store.set('df-conf', JSON.stringify(conf));
 
 // ---------- stan ----------
-let db = null, key = null, salt = null, pw = '', mode = 'local', keyCache = null;
+let db = null, key = null, salt = null, keyIt = 310000, pw = '', mode = 'local', keyCache = null;
 const b64 = u8 => btoa(String.fromCharCode(...u8));
-const setKey = (k, s) => { key = k; salt = s; keyCache = { key: k, salt: b64(s) }; };
+const setKey = (k, s, it) => { key = k; salt = s; keyIt = it || DF.KDF_OLD; keyCache = { key: k, salt: b64(s) }; };
 
 // ---------- zaufane urządzenie: klucz (nieeksportowalny) w IndexedDB tej przeglądarki ----------
 const Trust = {
@@ -661,7 +663,7 @@ const Trust = {
   async get() { try { const d = await this.open(); return await new Promise(res => { const q = d.transaction('kv').objectStore('kv').get('trust'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; } },
   async put(v) { try { const d = await this.open(); await new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, 'trust'); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch (e) { return false; } },
   async clear() { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
-  async save(days) { return this.put({ key, saltBytes: salt, salt: b64(salt), days, exp: Date.now() + days * 864e5, mode }); }
+  async save(days) { return this.put({ key, saltBytes: salt, salt: b64(salt), it: keyIt, days, exp: Date.now() + days * 864e5, mode }); }
 };
 const ui = { view: 'dash', group: 'home', month: today(), per: 'month', from: '', to: '', scope: 'all', mode: 'cash', limit: 150, cats: new Set(), todo: false, picked: new Set(), openGrp: new Set() };
 
@@ -683,7 +685,8 @@ const Drive = (() => {
   async function init() {
     if (!conf.clientId) return false;
     await loadGis();
-    client = google.accounts.oauth2.initTokenClient({ client_id: conf.clientId, scope: 'https://www.googleapis.com/auth/drive', callback: () => {} });
+    // domyślnie tylko pliki utworzone przez aplikację (drive.file); pełny Dysk tylko po świadomym wyborze w Ustawieniach
+    client = google.accounts.oauth2.initTokenClient({ client_id: conf.clientId, scope: conf.scope === 'wide' ? 'https://www.googleapis.com/auth/drive' : 'https://www.googleapis.com/auth/drive.file', include_granted_scopes: false, callback: () => {} });
     return true;
   }
   function getToken(prompt) { // wywołać bezpośrednio z kliknięcia
@@ -710,6 +713,12 @@ const Drive = (() => {
     return (await g(API + '/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }) })).id;
   }
   async function open() {
+    if (conf.scope !== 'wide') {
+      // przy dostępie „tylko pliki aplikacji” widać wyłącznie pliki utworzone przez aplikację – szukamy jej pliku z danymi
+      const fs = (await find(`name='dane.json' and trashed=false`, 'files(id,name,version,parents,modifiedTime)')).sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
+      if (fs[0]) { fileId = fs[0].id; version = fs[0].version; ids.root = (fs[0].parents || [])[0] || await folder(conf.folder || 'Finanse', 'root'); return g(API + '/files/' + fs[0].id + '?alt=media', {}, 'text'); }
+      ids.root = await folder(conf.folder || 'Finanse', 'root'); fileId = null; return null;
+    }
     ids.root = await folder(conf.folder || 'Finanse', 'root');
     ids.inbox = await folder('Wyciagi', ids.root);
     ids.done = await folder('Zaimportowane', ids.inbox);
@@ -755,14 +764,14 @@ async function flush() {
   if (saving) { again = true; return; }
   saving = true;
   try {
-    const blob = await DF.encrypt(db, key, salt);
+    const blob = await DF.encrypt(db, key, salt, keyIt);
     store.set('df-cache', blob);
     if (mode === 'drive' && !Drive.connected()) { syncState('Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); }
     else if (mode === 'drive') {
       await Drive.save(blob, async remote => {
         const r = await DF.decrypt(remote, pw, keyCache);
         db = DF.merge(db, r.db); render();
-        return DF.encrypt(db, key, salt);
+        return DF.encrypt(db, key, salt, keyIt);
       });
       syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
     } else syncState('Zapisano na tym urządzeniu');
@@ -782,9 +791,11 @@ $('#cfgSave').onclick = async () => {
 };
 
 async function startWith(text, newDb) {
-  if (text) { const r = await DF.decrypt(text, pw); db = r.db; setKey(r.key, r.salt); }
-  else if (newDb) {
-    const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s), s); db = DF.emptyDb();
+  if (text) {
+    const r = await DF.decrypt(text, pw); db = r.db; setKey(r.key, r.salt, r.it);
+    if (r.it < DF.KDF_IT) { const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); } // mocniejszy klucz przy najbliższym zapisie
+  } else if (newDb) {
+    const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); db = DF.emptyDb();
   }
   // ewentualne zmiany zrobione offline na tym urządzeniu
   const cached = store.get('df-cache');
@@ -823,9 +834,20 @@ async function unlock(m) {
   } catch (e2) { err.textContent = e2.message; }
   finally { btn.disabled = false; btn.textContent = m === 'drive' ? 'Otwórz z Dysku Google' : 'Tryb lokalny'; }
 }
+// automatyczna blokada: po bezczynności dane znikają z pamięci i ekranu (zaszyfrowany plik zostaje)
+const IDLE_MS = 10 * 60e3; let lastAct = Date.now(), idleT = null;
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true, capture: true }));
+async function idleLock() {
+  if (!db || Date.now() - lastAct < IDLE_MS) return;
+  clearInterval(idleT); try { clearTimeout(saveTimer); await flush(); } catch (e) {}
+  db = null; key = null; keyCache = null; pw = ''; $('#app').classList.add('hidden');
+  location.reload();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') idleLock(); });
 function openApp() {
+  clearInterval(idleT); lastAct = Date.now(); idleT = setInterval(idleLock, 30e3);
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
-  $('#drivePanel').classList.toggle('hidden', mode !== 'drive');
+  $('#drivePanel').classList.toggle('hidden', mode !== 'drive' || conf.scope !== 'wide');
   $('#inboxName').textContent = (conf.folder || 'Finanse') + '/Wyciagi';
   const months = Object.values(db.tx).map(DF.month).sort();
   if (months.length && !months.includes(ui.month)) ui.month = months[months.length - 1];
@@ -841,7 +863,7 @@ async function autoUnlock() {
   if (rec.exp < Date.now() || !cached) { await Trust.clear(); return; }
   try {
     const r = await DF.decrypt(cached, '', { key: rec.key, salt: rec.salt });
-    db = r.db; DF.migrate(db); setKey(rec.key, rec.saltBytes); mode = rec.mode || 'drive';
+    db = r.db; DF.migrate(db); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
     if (mode === 'drive') { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); }
@@ -883,6 +905,7 @@ function showResults(res) {
 }
 async function scanDrive(silent) {
   if (mode !== 'drive' || !Drive.connected()) return;
+  if (conf.scope !== 'wide') { if (!silent) toast('Automatyczny import z Dysku jest wyłączony (dostęp tylko do plików aplikacji). Użyj „Wybierz pliki” lub „Udostępnij” na telefonie.', 6000); return; }
   try {
     syncState('Sprawdzam folder Wyciagi…');
     const files = await Drive.inbox(); const res = [];
@@ -907,13 +930,26 @@ $('#file').onchange = e => importFiles([...e.target.files]);
 // pliki udostępnione z innej aplikacji (Android: „Udostępnij” → Finanse)
 async function takeShared() {
   if (!('caches' in window)) return;
-  try {
-    const c = await caches.open('df-share'), keys = await c.keys(); if (!keys.length) return;
-    const files = [];
-    for (const k of keys) { const r = await c.match(k), b = await r.blob(), nm = decodeURIComponent(new URL(k.url).searchParams.get('name') || 'wyciag.csv'); files.push(new File([b], nm)); await c.delete(k); }
-    if (location.search.includes('share=')) history.replaceState(null, '', location.pathname);
-    show('imp'); await importFiles(files); toast('Zaimportowano udostępniony plik');
-  } catch (e) { toast('Nie udało się wczytać udostępnionego pliku: ' + e.message); }
+  let c, keys;
+  try { c = await caches.open('df-share'); keys = await c.keys(); } catch (e) { return; }
+  if (location.search.includes('share=')) history.replaceState(null, '', location.pathname);
+  if (!keys.length) return;
+  const files = [], info = [];
+  for (const k of keys) {
+    try {
+      const u = new URL(k.url), ts = +(u.pathname.split('/').pop().split('-')[0]) || 0, r = await c.match(k), b = await r.blob(), nm = decodeURIComponent(u.searchParams.get('name') || 'wyciag.csv');
+      if (Date.now() - ts > 864e5 || b.size > 5e6 || files.length >= 5) continue; // stare, za duże albo za dużo – odrzucamy
+      const f = new File([b], nm); let d = '';
+      try { const p = DF.parseFile(DF.decode(await b.arrayBuffer()), nm), ds = p.tx.map(t => t.date).sort(); d = `${p.bank === 'erste' ? 'Erste' : 'Revolut'} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
+      catch (e) { d = 'nierozpoznany format'; }
+      files.push(f); info.push(`<li><b>${esc(nm)}</b> <span class="small mute">(${Math.round(b.size / 1024)} kB) · ${esc(d)}</span></li>`);
+    } catch (e) {}
+  }
+  for (const k of keys) { try { await c.delete(k); } catch (e) {} }
+  if (!files.length) return;
+  // nic nie importuje się samo: plik mógł też przysłać obcy formularz z innej strony
+  dialog('Udostępniony plik', `<p>Do aplikacji trafił plik do zaimportowania:</p><ul>${info.join('')}</ul><p class="note">Importuj tylko, jeśli to Ty przed chwilą udostępniłeś ten wyciąg z aplikacji banku. Jeśli nie – odrzuć.</p>`,
+    [{ label: 'Importuj', primary: true, onClick: async () => { show('imp'); await importFiles(files); } }, { label: 'Odrzuć', onClick: () => toast('Odrzucono plik') }]);
 }
 const drop = $('#drop');
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); };
@@ -1539,7 +1575,7 @@ function renderFc() {
        ['Wydatki – prognoza', f.exp.proj, (st === 'cur' ? 'wydane ' + zl0.format(f.exp.actual) + ' (' + pctP + '% planu) · ' : '') + 'plan ' + zl0.format(f.exp.plan)],
        ['Zostanie', f.inc.proj - f.exp.proj, 'prognoza wpływów − wydatków', 'hero'], ['Stałe płatności jeszcze w tym miesiącu', fixedLeft, 'czynsz, raty, subskrypcje…']];
   $('#fcKpis').innerHTML = k.map(([l, val, d, c]) => `<div class="kpi ${c || ''}"><div class="l">${esc(l)}</div><div class="v">${zl0.format(val)}</div><div class="d">${esc(d)}</div></div>`).join('');
-  const ex = f.rows.filter(r => r.kind === 'exp'), over = ex.filter(r => r.plan > 0 && r.actual >= r.plan), warn = ex.filter(r => r.plan > 0 && r.actual >= r.plan * 0.8 && r.actual < r.plan);
+  const ex = f.rows.filter(r => r.kind === 'exp'), over = ex.filter(r => r.plan > 0 && r.actual - r.plan >= 1), warn = ex.filter(r => r.plan > 0 && r.actual >= r.plan * 0.8 && r.actual - r.plan < 1);
   const projOver = st === 'cur' ? ex.filter(r => r.plan > 0 && r.proj > r.plan * 1.05 && r.actual < r.plan) : [];
   let vt = '';
   if (!f.months) vt = 'Za mało historii, żeby prognozować. Wczytaj wyciągi z kilku poprzednich miesięcy.';
@@ -1556,9 +1592,10 @@ function renderFc() {
   const all = $('#fcAllCats').checked, show = r => all || r.budget != null || r.plan >= 50 || r.actual >= 50;
   const head = `<div class="fcrow h"><span class="cn">Kategoria</span><span class="num">Plan</span><span class="num">${st === 'past' ? 'Wydane' : 'Do dziś'}</span><span class="num">${st === 'past' ? 'Różnica' : 'Prognoza'}</span><span></span></div>`;
   const row = r => {
-    const u = r.plan > 0 ? r.actual / r.plan : (r.actual > 0 ? 2 : 0), cls = r.kind === 'exp' ? (u >= 1 && r.actual > 0 ? ' over' : u >= 0.8 ? ' warn' : '') : ' inc';
+    const u = Math.max(0, r.plan > 0 ? r.actual / r.plan : (r.actual > 0 ? 2 : 0)), isOver = r.actual > 0 && r.actual - r.plan >= 1, isFull = !isOver && r.plan > 0 && Math.abs(r.actual - r.plan) < 1;
+    const cls = r.kind === 'exp' ? (isOver ? ' over' : u >= 0.8 ? ' warn' : '') : ' inc';
     const stt = r.kind === 'inc' ? (r.plan ? `wpłynęło ${Math.round(u * 100)}%` : '') :
-      (u >= 1 && r.actual > 0 ? `<b>przekroczono o ${zl0.format(r.actual - r.plan)}</b>` : u >= 0.8 ? `<b>${Math.round(u * 100)}% planu</b> · zostało ${zl0.format(r.plan - r.actual)}` : `zostało ${zl0.format(Math.max(0, r.plan - r.actual))}`) +
+      (isOver ? `<b>przekroczono o ${zl0.format(r.actual - r.plan)}</b>` : isFull ? '<b>wykorzystano cały plan</b>' : r.actual < 0 ? `zwroty większe niż wydatki (${zl0.format(-r.actual)}) · zostało ${zl0.format(r.plan)}` : u >= 0.8 ? `<b>${Math.round(u * 100)}% planu</b> · zostało ${zl0.format(r.plan - r.actual)}` : `zostało ${zl0.format(Math.max(0, r.plan - r.actual))}`) +
       (r.fixedLeft > 0 && st !== 'past' ? ` · stałe do zapłaty ${zl0.format(r.fixedLeft)}` : '');
     const last = st === 'past' ? r.plan - r.actual : r.proj;
     return `<div class="fcrow${cls}" data-c="${esc(r.cat)}"><span class="cn">${esc(r.cat)}${r.budget != null ? '<span class="bud">budżet</span>' : ''}</span>
@@ -1822,13 +1859,17 @@ function historyDialog(x) {
 
 // ---------- FIRMA: inFakt ----------
 const IFK_BASE = 'https://api.infakt.pl/v3';
+// tajny kod pośrednika – tylko gdy zapytania idą przez pośrednika
+const pxHdr = () => { const t = (db.settings.proxyToken || ''), p = (db.settings.infakt || {}).proxy; return t && p ? { 'X-DF-Token': t } : {}; };
 const IFK_PROXY = `// Pośrednik dla aplikacji Domowe Finanse: inFakt (tylko odczyt) i Splitwise
+// Wersja 2: tajny kod DF_TOKEN (Settings → Variables and Secrets) – bez niego obcy nie użyją pośrednika
 export default {
-  async fetch(req) {
+  async fetch(req, env) {
     const ORIGIN = 'https://adamlosinski.github.io';
-    const cors = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'X-inFakt-ApiKey, Authorization, Content-Type, Accept', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Max-Age': '86400' };
+    const cors = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'X-inFakt-ApiKey, Authorization, Content-Type, Accept, X-DF-Token', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Max-Age': '86400', 'Cache-Control': 'no-store' };
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     if (req.headers.get('Origin') !== ORIGIN) return new Response('Forbidden', { status: 403 });
+    if (env && env.DF_TOKEN && req.headers.get('X-DF-Token') !== env.DF_TOKEN) return new Response('Unauthorized', { status: 401, headers: cors });
     const u = new URL(req.url);
     let r;
     const sw = /^\\/sw\\/(get_current_user|get_friends|get_expenses|get_categories|create_expense)$/.exec(u.pathname);
@@ -1853,7 +1894,7 @@ async function ifkGet(path, params, tries = 0) {
   const s = db.settings.infakt || {}, base = (s.proxy || IFK_BASE).replace(/\/+$/, '');
   const url = base + path + (params ? '?' + new URLSearchParams(params) : '');
   let res;
-  try { res = await fetch(url, { headers: { 'X-inFakt-ApiKey': s.key, Accept: 'application/json' } }); }
+  try { res = await fetch(url, { headers: { 'X-inFakt-ApiKey': s.key, Accept: 'application/json', ...pxHdr() } }); }
   catch (e) { const err = new Error('Przeglądarka nie dostała odpowiedzi od inFaktu'); err.cors = true; throw err; }
   if (res.status === 429 && tries < 3) { await sleep(2500 * (tries + 1)); return ifkGet(path, params, tries + 1); }
   if (!res.ok) { const err = new Error('HTTP ' + res.status); err.status = res.status; throw err; }
@@ -1896,17 +1937,24 @@ async function ifkSync(manual) {
 }
 function maybeIfkSync() { const s = db.settings.infakt || {}, f = (db.infakt || {}).fetched || 0; if (s.key && navigator.onLine && Date.now() - f > 6 * 3600e3) ifkSync(false); }
 function renderFw() {
-  const r = DF.firmWithdraw(db, todayIso()), el = $('#fwPanel');
+  const fs = db.settings.fw || {}, r = DF.firmWithdraw(db, todayIso(), { accrued: !!fs.accrued }), el = $('#fwPanel');
   if (!r.has) { el.innerHTML = `<h2>Ile możesz wypłacić z firmy</h2><p class="mute">Oznacz konto firmowe w Ustawieniach → Konta (typ „firmowe”) i wczytaj jego wyciąg – wtedy policzę, ile możesz bezpiecznie przelać na konto prywatne.</p>`; return; }
-  const row = (l, v, d) => `<tr><td>${esc(l)}${d ? `<br><span class="small mute">${esc(d)}</span>` : ''}</td><td class="num">${v}</td></tr>`;
+  const SRC = { infakt: 'z inFaktu', est: 'szacunek z faktur w inFakcie', none: 'kwota jeszcze nieznana', fixed: 'stały koszt z wyciągów' };
+  const line = i => `<tr><td>${esc(i.name)}<br><span class="small mute">${i.overdue ? '<b style="color:var(--accent)">po terminie</b> · ' : ''}${fmtD(i.date)} · ${SRC[i.src] || ''}${i.est ? ` (należny ${zl2.format(i.est.out)} − naliczony ${zl2.format(i.est.inn)})` : ''}</span></td><td class="num">${i.src === 'none' ? '?' : zl2.format(i.amount)}</td></tr>`;
+  const grp = (t, title) => { const xs = r.items.filter(i => t.includes(i.type)); return xs.length ? `<tr><td colspan="2" class="small" style="padding-top:10px"><b>${title}</b></td></tr>` + xs.map(line).join('') : ''; };
   el.innerHTML = `<div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">Możesz bezpiecznie wypłacić</h2><span class="big" style="color:${r.can > 0 ? 'var(--ok)' : 'var(--accent)'}">${zl0.format(Math.max(0, r.can))}</span></div>
+    <p class="small mute" style="margin:4px 0 0">Saldo konta firmowego minus wszystko, co trzeba zapłacić do ${fmtD(r.endM)}.</p>
     <div class="scroll" style="margin-top:10px"><table class="mini"><tbody>
-    ${row('Saldo konta firmowego', zl2.format(r.bal))}
-    ${r.zus ? row('− ZUS do zapłaty', zl2.format(r.zus)) : ''}${r.pit ? row('− Ryczałt do zapłaty', zl2.format(r.pit)) : ''}
-    ${r.vat ? row('− VAT do zapłaty', zl2.format(r.vatFromMain), r.vatBal ? `VAT ${zl2.format(r.vat)}, na rachunku VAT jest ${zl2.format(r.vatBal)}` : '') : ''}
-    ${r.other ? row('− Stałe koszty firmy do końca terminu', zl2.format(r.other)) : ''}
+    <tr><td><b>Saldo konta firmowego</b></td><td class="num"><b>${zl2.format(r.bal)}</b></td></tr>
+    ${grp(['zus', 'pit', 'vat', 'other'], 'Podatki i składki do zapłaty')}
+    ${r.vat && r.vatBal ? `<tr><td class="small mute">VAT pokryje najpierw rachunek VAT (${zl2.format(r.vatBal)}) – z konta głównego ${zl2.format(r.vatFromMain)}</td><td></td></tr>` : ''}
+    ${grp(['fixed'], 'Stałe koszty firmy jeszcze niezapłacone w tym miesiącu')}
+    <tr><td><b>Do odłożenia razem</b></td><td class="num"><b>${zl2.format(r.zus + r.pit + r.vatFromMain + r.other)}</b></td></tr>
     </tbody></table></div>
-    ${r.unknown ? `<p class="note">${r.unknown} ${r.unknown === 1 ? 'termin nie ma' : 'terminy nie mają'} jeszcze kwoty (np. ryczałt za bieżący miesiąc) – zostaw zapas${(db.settings.infakt || {}).key ? '' : ' albo połącz inFakt, żeby znać kwoty'}.</p>` : '<p class="note">Uwzględniam podatki i stałe koszty firmy z najbliższych 45 dni.</p>'}`;
+    ${r.accrued ? `<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="fwAcc"${fs.accrued ? ' checked' : ''} style="width:auto;margin-top:3px"><span>Odłóż też ${esc(r.accrued.name.replace(' – naliczony do dziś', ''))}: ${zl2.format(r.accrued.amount)} (szacunek z dotychczasowych faktur, płatny ${fmtD(r.accrued.date)})</span></label>` : ''}
+    ${r.unknown ? `<p class="note">${r.unknown} ${r.unknown === 1 ? 'pozycja nie ma' : 'pozycje nie mają'} jeszcze kwoty – zostaw zapas${(db.settings.infakt || {}).key ? '' : ' albo połącz inFakt, żeby znać kwoty'}.</p>` : ''}
+    <p class="small mute">Stały koszt, który nie jest kosztem firmy? Zmień go albo wyłącz w Plan → Stałe i media.</p>`;
+  const cb = $('#fwAcc'); if (cb) cb.onchange = () => { db.settings.fw = { ...(db.settings.fw || {}), accrued: cb.checked }; db.settings.upd = Date.now(); persist(); renderFw(); };
 }
 function renderFirmTab() {
   renderFw();
@@ -2147,7 +2195,7 @@ function renderSet() {
   $('#ryc').value = db.settings.ryczalt; $('#owners').value = (db.settings.owners || []).join(', ');
   $('#rates').innerHTML = Object.keys(db.settings.rates).filter(c => c !== 'PLN').map(c => `<label style="margin:0;flex:1;min-width:110px">${c}<input data-c="${c}" type="number" step="0.0001" value="${db.settings.rates[c]}"></label>`).join('');
   $$('#rates input').forEach(i => i.onchange = () => { db.settings.rates[i.dataset.c] = parseFloat(i.value) || 0; db.settings.ratesAuto = false; db.settings.upd = Date.now(); persist(); });
-  $('#setClient').value = conf.clientId; $('#setFolder').value = conf.folder; $('#setAfter').value = conf.after;
+  $('#setClient').value = conf.clientId; $('#setFolder').value = conf.folder; $('#setAfter').value = conf.after; $('#setScope').value = conf.scope || 'file';
   renderTrust();
 }
 // ================= START =================
@@ -2230,7 +2278,7 @@ async function swCall(path, params, body, key) {
   const k = key || (db.settings.sw || {}).key;
   const url = swBaseUrl() + path + (params ? '?' + new URLSearchParams(params) : '');
   let res;
-  try { res = await fetch(url, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + k, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
+  try { res = await fetch(url, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + k, Accept: 'application/json', ...pxHdr(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
   catch (e) { const err = new Error('cors'); err.cors = true; throw err; }
   if (res.status === 429) { const err = new Error('429'); err.status = 429; throw err; }
   if (!res.ok) { const err = new Error('HTTP ' + res.status); err.status = res.status; throw err; }
@@ -2323,7 +2371,14 @@ function renderProxyPanel() {
     <details class="small"><summary style="cursor:pointer">Jak zaktualizować kod pośrednika</summary><ol><li>Cloudflare → Workers &amp; Pages → Twój Worker → <b>Edit code</b>.</li><li>Zaznacz cały stary kod i wklej nowy (przycisk niżej).</li><li>Kliknij <b>Deploy</b>.</li></ol></details>
     <pre class="small" style="white-space:pre-wrap;background:var(--soft);padding:10px;border-radius:8px;max-height:200px;overflow:auto">${esc(IFK_PROXY)}</pre>
     <div class="row"><button id="pxCopy">Kopiuj kod pośrednika</button></div>
-    <label for="pxUrl">Adres pośrednika</label><input id="pxUrl" placeholder="https://….workers.dev" value="${esc(s.proxy || '')}" spellcheck="false" autocomplete="off">`;
+    <label for="pxUrl">Adres pośrednika</label><input id="pxUrl" placeholder="https://….workers.dev" value="${esc(s.proxy || '')}" spellcheck="false" autocomplete="off">
+    <h3 style="margin-top:18px">Tajny kod pośrednika</h3>
+    ${db.settings.proxyToken ? `<p class="small">Kod jest ustawiony w aplikacji (zapisany zaszyfrowany). <button class="link" id="pxShow">pokaż i skopiuj</button> · <button class="link" id="pxGen">wygeneruj nowy</button> · <button class="link" id="pxDel">usuń</button></p><div id="pxTok"></div>` : `<p class="small">Bez kodu każdy, kto pozna adres pośrednika, może z niego korzystać (Twoich danych nie zobaczy, ale zużywa Twój limit). <button class="primary" id="pxGen" style="margin-left:6px">Wygeneruj kod</button></p>`}
+    <details class="small"><summary style="cursor:pointer">Jak ustawić kod w Cloudflare</summary><ol><li>Najpierw wklej w Cloudflare nowy kod pośrednika (wyżej) i kliknij Deploy.</li><li>Worker → <b>Settings</b> → <b>Variables and Secrets</b> → <b>Add</b>.</li><li>Type: <b>Secret</b>, Variable name: <b>DF_TOKEN</b>, Value: wklej kod z aplikacji → <b>Deploy</b>.</li><li>Kliknij w aplikacji „Odśwież teraz” w sekcji Firma – jeśli działa, kod jest ustawiony poprawnie.</li></ol></details>`;
+  const showTok = () => { $('#pxTok').innerHTML = `<div class="row"><code style="user-select:all;word-break:break-all">${esc(db.settings.proxyToken)}</code><button id="pxCopy2">Kopiuj</button></div>`; $('#pxCopy2').onclick = async () => { try { await navigator.clipboard.writeText(db.settings.proxyToken); toast('Skopiowano kod'); } catch { toast('Zaznacz kod ręcznie'); } }; };
+  $('#pxGen').onclick = () => { const a = crypto.getRandomValues(new Uint8Array(24)); db.settings.proxyToken = Array.from(a, x => x.toString(16).padStart(2, '0')).join(''); db.settings.upd = Date.now(); persist(); renderProxyPanel(); showTok(); toast('Wygenerowano kod – wklej go w Cloudflare jako DF_TOKEN'); };
+  if ($('#pxShow')) $('#pxShow').onclick = showTok;
+  if ($('#pxDel')) $('#pxDel').onclick = () => { delete db.settings.proxyToken; db.settings.upd = Date.now(); persist(); renderProxyPanel(); };
   $('#pxCopy').onclick = async () => { try { await navigator.clipboard.writeText(IFK_PROXY); toast('Skopiowano kod pośrednika'); } catch { toast('Nie udało się skopiować – zaznacz kod ręcznie'); } };
   $('#pxUrl').onchange = e => { db.settings.infakt = { ...(db.settings.infakt || {}), proxy: e.target.value.trim(), upd: Date.now() }; db.settings.upd = Date.now(); persist(); toast('Zapisano adres pośrednika'); };
 }
@@ -2370,11 +2425,12 @@ async function swSend(t) {
 
 // ================= MAJĄTEK: salda kont i kredyt =================
 function renderAccs() {
-  const asOf = todayIso(), bs = DF.accBalances(db, asOf), T = { personal: 0, business: 0, savings: 0, invest: 0, goal: 0 };
-  const rows = bs.sort((a, b) => (a.o.type || '').localeCompare(b.o.type || '') || b.bal - a.bal).map(x => { T[x.o.type] = (T[x.o.type] || 0) + x.bal;
-    return `<div><span>${esc(x.o.name)}<small>${esc(DF.typeName(db, x.o.type))}${x.o.accId ? '' : ' · ostatni wpisany stan + przelewy'}</small></span><span class="num">${zl2.format(x.bal)}</span></div>`; });
-  const sum = bs.filter(x => x.o.type !== 'goal').reduce((a, x) => a + x.bal, 0);
-  $('#accList').innerHTML = rows.length ? rows.join('') + `<div class="tot"><span>Razem</span><span class="num">${zl2.format(sum)}</span></div>` : '<p class="mute">Brak sald. Saldo pokazuję dla kont z wyciągiem (Erste, Revolut) i kont, dla których wpiszesz stan w Oszczędnościach.</p>';
+  const asOf = todayIso(), bs = DF.accBalances(db, asOf);
+  const fmtC = (v, c) => c === 'PLN' ? zl2.format(v) : new Intl.NumberFormat('pl-PL', { style: 'currency', currency: c }).format(v);
+  const rows = bs.sort((a, b) => (a.o.type || '').localeCompare(b.o.type || '') || (b.pl ?? 0) - (a.pl ?? 0)).map(x =>
+    `<div><span>${esc(x.o.name)}<small>${esc(DF.typeName(db, x.o.type))}${x.o.accId ? '' : ' · ostatni wpisany stan + przelewy'}${x.cur !== 'PLN' ? (x.rate ? ` · ≈ ${zl2.format(x.pl)} (kurs ${x.rate.toFixed(4).replace('.', ',')})` : ' · brak kursu – nie liczę do sumy') : ''}</small></span><span class="num">${fmtC(x.bal, x.cur)}</span></div>`);
+  const inc = bs.filter(x => x.o.type !== 'goal' && x.pl != null), sum = inc.reduce((a, x) => a + x.pl, 0), noRate = bs.some(x => x.o.type !== 'goal' && x.pl == null);
+  $('#accList').innerHTML = rows.length ? rows.join('') + `<div class="tot"><span>Razem w złotych${noRate ? '<small>bez kont, dla których nie znam kursu</small>' : ''}</span><span class="num">${zl2.format(sum)}</span></div>` : '<p class="mute">Brak sald. Saldo pokazuję dla kont z wyciągiem (Erste, Revolut) i kont, dla których wpiszesz stan w Ustawieniach → Konta.</p>';
   $('#accEdit').onclick = () => show('set:konta');
 }
 function loanGuess() {
@@ -2441,8 +2497,8 @@ function bindSwipe(row, onRight, onLeft) {
 async function renderTrust() {
   const rec = await Trust.get();
   $('#trustInfo').textContent = rec ? `To urządzenie jest zaufane do ${new Date(rec.exp).toLocaleDateString('pl-PL')} (termin przedłuża się przy każdym otwarciu). Aplikacja otwiera się tu bez hasła.` : 'To urządzenie nie jest zapamiętane – przy każdym otwarciu wpisujesz hasło.';
-  $('#trustBtn').textContent = rec ? 'Zapomnij to urządzenie' : 'Zaufaj temu urządzeniu (30 dni)';
-  $('#trustBtn').onclick = async () => { if (rec) { await Trust.clear(); toast('Zapomniano urządzenie'); } else if (await Trust.save(30)) toast('Zapamiętano urządzenie na 30 dni'); else toast('Ta przeglądarka nie pozwala zapamiętać urządzenia'); renderTrust(); };
+  $('#trustBtn').textContent = rec ? 'Zapomnij to urządzenie' : 'Zaufaj temu urządzeniu (14 dni)';
+  $('#trustBtn').onclick = async () => { if (rec) { await Trust.clear(); toast('Zapomniano urządzenie'); } else if (await Trust.save(14)) toast('Zapamiętano urządzenie na 14 dni'); else toast('Ta przeglądarka nie pozwala zapamiętać urządzenia'); renderTrust(); };
 }
 $('#addCat').onclick = () => {
   const n = $('#newCat').value.trim(); if (!n) return;
@@ -2476,11 +2532,13 @@ $('#saveMisc').onclick = () => {
 };
 $('#recat').onclick = () => { const n = DF.recategorize(db); persist(); render(); toast(n ? `Przeliczono ${n} transakcji` : 'Wszystko aktualne'); };
 $('#saveDrive').onclick = async () => {
-  conf.clientId = $('#setClient').value.trim(); conf.folder = $('#setFolder').value.trim() || 'Finanse'; conf.after = $('#setAfter').value; saveConf();
+  const scopeCh = (conf.scope || 'file') !== $('#setScope').value;
+  conf.clientId = $('#setClient').value.trim(); conf.folder = $('#setFolder').value.trim() || 'Finanse'; conf.after = $('#setAfter').value; conf.scope = $('#setScope').value; saveConf();
+  if (scopeCh) { toast('Zmieniono dostęp do Dysku – za chwilę aplikacja się przeładuje, zaloguj się ponownie.', 4000); setTimeout(() => location.reload(), 2500); return; }
   try { await Drive.init(); toast('Zapisano. Zmiana folderu zadziała po ponownym otwarciu.'); } catch (e) { toast(e.message); }
 };
 $('#backup').onclick = async () => {
-  const blob = new Blob([await DF.encrypt(db, key, salt)], { type: 'application/json' });
+  const blob = new Blob([await DF.encrypt(db, key, salt, keyIt)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'finanse-kopia-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
@@ -2490,8 +2548,8 @@ $('#restore').onchange = async e => {
   catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); }
 };
 $('#chPw').onclick = async () => {
-  const n = $('#newPw').value; if (n.length < 8) { toast('Hasło powinno mieć co najmniej 8 znaków'); return; }
-  pw = n; const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s), s); $('#newPw').value = '';
+  const n = $('#newPw').value; if (n.length < 12) { toast('Hasło powinno mieć co najmniej 12 znaków'); return; }
+  pw = n; const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); $('#newPw').value = '';
   const tr = await Trust.get(); if (tr) await Trust.save(tr.days || 30);
   await flush(); toast('Hasło zmienione. Na innych urządzeniach otwórz aplikację nowym hasłem.');
 };

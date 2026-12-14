@@ -605,7 +605,8 @@
       const pts = (o.points || []).slice().sort((a, b) => a.date.localeCompare(b.date));
       let result = null;
       if (o.type === 'invest' && pts.length >= 2) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; const flw = ownFlows(db, o).filter(x => x.date > a.date && x.date <= b.date).reduce((s, x) => s + x.d, 0); result = { from: a.date, to: b.date, value: b.amount - a.amount - flw }; }
-      return { o, has: !!f, now: f ? f(to) : null, start: f ? f(prevDay(from)) : null, inn, out, fn: f, last: pts.length ? pts[pts.length - 1] : null, result };
+      const cur = accCur(db, o), rt = cur === 'PLN' ? 1 : (db.settings.rates[cur] || 0), cv = v => v == null ? null : Math.round(v * rt * 100) / 100;
+      return { o, cur, has: !!f, now: f ? cv(f(to)) : null, start: f ? cv(f(prevDay(from))) : null, inn, out, fn: f, last: pts.length ? pts[pts.length - 1] : null, result };
     });
   }
 
@@ -741,7 +742,7 @@
       const amount = Math.round((best && best.hit >= 3 ? base[base.length - 1] : median(base.slice(-3))) * 100) / 100;
       const paidThis = !!byM[cur] && (best && best.hit >= 3 ? byM[cur].some(t => near(Math.abs(pln(db, t)), best.v)) : true);
       out.push({ key: e.key, auto: true, name: label(lastT), cat: lastT.cat, scope: lastT.scope || 'prywatne', kind: lastT.amount > 0 ? 'inc' : 'exp',
-        amount, day, every: 1, start: ms[0], months: full.length, last: lastT.date, paidThis, dev,
+        amount, day, every: 1, start: ms[0], months: full.length, last: lastT.date, lastAcc: lastT.acc, lastCp: digits(lastT.cpAcc), tk: taxKind(lastT), paidThis, dev,
         extraAvg: extraN ? Math.round(extras / recent.length) : 0, extraN });
     }
     return out;
@@ -749,7 +750,7 @@
   // lista stałych: wykryte (z Twoimi poprawkami) + dopisane ręcznie; off = wyłączone
   function fixedList(db, asOf) {
     const ov = db.fixed || {}, res = [];
-    for (const f of detectFixed(db, asOf)) { const o = ov[f.key]; if (o && o.deleted) continue; res.push(o ? { ...f, ...o, auto: true, key: f.key, paidThis: f.paidThis, last: f.last } : f); }
+    for (const f of detectFixed(db, asOf)) { const o = ov[f.key]; if (o && o.deleted) continue; res.push(o ? { ...f, ...o, auto: true, key: f.key, paidThis: f.paidThis, last: f.last, lastAcc: f.lastAcc, lastCp: f.lastCp, tk: f.tk } : f); }
     for (const o of Object.values(ov)) if (o.manual && !o.deleted) res.push({ ...o, auto: false });
     return res.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'inc' ? 1 : -1) || a.day - b.day || a.name.localeCompare(b.name));
   }
@@ -1007,22 +1008,26 @@
   // ---------- szyfrowanie (AES-GCM, klucz z hasła przez PBKDF2) ----------
   const b64 = u8 => { let s = ''; for (const x of u8) s += String.fromCharCode(x); return btoa(s); };
   const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  async function deriveKey(password, salt) {
+  // liczba iteracji zapisana w pliku (stare pliki: 310 000); nowe klucze: 600 000 (zalecenie OWASP dla PBKDF2-SHA256)
+  const KDF_IT = 600000, KDF_OLD = 310000;
+  async function deriveKey(password, salt, it) {
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: it || KDF_IT, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   }
-  async function encrypt(obj, key, salt) {
+  async function encrypt(obj, key, salt, it) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
-    return JSON.stringify({ app: 'domowe-finanse', v: 1, salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(data)) });
+    const env = { app: 'domowe-finanse', v: 1, salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(data)) };
+    if (it && it !== KDF_OLD) env.it = it;
+    return JSON.stringify(env);
   }
   async function decrypt(text, password, keyCache) {
-    const e = JSON.parse(text); const salt = unb64(e.salt);
-    const key = keyCache && keyCache.salt === e.salt ? keyCache.key : await deriveKey(password, salt);
+    const e = JSON.parse(text); const salt = unb64(e.salt), it = e.it || KDF_OLD;
+    const key = keyCache && keyCache.salt === e.salt ? keyCache.key : await deriveKey(password, salt, it);
     let plain;
     try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(e.iv) }, key, unb64(e.data)); }
     catch (err) { throw new Error('Nieprawidłowe hasło'); }
-    return { db: JSON.parse(new TextDecoder().decode(plain)), key, salt };
+    return { db: JSON.parse(new TextDecoder().decode(plain)), key, salt, it };
   }
 
 
@@ -1165,34 +1170,74 @@
   }
 
   // ---------- wolne środki i „ile mogę wypłacić” ----------
+  // waluta konta: z wyciągu, z ustawienia albo z nazwy (np. „Rachunek USD”)
+  function accCur(db, o) {
+    const a = o.accId && (db.accounts || {})[o.accId]; if (a && a.cur) return a.cur;
+    if (o.cur) return o.cur;
+    const m = /\b(EUR|USD|GBP|CHF|CZK|NOK|SEK|DKK|HUF|JPY)\b/i.exec(o.name || ''); return m ? m[1].toUpperCase() : 'PLN';
+  }
   function accBalances(db, asOf) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
-    return ownList(db).map(o => { const f = balanceFn(db, o); return { o, bal: f ? f(asOf) : null }; }).filter(x => x.bal != null);
+    return ownList(db).map(o => { const f = balanceFn(db, o), bal = f ? f(asOf) : null, cur = accCur(db, o), r = cur === 'PLN' ? 1 : ((db.settings || {}).rates || {})[cur];
+      return { o, bal, cur, rate: r || null, pl: bal == null ? null : r ? Math.round(bal * r * 100) / 100 : null }; }).filter(x => x.bal != null);
   }
   function freeCash(db, asOf) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
     const endM = monthEndIso(asOf), bals = accBalances(db, asOf).filter(x => x.o.type === 'personal');
-    const bal = bals.reduce((s, x) => s + x.bal, 0), up = upcoming(db, asOf, 40).filter(u => u.date <= endM && u.scope !== 'firma');
+    const bal = bals.reduce((s, x) => s + (x.pl || 0), 0), up = upcoming(db, asOf, 40).filter(u => u.date <= endM && u.scope !== 'firma');
     const out = up.filter(u => u.kind !== 'inc').reduce((s, u) => s + (u.amount || 0), 0), inn = up.filter(u => u.kind === 'inc').reduce((s, u) => s + (u.amount || 0), 0);
     return { has: bals.length > 0, bal, out, inn, free: bal - out + inn, items: up, accs: bals };
   }
   const monthEndIso = d => { const x = new Date(+d.slice(0, 4), +d.slice(5, 7), 0); return x.getFullYear() + '-' + pad2(x.getMonth() + 1) + '-' + pad2(x.getDate()); };
-  function firmWithdraw(db, asOf) {
-    asOf = asOf || new Date().toISOString().slice(0, 10);
+  // ile można wypłacić z firmy: saldo − zobowiązania płatne do końca miesiąca (z rozbiciem na pozycje)
+  // opt.accrued = true: odkłada też VAT naliczony za bieżący miesiąc (płatny w następnym)
+  const PL_M = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
+  const mName = m => PL_M[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4);
+  function firmWithdraw(db, asOf, opt) {
+    asOf = asOf || new Date().toISOString().slice(0, 10); opt = opt || {};
+    const m0 = asOf.slice(0, 7), endM = monthEndIso(asOf), pm = addM(m0, -1);
     const bals = accBalances(db, asOf).filter(x => x.o.type === 'business');
     const isVat = x => /\bvat\b/i.test(x.o.name || '') || /\bvat\b/i.test(((db.accounts || {})[x.o.accId] || {}).name || '');
     const main = bals.filter(x => !isVat(x)), vatAcc = bals.filter(isVat);
-    const bal = main.reduce((s, x) => s + x.bal, 0), vatBal = vatAcc.reduce((s, x) => s + x.bal, 0);
-    const up = upcoming(db, asOf, 45).filter(u => u.scope === 'firma' && u.kind !== 'inc' && !(u.state === 'paid' || u.state === 'paidInfakt'));
-    let zus = 0, pit = 0, vat = 0, unknown = 0;
-    for (const u of up) { const ty = u.type || (/^ZUS/.test(u.name) ? 'zus' : /^PIT|ryczał/i.test(u.name) ? 'pit' : /VAT/.test(u.name) ? 'vat' : 'other'); const a = u.amount || 0; if (!u.amount) unknown++; if (ty === 'zus') zus += a; else if (ty === 'pit') pit += a; else if (ty === 'vat') vat += a; }
-    const vatFromMain = Math.max(0, vat - vatBal), other = up.filter(u => u.src === 'fixed').reduce((s, u) => s + (u.amount || 0), 0);
-    return { has: main.length > 0, bal, vatBal, zus, pit, vat, vatFromMain, other, unknown, can: bal - zus - pit - vatFromMain - other, items: up };
+    const bal = main.reduce((s, x) => s + (x.pl || 0), 0), vatBal = vatAcc.reduce((s, x) => s + (x.pl || 0), 0);
+    const bizAcc = new Set(bals.map(x => x.o.accId).filter(Boolean)), own = new Set(ownList(db).flatMap(o => o.ibans || []).map(digits));
+    const items = []; let unknown = 0;
+    // 1) podatki i składki – tylko te płatne do końca bieżącego miesiąca
+    for (const u of upcoming(db, asOf, 62)) {
+      if (u.src === 'fixed' || u.scope !== 'firma' || u.kind === 'inc' || u.state === 'paid' || u.state === 'paidInfakt') continue;
+      if (u.date > endM && !u.overdue) continue;
+      const type = u.type || (/^ZUS/.test(u.name) ? 'zus' : /^PIT|ryczał/i.test(u.name) ? 'pit' : /VAT/.test(u.name) ? 'vat' : 'other');
+      if (!u.amount) unknown++;
+      items.push({ type, name: u.name, date: u.date, amount: u.amount || 0, src: u.src === 'infakt' ? 'infakt' : u.src === 'est' ? 'est' : 'none', overdue: !!u.overdue, est: u.est });
+    }
+    // 2) VAT za bieżący miesiąc (płatny 25. następnego) – tylko informacyjnie albo gdy opt.accrued
+    let accrued = null;
+    if (!items.some(i => i.type === 'vat' && i.date > endM)) {
+      const e = vatEstimate(db, m0);
+      if (e && e.due > 0) accrued = { type: 'vat', name: 'VAT za ' + mName(m0) + ' – naliczony do dziś', date: workday(dayIn(addM(m0, 1), 25)), amount: e.due, src: 'est', est: e, accrued: true };
+    }
+    if (accrued && opt.accrued) items.push(accrued);
+    // 3) stałe koszty firmy: jeden raz, tylko jeszcze niezapłacone w tym miesiącu; bez podatków, przelewów własnych i wypłat
+    for (const f of fixedList(db, asOf)) {
+      if (f.off || f.kind === 'inc' || f.paidThis || !dueIn(f, m0)) continue;
+      const biz = f.lastAcc ? bizAcc.has(f.lastAcc) : f.scope === 'firma';
+      if (!biz) continue;
+      if (f.tk || /zus|\bpit\b|\bppe\b|ryczał|\bvat\b|urz[aą]d skarb/i.test(f.name || '')) continue;
+      if (f.cat === DRAW || f.cat === XFER || (f.lastCp && own.has(f.lastCp))) continue;
+      const k = kindOf(db, f.cat); if (k === 'tr' || k === 'sav') continue;
+      items.push({ type: 'fixed', name: f.name, date: dayIn(m0, f.day || 1), amount: f.amount || 0, src: 'fixed', key: f.key });
+    }
+    items.sort((a, b) => a.date.localeCompare(b.date));
+    const sum = t => items.filter(i => i.type === t).reduce((s, i) => s + i.amount, 0);
+    const zus = sum('zus'), pit = sum('pit'), vat = sum('vat'), other = sum('fixed') + sum('other');
+    const vatFromMain = Math.max(0, vat - vatBal);
+    return { has: main.length > 0, bal, vatBal, zus, pit, vat, vatFromMain, other, unknown, items, accrued, endM, prevMonth: mName(pm),
+      can: bal - zus - pit - vatFromMain - other };
   }
 
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
