@@ -134,6 +134,7 @@ table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;fon
 @media(max-width:700px){.per{width:100%}#perCustom:not(.hidden){display:flex;flex:1 1 100%;gap:6px;align-items:center}.per select{flex:0 1 auto;max-width:34%}.per input[type=month],.per input[type=date]{flex:1 1 0;min-width:0;width:0}.per .arr{flex:0 0 auto;padding:0 6px}}
 html{overflow-x:hidden}
 .hbtns{display:flex;gap:4px;order:5}
+body.lite nav.tabs button[data-v=ws],body.lite nav.tabs button[data-v=firmg],body.lite #scopeSeg,body.lite #modeSeg,body.lite #firmPanel,body.lite #whoSeg,body.lite [data-sp=para],body.lite .nolite{display:none!important}#whoSeg{order:4}
 .ico{min-height:40px;min-width:40px;padding:0;border:1px solid var(--rule);background:var(--panel);border-radius:10px;display:inline-grid;place-items:center}
 .ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ico[aria-current=page]{background:var(--ink);color:var(--bg)}
@@ -148,7 +149,7 @@ nav.tabs svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1
 .subnav button[aria-selected=true] .n{color:var(--bg)}
 @media(max-width:700px){nav.tabs button{flex-direction:column;gap:2px;font-size:11px;padding:6px 1px}nav.tabs svg{width:22px;height:22px}
  nav.tabs .badge{position:absolute;top:2px;left:calc(50% + 6px)}
- header.top h1{font-size:17px}.hbtns{order:2}.per{order:6}#sync{order:7;flex-basis:100%;margin-top:-6px}}
+ header.top h1{font-size:17px}.hbtns{order:2}#whoSeg{order:3;flex-basis:100%;display:flex}#whoSeg.hidden{display:none}#whoSeg button{flex:1}.per{order:6}#sync{order:7;flex-basis:100%;margin-top:-6px}}
 /* START */
 .home{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;margin-bottom:18px}
 @media(max-width:900px){.home{grid-template-columns:minmax(0,1fr)}}
@@ -187,6 +188,7 @@ nav.tabs svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1
   <div class="per"><select id="perSel" aria-label="Okres"><option value="month">Miesiąc</option><option value="custom">Własny okres</option></select>
   <button id="mPrev" class="arr" aria-label="Poprzedni miesiąc">‹</button><input id="month" type="month" aria-label="Miesiąc"><button id="mNext" class="arr" aria-label="Następny miesiąc">›</button>
   <span id="perCustom" class="hidden"><input id="pFrom" type="date" aria-label="Od"> – <input id="pTo" type="date" aria-label="Do"></span></div>
+  <div class="seg hidden" id="whoSeg" role="group" aria-label="Czyje finanse"></div>
   <span id="sync" aria-live="polite"></span>
   <button id="reauth" class="hidden primary">Synchronizuj</button>
   <div class="hbtns"><button id="srchBtn" class="ico" aria-label="Szukaj transakcji" title="Szukaj"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
@@ -229,6 +231,12 @@ nav.tabs svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1
 .legend{display:flex;gap:16px;font-size:14px;color:var(--mute);margin-bottom:8px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .verdict{border-left:3px solid var(--accent);padding:4px 0 4px 14px;margin:18px 0 0;font-size:17px}
+.yrbar{align-items:center}.yrpick{display:flex;gap:6px;align-items:center}.yrpick select{width:auto;min-height:40px;font-weight:700;font-size:18px}.yrpick .arr{min-height:40px;min-width:40px;padding:0 10px;font-size:20px}
+.yrcmp{display:flex;gap:8px;align-items:center;margin:0;font-size:14px;color:var(--mute)}.yrcmp select{width:auto;min-height:40px}
+.yrk .kpi .v{font-size:clamp(22px,3vw,34px)}.dUp{color:var(--exp)}.dDn{color:var(--ok)}
+table.yt td,table.yt th{padding:8px 6px}table.yt tbody tr{cursor:pointer}table.yt tbody tr:hover{background:var(--soft)}table.yt tr.sel td{font-weight:700}
+.ybar{display:inline-block;height:6px;border-radius:3px;background:var(--exp);vertical-align:middle;margin-left:6px}
+#yrFig{position:relative}#yrSvg{width:100%;height:260px;display:block}
 .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 10px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-110%)}
 .big{font-size:clamp(28px,4vw,44px);font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .note{font-size:14px;color:var(--mute)}
@@ -237,7 +245,7 @@ nav.tabs svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1
   <div class="home">
     <div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Do zrobienia</h2><span class="small mute" id="tdqN"></span></div><div class="tdq" id="tdq"></div></div>
     <div><div class="hk" id="homeK"></div>
-      <div class="panel" style="margin-top:18px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Najbliższe 7 dni</h3><button class="link" id="daysAll">cały kalendarz</button></div><div class="days" id="days7"></div></div></div>
+      <div class="panel" style="margin-top:18px"><div class="row" style="justify-content:space-between"><h3 style="margin:0" id="days7H">Najbliższe 7 dni</h3><button class="link" id="daysAll">cały kalendarz</button></div><div class="days" id="days7"></div></div></div>
   </div>
   <div class="sec-h"><h2 id="sumH">Podsumowanie okresu</h2></div>
   <div class="toolbar">
@@ -450,7 +458,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
     <div class="panel">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Najbliższe płatności</h2><select id="upDays" style="width:auto" aria-label="Zakres"><option value="14">14 dni</option><option value="31">31 dni</option><option value="45" selected>45 dni</option><option value="92">3 miesiące</option></select></div>
       <div class="list2" id="upList" style="margin-top:8px"></div>
-      <div class="row small" style="margin-top:10px">
+      <div class="row small nolite" style="margin-top:10px">
         <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="taxOn" style="width:auto;min-height:0"> terminy firmowe (ZUS, PIT)</label>
         <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="vatOn" style="width:auto;min-height:0"> VAT (JPK_V7)</label>
       </div>
@@ -508,6 +516,19 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 
 <!-- KREDYT -->
 <section id="v-loan" class="hidden"><div id="loanBox"></div></section>
+<section id="v-yr" class="hidden">
+  <div class="toolbar yrbar">
+    <div class="yrpick"><button id="yrPrev" class="arr" aria-label="Poprzedni rok">‹</button><select id="yrSel" aria-label="Rok"></select><button id="yrNext" class="arr" aria-label="Następny rok">›</button></div>
+    <label class="yrcmp">Porównaj z <select id="yrCmp" aria-label="Porównaj z"></select></label>
+    <div class="seg" id="yrScope" role="group" aria-label="Zakres"><button data-s="all">Wszystko</button><button data-s="prywatne">Prywatne</button><button data-s="firma">Firma</button></div>
+    <div class="seg" id="yrMode" role="group" aria-label="Sposób liczenia"><button data-m="cash">Z moich kont</button><button data-m="share">Mój udział</button></div>
+  </div>
+  <div id="yrCustom" class="panel hidden" style="margin-bottom:16px"><div class="row" style="align-items:flex-end">
+    <div><label for="yA1">Okres A od</label><input id="yA1" type="date"></div><div><label for="yA2">do</label><input id="yA2" type="date"></div>
+    <div><label for="yB1">Okres B od</label><input id="yB1" type="date"></div><div><label for="yB2">do</label><input id="yB2" type="date"></div></div>
+    <div class="row" style="gap:14px;margin-top:8px" id="yrQuick"><button class="link" data-q="m">ten vs poprzedni miesiąc</button><button class="link" data-q="mm">miesiąc vs ten sam rok wcześniej</button><button class="link" data-q="q">kwartał vs kwartał rok wcześniej</button><button class="link" data-q="h">półrocze vs półrocze</button></div></div>
+  <div id="yrBox"></div>
+</section>
 
 <!-- IMPORT -->
 <style>
@@ -541,8 +562,10 @@ ol li{margin-bottom:6px}
       <ol class="small"><li>Zaloguj się do bankowości internetowej (w aplikacji mobilnej eksport CSV nie jest dostępny).</li><li>Historia → wybierz okres → <b>Pobierz → CSV</b>.</li><li>Zapisz plik w folderze <b>Wyciagi</b> na Dysku.</li></ol>
       <h3>Revolut</h3>
       <ol class="small"><li>W aplikacji: konto → <b>…</b> → Wyciąg → format <b>Excel/CSV</b>, wybierz zakres dat.</li><li>„Udostępnij” → <b>Finanse</b> (gdy aplikacja jest zainstalowana na telefonie z Androidem – plik zaimportuje się sam po odblokowaniu) albo → Dysk Google → folder <b>Wyciagi</b>.</li></ol>
-      <h3>Splitwise</h3>
-      <ol class="small"><li>W Splitwise (strona albo aplikacja) otwórz znajomego, z którym się rozliczasz.</li><li>Ustawienia (koło zębate) → <b>Eksportuj jako arkusz</b> – powstanie plik CSV.</li><li>Wczytaj go tutaj, udostępnij do Finanse albo wrzuć do folderu <b>Wyciagi</b>. Każdy nowy eksport zastępuje poprzedni.</li></ol>
+      <h3>mBank</h3>
+      <ol class="small"><li>W serwisie internetowym mBanku: <b>Historia</b> → wybierz rachunek i okres.</li><li>Na dole listy <b>Pobierz / Eksportuj</b> → format <b>CSV</b>.</li><li>Wczytaj plik tutaj.</li></ol>
+      <h3 class="nolite">Splitwise</h3>
+      <ol class="small nolite"><li>W Splitwise (strona albo aplikacja) otwórz znajomego, z którym się rozliczasz.</li><li>Ustawienia (koło zębate) → <b>Eksportuj jako arkusz</b> – powstanie plik CSV.</li><li>Wczytaj go tutaj, udostępnij do Finanse albo wrzuć do folderu <b>Wyciagi</b>. Każdy nowy eksport zastępuje poprzedni.</li></ol>
       <p class="small mute">Ten sam okres możesz wczytać kilka razy – duplikaty są pomijane.</p>
     </div>
   </div>
@@ -590,22 +613,31 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
       <label for="pShare">Twój domyślny udział we wspólnych wydatkach (%)</label><input id="pShare" type="number" min="0" max="100" step="5">
       <label for="pSince">Rozliczenie liczone od dnia</label><input id="pSince" type="date">
       <p class="small mute">Przelewy od niej i do niej trafiają do kategorii „Rozliczenia wspólne” i zmniejszają saldo. Starsze przelewy (sprzed daty) nie wpływają na rozliczenie.</p>
-      <button id="savePartner">Zapisz</button></div>
+      <button id="savePartner">Zapisz</button>
+      <h3 style="margin-top:20px">Finanse w parze</h3>
+      <label class="row" style="gap:8px;align-items:center;margin:0"><input type="checkbox" id="pairOn" style="width:auto;min-height:0"> Dodaję też jej wyciągi bankowe</label>
+      <p class="small mute">Na górze pojawi się przełącznik <b>Ja / jej imię / Razem</b>. Jej wyciągi importujesz tak jak swoje – aplikacja rozpozna je po koncie lub imieniu, a w razie wątpliwości zapyta. „Razem” pokazuje wspólny budżet: przelewy między wami się znoszą, a wydatki ze Splitwise nie liczą się podwójnie.</p>
+      <div id="pairBox"></div></div>
     <div class="panel" data-sp="para" id="swPanel"></div>
     <div class="panel wide" data-sp="para" id="proxyPanel"></div>
     <div class="panel wide" data-sp="kat"><h2>Reguły kategorii</h2><p class="small mute">Powstają, gdy zmieniasz kategorię i zostawiasz „zapamiętaj”. Sklep czy numer rachunku nie zawsze wystarczą – dodaj warunek: słowo w opisie i/lub zakres kwoty. Reguły z warunkami są sprawdzane najpierw. Kategorie nadane automatycznie są tylko propozycjami, dopóki ich nie zatwierdzisz.</p><div class="scroll cards" id="ruleTbl"></div>
       <div class="row" style="margin-top:12px"><button id="recat">Przelicz kategorie</button></div></div>
-    <div class="panel" data-sp="bez"><h2>Ty i firma</h2>
+    <div class="panel" data-sp="bez"><h2 id="tyH">Ty i firma</h2>
       <input id="ryc" type="hidden">
       <label for="owners">Twoje imię i nazwisko (rozpoznawanie przelewów własnych)</label><input id="owners" placeholder="np. Jan Kowalski">
       <button id="saveMisc" style="margin-top:10px">Zapisz</button></div>
+    <div class="panel" data-sp="bez"><h2>Mój dzień miesiąca</h2>
+      <p class="small mute" style="margin-top:0">Np. dzień wypłaty. „Najbliższe dni” na Starcie pokażą płatności do tego dnia zamiast 7 dni.</p>
+      <label for="cycDay">Dzień miesiąca (puste = wyłączone)</label><input id="cycDay" type="number" min="1" max="28" step="1" inputmode="numeric" placeholder="np. 10">
+      <label class="row" style="gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="cycPer" style="width:auto;min-height:0;margin-top:3px"> Licz też miesiąc od tego dnia (np. przy 10: „grudzień” to 10.12–9.01) – podsumowania, budżety i wykres 12 miesięcy</label>
+      <button id="saveCyc" style="margin-top:10px">Zapisz</button></div>
     
     <div class="panel" data-sp="konta"><h2>Kursy walut</h2><div id="rates" class="row"></div>
       <p class="small mute">Kurs EUR uzupełnia się sam z wymian walut w wyciągu z Revoluta. Możesz wpisać własny.</p></div>
     <div class="panel" data-sp="bez"><h2>Dysk Google</h2>
       <label for="setClient">Client ID</label><input id="setClient" spellcheck="false">
       <label for="setFolder">Folder główny</label><input id="setFolder">
-      <label for="setScope">Dostęp do Dysku</label><select id="setScope"><option value="file">Tylko pliki aplikacji (zalecane)</option><option value="wide">Cały Dysk – automatyczny import z folderu Wyciagi</option></select>
+      <label for="setScope" class="nolite">Dostęp do Dysku</label><select id="setScope" class="nolite"><option value="file">Tylko pliki aplikacji (zalecane)</option><option value="wide">Cały Dysk – automatyczny import z folderu Wyciagi</option></select>
       <p class="note">„Tylko pliki aplikacji”: aplikacja widzi wyłącznie swój zaszyfrowany plik i foldery, które sama utworzyła – nic więcej z Twojego Dysku. Wyciągi importujesz wtedy przyciskiem „+” lub przez „Udostępnij” na telefonie. Po zmianie zaloguj się ponownie; stare szerokie uprawnienie usuń na myaccount.google.com/permissions.</p>
       <label for="setAfter">Plik po imporcie (tylko przy dostępie do całego Dysku)</label><select id="setAfter"><option value="trash">przenieś do kosza Dysku (zalecane – wyciągi nie są szyfrowane)</option><option value="move">przenieś do „Zaimportowane”</option></select>
       <p class="small mute">Adres aplikacji (dla Google Cloud): <code id="originTxt2"></code></p>
@@ -646,22 +678,59 @@ const money = (v, cur) => new Intl.NumberFormat('pl-PL', { style: 'currency', cu
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const MONTHS = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
 const mLabel = m => MONTHS[+m.slice(5) - 1] + ' ' + m.slice(2, 4);
+// własny dzień miesiąca (np. wypłata): settings.cycle = { day, mode: 'until' – nadchodzące do tego dnia | 'period' – także miesiąc rozliczeniowy }
+const cyc = () => (db && db.settings && db.settings.cycle) || {};
+const cycDay = () => { const c = cyc(); return c.mode === 'period' && c.day > 1 ? +c.day : 1; };
+const pad2i = n => String(n).padStart(2, '0');
+function mRange(m) {
+  const d = cycDay(); if (d <= 1) return { from: m + '-01', to: monthEnd(m) };
+  const n = prevM(m, -1), x = new Date(+n.slice(0, 4), +n.slice(5) - 1, d - 1);
+  return { from: m + '-' + pad2i(d), to: isoD(x) };
+}
+function applyCycle() { DF.setCycle(cycDay()); }
+function curMonth() { applyCycle(); return DF.cycM(todayIso()); }
+// do kiedy pokazywać „najbliższe dni”: do najbliższego ustawionego dnia miesiąca (włącznie) albo 7 dni
+function upHorizon() {
+  const c = cyc(), t = new Date(todayIso() + 'T12:00');
+  if (!(c.day >= 1)) return { n: 7, label: 'Najbliższe 7 dni' };
+  let x = new Date(t.getFullYear(), t.getMonth(), +c.day, 12); if (x <= t) x = new Date(t.getFullYear(), t.getMonth() + 1, +c.day, 12);
+  const n = Math.round((x - t) / 864e5); return { n, label: `Do ${pad2i(x.getDate())}.${pad2i(x.getMonth() + 1)} (${n} ${n === 1 ? 'dzień' : 'dni'})` };
+}
 const prevM = (m, k = 1) => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 1 - k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 
 // ---------- konfiguracja (niezaszyfrowana, tylko na tym urządzeniu) ----------
-const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
-let conf = { clientId: '', folder: 'Finanse', after: 'trash', scope: 'file' };
+// LITE: uproszczona wersja „Budżet domowy” (folder budzet/) – bez firmy, Splitwise, majątku i trybu pary; własne miejsce w przeglądarce
+const LITE = false;
+const NS = LITE ? 'bd-' : '';
+if (LITE) document.body.classList.add('lite');
+const store = { get(k) { try { return localStorage.getItem(NS + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(NS + k, v); } catch (e) {} } };
+let conf = { clientId: '', folder: LITE ? 'Budzet' : 'Finanse', after: 'trash', scope: 'file' };
+// link z ?cid=… ustawia identyfikator klienta Google (nie jest tajny) – wygodne przy udostępnianiu aplikacji innej osobie
+try { const q = new URLSearchParams(location.search), cid = q.get('cid'); if (cid && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(cid)) { conf.clientId = cid; localStorage.setItem(NS + 'df-conf', JSON.stringify({ ...JSON.parse(localStorage.getItem(NS + 'df-conf') || '{}'), clientId: cid })); history.replaceState(null, '', location.pathname); } } catch (e) {}
 try { Object.assign(conf, JSON.parse(store.get('df-conf') || '{}')); } catch (e) {}
 const saveConf = () => store.set('df-conf', JSON.stringify(conf));
 
 // ---------- stan ----------
+// db – widok aktywnej osoby (Ja / partnerka / Razem); ROOT – pełna baza, która jest szyfrowana i zapisywana
+let ROOT = null, who = 'me';
+function adopt(root) { if (LITE && root && root.settings && !root.settings.taxDates) root.settings.taxDates = { on: false, vat: false };
+  ROOT = root; if (!DF.pairOn(ROOT)) who = 'me'; db = DF.personView(ROOT, who); const m0 = ui.month; ui.month = m0 === today() ? curMonth() : (applyCycle(), m0); return db; }
+function syncRoot() { if (ROOT && db && db !== ROOT) DF.syncView(ROOT, db); return ROOT || db; }
+function setWho(w) { syncRoot(); who = w; db = DF.personView(ROOT, who); if (who === 'all') ui.mode = 'cash'; render(); renderWho(); }
+const pLabel = () => ((ROOT && ROOT.people && ROOT.people.p) || {}).name || 'Partnerka';
+function renderWho() {
+  const on = ROOT && DF.pairOn(ROOT), el = $('#whoSeg');
+  el.classList.toggle('hidden', !on); if (!on) return;
+  el.innerHTML = [['me', 'Ja'], ['p', pLabel()], ['all', 'Razem']].map(([k, l]) => `<button data-w="${k}" aria-pressed="${k === who}">${esc(l)}</button>`).join('');
+  $$('#whoSeg button').forEach(b => b.onclick = () => setWho(b.dataset.w));
+}
 let db = null, key = null, salt = null, keyIt = 310000, pw = '', mode = 'local', keyCache = null;
 const b64 = u8 => btoa(String.fromCharCode(...u8));
 const setKey = (k, s, it) => { key = k; salt = s; keyIt = it || DF.KDF_OLD; keyCache = { key: k, salt: b64(s) }; };
 
 // ---------- zaufane urządzenie: klucz (nieeksportowalny) w IndexedDB tej przeglądarki ----------
 const Trust = {
-  open() { return new Promise((res, rej) => { const r = indexedDB.open('df-trust', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  open() { return new Promise((res, rej) => { const r = indexedDB.open(NS + 'df-trust', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   async get() { try { const d = await this.open(); return await new Promise(res => { const q = d.transaction('kv').objectStore('kv').get('trust'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; } },
   async put(v) { try { const d = await this.open(); await new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, 'trust'); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch (e) { return false; } },
   async clear() { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
@@ -766,14 +835,14 @@ async function flush() {
   if (saving) { again = true; return; }
   saving = true;
   try {
-    const blob = await DF.encrypt(db, key, salt, keyIt);
+    const blob = await DF.encrypt(syncRoot(), key, salt, keyIt);
     store.set('df-cache', blob);
     if (mode === 'drive' && !Drive.connected()) { syncState('Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); }
     else if (mode === 'drive') {
       await Drive.save(blob, async remote => {
         const r = await DF.decrypt(remote, pw, keyCache);
-        db = DF.merge(db, r.db); render();
-        return DF.encrypt(db, key, salt, keyIt);
+        adopt(DF.merge(syncRoot(), r.db)); render();
+        return DF.encrypt(ROOT, key, salt, keyIt);
       });
       syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
     } else syncState('Zapisano na tym urządzeniu');
@@ -794,14 +863,14 @@ $('#cfgSave').onclick = async () => {
 
 async function startWith(text, newDb) {
   if (text) {
-    const r = await DF.decrypt(text, pw); db = r.db; setKey(r.key, r.salt, r.it);
+    const r = await DF.decrypt(text, pw); adopt(r.db); setKey(r.key, r.salt, r.it);
     if (r.it < DF.KDF_IT) { const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); } // mocniejszy klucz przy najbliższym zapisie
   } else if (newDb) {
-    const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); db = DF.emptyDb();
+    const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); adopt(DF.emptyDb());
   }
   // ewentualne zmiany zrobione offline na tym urządzeniu
   const cached = store.get('df-cache');
-  if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); db = DF.merge(db, c.db); } catch (e) {} }
+  if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); adopt(DF.merge(syncRoot(), c.db)); } catch (e) {} }
   DF.migrate(db);
 }
 
@@ -842,7 +911,7 @@ const IDLE_MS = 10 * 60e3; let lastAct = Date.now(), idleT = null;
 async function idleLock() {
   if (!db || Date.now() - lastAct < IDLE_MS) return;
   clearInterval(idleT); try { clearTimeout(saveTimer); await flush(); } catch (e) {}
-  db = null; key = null; keyCache = null; pw = ''; $('#app').classList.add('hidden');
+  db = null; ROOT = null; who = 'me'; key = null; keyCache = null; pw = ''; $('#app').classList.add('hidden');
   location.reload();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') idleLock(); });
@@ -865,7 +934,7 @@ async function autoUnlock() {
   if (rec.exp < Date.now() || !cached) { await Trust.clear(); return; }
   try {
     const r = await DF.decrypt(cached, '', { key: rec.key, salt: rec.salt });
-    db = r.db; DF.migrate(db); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
+    DF.migrate(r.db); adopt(r.db); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
     if (mode === 'drive') { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); }
@@ -881,7 +950,7 @@ async function connectDrive() {
       let r;
       try { r = await DF.decrypt(remote, pw, keyCache); }
       catch (e) { await Trust.clear(); toast('Hasło zostało zmienione na innym urządzeniu – zaloguj się ponownie'); setTimeout(() => location.reload(), 2500); return; }
-      db = DF.merge(db, r.db);
+      adopt(DF.merge(syncRoot(), r.db));
     }
     $('#reauth').classList.add('hidden'); render(); await flush(); scanDrive(true);
   } catch (e) { syncState(e.message, true); $('#reauth').classList.remove('hidden'); }
@@ -896,11 +965,33 @@ $('#reauth').onclick = connectDrive;
 $('#lockBtn').onclick = async () => { await Trust.clear(); location.reload(); };
 
 // ================= IMPORT =================
+// czyj to wyciąg? znane konto → jego właściciel; imię z wyciągu → osoba; inaczej pytam
+function askPerson(name, p) {
+  return new Promise(res => dialog('Czyj to wyciąg?', `<p><b>${esc(name)}</b><br><span class="small mute">${esc(p.bank === 'mbank' ? 'mBank' : p.bank === 'erste' ? 'Erste' : 'Revolut')}${p.owner ? ' · ' + esc(p.owner) : ''}</span></p>`,
+    [{ label: 'Mój', primary: true, onClick: () => res('me') }, { label: pLabel(), onClick: () => res('p') }, { label: 'Pomiń plik', onClick: () => res(null) }]));
+}
 async function importBuffer(buf, name) {
   const text = DF.decode(buf);
-  try { return DF.importParsed(db, DF.parseFile(text, name), name); }
+  try {
+    const p = DF.parseFile(text, name);
+    if (!DF.pairOn(ROOT)) return DF.importParsed(db, p, name);
+    syncRoot();
+    const nm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
+    const known = p.accounts.map(a => ROOT.accounts[a.id] || ROOT.accounts[a.id + '~p']).find(Boolean);
+    const P = ROOT.people.p, pTok = nm(P.name + ' ' + ((ROOT.settings.partner || {}).name || '')).split(/\s+/).filter(w => w.length > 2), oTok = nm(p.owner);
+    let target = known ? (ROOT.accounts[p.accounts[0].id + '~p'] ? 'p' : known.person === 'p' ? 'p' : 'me')
+      : (oTok && (ROOT.settings.owners || []).some(o => nm(o).split(/\s+/).filter(w => w.length > 2).every(w => oTok.includes(w)))) ? 'me'
+      : (oTok && pTok.length && pTok.filter(w => oTok.includes(w)).length >= 1) ? 'p' : await askPerson(name, p);
+    if (!target) throw new Error('Pominięto plik ' + name);
+    if (target === 'p') DF.tagParsedForP(p, ROOT);
+    const v = target === who ? db : DF.personView(ROOT, target);
+    const r = DF.importParsed(v, p, name);
+    if (v !== db) { DF.syncView(ROOT, v); db = DF.personView(ROOT, who); }
+    return { ...r, person: target };
+  }
   catch (e) {
     if (!e.splitwise) throw e;
+    if (DF.pairOn(ROOT) && who !== 'me') { syncRoot(); who = 'me'; db = DF.personView(ROOT, 'me'); renderWho(); toast('Splitwise rozliczam w widoku „Ja” – przełączyłem widok'); }
     const P = db.settings.partner || {}, s = db.settings.sw || {};
     const p = DF.parseSplitwise(text, { name, partner: ((P.name || '') + ' ' + (P.label || '')).split(/\s+/), swap: !!s.swap });
     return { sw: true, ...DF.swImportCsv(db, p, name), me: p.me, friend: p.friend };
@@ -912,7 +1003,7 @@ function showResults(res) {
   try { swRecompute(); } catch (e) {}
   $('#impResult').innerHTML = res.map(r => `<div class="panel small" style="margin-bottom:8px">${r.error ? '<b style="color:var(--accent)">Błąd:</b> ' + esc(r.error) :
     r.sw ? `<b>${esc(r.file)}</b> – eksport ze Splitwise (${esc(r.me)} ↔ ${esc(r.friend)}): <b>${r.n}</b> pozycji z okresu ${fmtD(r.from)} – ${fmtD(r.to)}. Łączę z wyciągami od ${fmtD((db.settings.sw || {}).since)}.` :
-    `<b>${esc(r.file)}</b> – ${esc(r.bank === 'erste' ? 'Erste' : 'Revolut')} (${esc(r.acc)}): <b>${r.added}</b> nowych, ${r.dup} już było`}</div>`).join('');
+    `<b>${esc(r.file)}</b> – ${esc(r.bank === 'erste' ? 'Erste' : r.bank === 'mbank' ? 'mBank' : 'Revolut')} (${esc(r.acc)})${r.person ? ' · ' + esc(r.person === 'p' ? pLabel() : 'Twój') : ''}: <b>${r.added}</b> nowych, ${r.dup} już było`}</div>`).join('');
 }
 async function scanDrive(silent) {
   if (mode !== 'drive' || !Drive.connected()) return;
@@ -942,7 +1033,7 @@ $('#file').onchange = e => importFiles([...e.target.files]);
 async function takeShared() {
   if (!('caches' in window)) return;
   let c, keys;
-  try { c = await caches.open('df-share'); keys = await c.keys(); } catch (e) { return; }
+  try { c = await caches.open(NS + 'df-share'); keys = await c.keys(); } catch (e) { return; }
   if (location.search.includes('share=')) history.replaceState(null, '', location.pathname);
   if (!keys.length) return;
   const files = [], info = [];
@@ -969,8 +1060,13 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); importFile
 
 // ================= WIDOKI =================
 // Nawigacja: 5 sekcji (+ ustawienia pod zębatką), w każdej podwidoki
-const GROUPS = {
+const GROUPS = LITE ? {
   home: [['dash', 'Start']],
+  txg: [['tx', 'Wszystkie'], ['rev', 'Do przejrzenia'], ['imp', 'Import']],
+  plan: [['fc', 'Prognoza i budżety'], ['fix', 'Płatności i media']],
+  set: [['set:kat', 'Kategorie i reguły'], ['set:konta', 'Konta'], ['set:bez', 'Konto i bezpieczeństwo']]
+} : {
+  home: [['dash', 'Start'], ['yr', 'Rok i porównania']],
   txg: [['tx', 'Wszystkie'], ['rev', 'Do przejrzenia'], ['sh', 'Wspólne'], ['imp', 'Import']],
   plan: [['fc', 'Prognoza i budżety'], ['fix', 'Płatności i media']],
   ws: [['sav', 'Konta i oszczędności'], ['loan', 'Kredyt']],
@@ -979,9 +1075,9 @@ const GROUPS = {
 };
 const SUB2G = {}; for (const g in GROUPS) for (const [v] of GROUPS[g]) SUB2G[v] = g;
 SUB2G.set = 'set';
-const SECS = ['dash', 'tx', 'fc', 'sh', 'fix', 'firm', 'sav', 'loan', 'imp', 'set'];
+const SECS = ['dash', 'yr', 'tx', 'fc', 'sh', 'fix', 'firm', 'sav', 'loan', 'imp', 'set'];
 ui.lastSub = {}; ui.setPage = 'kat';
-function show(v) {
+function show(v, fromHistory) {
   if (GROUPS[v]) v = ui.lastSub[v] || GROUPS[v][0][0];
   if (v === 'set') v = 'set:' + (ui.setPage || 'kat');
   let sec = v;
@@ -993,8 +1089,32 @@ function show(v) {
   $('#gearBtn').setAttribute('aria-current', g === 'set' ? 'page' : 'false');
   for (const s of SECS) $('#v-' + s).classList.toggle('hidden', s !== sec);
   renderSubnav();
-  render(); window.scrollTo(0, 0);
+  render(); window.scrollTo(0, fromHistory && navScroll[v] ? navScroll[v] : 0);
+  if (!fromHistory) navPush(v);
 }
+// ---------- przycisk „wstecz” telefonu / przeglądarki ----------
+// każdy widok i otwarte okno dialogowe to wpis w historii; „wstecz” zamyka okno albo wraca do poprzedniego widoku
+const navScroll = {};
+let dlgHist = false, skipPop = 0, pushAfterPop = false;
+function navPush(v) {
+  const st = history.state || {};
+  if (st.df && st.v === v && !st.dlg) return;
+  if (st.df && st.v) navScroll[st.v] = window.scrollY;
+  if (!st.df) history.replaceState({ df: 1, v }, '');
+  else history.pushState({ df: 1, v }, '');
+}
+function dlgPush() {
+  if (dlgHist) return;
+  dlgHist = true;
+  if (skipPop) { pushAfterPop = true; return; }
+  history.pushState({ ...(history.state || {}), df: 1, dlg: 1 }, '');
+}
+window.addEventListener('popstate', e => {
+  if (skipPop) { skipPop--; if (pushAfterPop) { pushAfterPop = false; history.pushState({ ...(history.state || {}), df: 1, dlg: 1 }, ''); } return; }
+  if (dlgHist) { dlgHist = false; $('#dlg').classList.add('hidden'); return; }
+  const st = e.state;
+  if (st && st.df && st.v && !$('#app').classList.contains('hidden')) show(st.v, true);
+});
 function curSub() { const g = ui.group || 'home'; if (g === 'txg' && ui.view === 'tx') return ui.todo ? 'rev' : 'tx'; if (g === 'set') return 'set:' + ui.setPage; return ui.lastSub[g]; }
 function renderSubnav() {
   const g = ui.group || 'home', items = GROUPS[g] || [], el = $('#subnav');
@@ -1027,10 +1147,11 @@ const monthEnd = m => isoD(new Date(+m.slice(0, 4), +m.slice(5), 0));
 const fmtD = d => d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4);
 function per() {
   if (ui.per === 'custom' && ui.from && ui.to && ui.from <= ui.to) return { from: ui.from, to: ui.to, label: fmtD(ui.from) + ' – ' + fmtD(ui.to), month: false };
-  return { from: ui.month + '-01', to: monthEnd(ui.month), label: mLabel(ui.month), month: true };
+  const r = mRange(ui.month);
+  return { ...r, label: mLabel(ui.month) + (cycDay() > 1 ? ` (${fmtD(r.from).slice(0, 5)}–${fmtD(r.to).slice(0, 5)})` : ''), month: true };
 }
 function prevPer(p) {
-  if (p.month) { const m = prevM(ui.month); return { from: m + '-01', to: monthEnd(m), label: mLabel(m) }; }
+  if (p.month) { const m = prevM(ui.month); return { ...mRange(m), label: mLabel(m) }; }
   const days = Math.round((new Date(p.to + 'T12:00') - new Date(p.from + 'T12:00')) / 864e5) + 1;
   const t = new Date(p.from + 'T12:00'); t.setDate(t.getDate() - 1); const f = new Date(t); f.setDate(f.getDate() - days + 1);
   return { from: isoD(f), to: isoD(t), label: 'poprzedni okres' };
@@ -1064,8 +1185,9 @@ const XF_TYPES = new Proxy({ unknown: 'do sprawdzenia' }, { get: (o, k) => k ===
 function render() {
   if (!db) return;
   syncPer();
-  renderSubnav(); renderBadge();
-  if (ui.view === 'dash') { renderHome(); renderDash(); } else if (ui.view === 'tx') renderTx(); else if (ui.view === 'fc') renderFc(); else if (ui.view === 'sh') renderShared(); else if (ui.view === 'fix') renderFix(); else if (ui.view === 'firm') renderFirmTab(); else if (ui.view === 'sav') { renderAccs(); renderFlows(); renderSav(); } else if (ui.view === 'loan') renderLoan(); else if (ui.view === 'imp') renderImp(); else renderSet();
+  renderSubnav(); renderBadge(); renderWho();
+  $('header.top .per').classList.toggle('hidden', ui.view === 'yr');
+  if (ui.view === 'dash') { renderHome(); renderDash(); } else if (ui.view === 'tx') renderTx(); else if (ui.view === 'fc') renderFc(); else if (ui.view === 'sh') renderShared(); else if (ui.view === 'fix') renderFix(); else if (ui.view === 'firm') renderFirmTab(); else if (ui.view === 'sav') { renderAccs(); renderFlows(); renderSav(); } else if (ui.view === 'loan') renderLoan(); else if (ui.view === 'yr') renderYear(); else if (ui.view === 'imp') renderImp(); else renderSet();
 }
 
 // ---------- okno dialogowe ----------
@@ -1078,11 +1200,11 @@ function dialog(title, body, buttons, onMount) {
     el.onclick = async () => { try { if (b.onClick && (await b.onClick()) === false) return; closeDlg(); } catch (e) { toast(e.message); } };
     box.appendChild(el);
   }
-  $('#dlg').classList.remove('hidden');
+  $('#dlg').classList.remove('hidden'); dlgPush();
   if (onMount) onMount($('#dlgB'));
   const f = $('#dlgB').querySelector('input:not([type=checkbox]),select'); if (f) f.focus();
 }
-function closeDlg() { $('#dlg').classList.add('hidden'); }
+function closeDlg() { $('#dlg').classList.add('hidden'); if (dlgHist) { dlgHist = false; if (pushAfterPop) pushAfterPop = false; else { skipPop++; history.back(); } } }
 $('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') closeDlg(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDlg(); });
 
@@ -1097,10 +1219,10 @@ function bars(entries, total, cls, avgFn, onClickAttr) {
   }).join('');
 }
 function renderDash() {
-  $('#modeSeg').classList.toggle('hidden', !allTx().some(t => t.split != null || t.payer === 'partner'));
+  $('#modeSeg').classList.toggle('hidden', who === 'all' || !allTx().some(t => t.split != null || t.payer === 'partner'));
   const mode = ui.mode, all = allTx().filter(inScope), p = per(), pp = prevPer(p);
   const S = q => DF.summary(db, all.filter(inP(q)), mode, ui.scope);
-  const mPer = m => ({ from: m + '-01', to: monthEnd(m) });
+  const mPer = m => mRange(m);
   const cur = S(p), prev = S(pp);
   const d = (a, b) => { if (!b) return 'brak danych z poprzedniego okresu'; const x = (a - b) / Math.abs(b) * 100; return (x >= 0 ? '▲ ' : '▼ ') + Math.abs(x).toFixed(0) + '% vs ' + pp.label; };
   $('#kpis').innerHTML = [
@@ -1130,7 +1252,7 @@ function renderDash() {
   $('#incBars').innerHTML = incs.length ? bars(incs, cur.inc, 'inc', avg('incCats'), 'data-cat') : '<p class="mute">Brak wpływów w tym okresie.</p>';
   $$('#v-dash .bar').forEach(b => b.onclick = () => { $('#fAll').checked = false; ui.todo = false; if (b.dataset.cat === DF.DRAW) { ui.cats = new Set(); $('#fType').value = 'xfer'; } else { ui.cats = new Set([b.dataset.cat]); $('#fType').value = ''; } show('tx'); });
   // trend: 12 miesięcy kończących się na końcu okresu
-  const endM = p.to.slice(0, 7), ms = []; for (let k = 11; k >= 0; k--) ms.push(prevM(endM, k));
+  const endM = p.month ? ui.month : DF.cycM(p.to), ms = []; for (let k = 11; k >= 0; k--) ms.push(prevM(endM, k));
   const ser = ms.map(m => { const s = S(mPer(m)); return { m, inc: Math.max(0, s.inc), exp: Math.max(0, s.exp) }; });
   drawTrend.ser = ser; drawTrend();
   $('#trendTable').innerHTML = `<table><thead><tr><th>Miesiąc</th><th class="num">Wpływy</th><th class="num">Wydatki</th></tr></thead><tbody>${ser.map(s => `<tr><td>${mLabel(s.m)}</td><td class="num">${zl0.format(s.inc)}</td><td class="num">${zl0.format(s.exp)}</td></tr>`).join('')}</tbody></table>`;
@@ -1673,6 +1795,8 @@ function splitText(t) {
   return 'Twoje ' + pct(sp) + ' · ' + L + ' ' + pct(1 - sp);
 }
 function renderShared() {
+  for (const el of $$('#v-sh > .panel')) el.classList.toggle('hidden', who !== 'me' && el.id !== 'shBal');
+  if (who !== 'me') { $('#shBal').innerHTML = `<h2>Rozliczenia w parze</h2><p>Kto komu ile oddaje (Splitwise i przelewy) liczę w widoku <b>Ja</b>. W widoku „Razem” przelewy między wami się znoszą.</p><button id="shToMe" class="primary">Przełącz na „Ja”</button>`; $('#shToMe').onclick = () => setWho('me'); return; }
   const p = db.settings.partner || {}, L = partnerLabel();
   if (!p.name && !(p.ibans || []).length) {
     $('#shBal').innerHTML = `<h2>Rozliczenia w parze</h2><p>Najpierw podaj dane narzeczonej: imię i nazwisko oraz numer jej rachunku. Dzięki temu jej przelewy do Ciebie (i Twoje do niej) rozpoznam jako rozliczenia.</p><button class="primary" id="shSetup">Przejdź do ustawień</button>`;
@@ -2073,7 +2197,7 @@ function renderSav() {
   }).join('');
   $$('#savCards .scard').forEach(el => { const b = el.querySelector('.pt'); if (b) b.onclick = () => pointDialog(db.own[el.dataset.id]); });
   // suma w 12 miesiącach
-  const endM = p.to.slice(0, 7), ms = []; for (let k = 11; k >= 0; k--) ms.push(prevM(endM, k));
+  const endM = p.month ? ui.month : DF.cycM(p.to), ms = []; for (let k = 11; k >= 0; k--) ms.push(prevM(endM, k));
   const tser = ms.map(m => ({ m, v: has.reduce((s, r) => s + (r.fn(monthEnd(m)) || 0), 0) })), mx = Math.max(1, ...tser.map(x => x.v));
   $('#savTrend').innerHTML = tser.map(x => `<div class="bar inc" style="cursor:default"><span>${mLabel(x.m)}</span><span class="num"><b>${zl0.format(x.v)}</b></span><span class="track"><span class="fill" style="width:${(x.v / mx * 100).toFixed(1)}%"></span></span></div>`).join('');
 }
@@ -2158,7 +2282,7 @@ function renderSet() {
     <td><input value="${esc(o.name)}" aria-label="Nazwa konta"></td>
     <td><select aria-label="Typ konta">${TYPE_OPTS(o.type)}</select></td>
     <td class="small mute">${o.accId ? 'wyciąg' : 'numer rachunku'}${(o.ibans || []).length ? ' · ' + o.ibans.map(i => '…' + esc(i.slice(-4))).join(', ') : ''}</td>
-    <td class="num"><button class="link" data-show title="Pokaż przelewy i transakcje tego konta">${xfCount[o.id] || 0}${o.accId ? ' · ' + (accCount[o.accId] || 0) + ' wszystkich' : ''}</button></td><td>${o.accId ? '' : '<button class="link" data-del>usuń</button>'}</td></tr>`).join('')}</tbody></table>`;
+    <td class="num"><button class="link" data-show title="Pokaż przelewy i transakcje tego konta">${xfCount[o.id] || 0}${o.accId ? ' · ' + (accCount[o.accId] || 0) + ' wszystkich' : ''}</button></td><td style="white-space:nowrap">${o.closed ? `<span class="small mute">nieaktualne od ${esc(fmtD(o.closed))}</span> <button class="link" data-open>przywróć</button>` : '<button class="link" data-close title="Saldo od wybranego dnia zawsze 0 zł">nieaktualne…</button>'}${o.accId ? '' : ' <button class="link" data-del>usuń</button>'}</td></tr>`).join('')}</tbody></table>`;
   $$('#ownTbl tr[data-id]').forEach(tr => {
     const o = db.own[tr.dataset.id];
     tr.querySelector('input').onchange = e => { o.name = e.target.value.trim() || o.name; o.upd = Date.now(); if (o.accId && db.accounts[o.accId]) { db.accounts[o.accId].name = o.name; db.accounts[o.accId].upd = Date.now(); } DF.recategorize(db); persist(); };
@@ -2168,6 +2292,8 @@ function renderSet() {
       const n = DF.recategorize(db); persist(); renderSet(); toast(`Zmieniono typ${n ? ', przeliczono ' + n + ' transakcji' : ''}`);
     };
     tr.querySelector('[data-show]').onclick = () => ownTxDialog(o);
+    const cl = tr.querySelector('[data-close]'); if (cl) cl.onclick = () => closeOwnDialog(o);
+    const op = tr.querySelector('[data-open]'); if (op) op.onclick = () => { delete o.closed; o.upd = Date.now(); persist(); renderSet(); toast('Konto znów aktualne'); };
     const del = tr.querySelector('[data-del]');
     if (del) del.onclick = () => { o.deleted = true; o.upd = Date.now(); const n = DF.recategorize(db); persist(); renderSet(); toast(`Usunięto${n ? ', przeliczono ' + n + ' transakcji' : ''}`); };
   });
@@ -2190,6 +2316,14 @@ function renderSet() {
   });
   // partnerka
   const p = db.settings.partner;
+  { const c = cyc(); $('#cycDay').value = c.day || ''; $('#cycPer').checked = c.mode === 'period'; }
+  $('#pairOn').checked = DF.pairOn(ROOT);
+  $('#pairOn').onchange = e => { syncRoot(); ROOT.people = ROOT.people || {}; ROOT.people.p = ROOT.people.p || { name: (ROOT.settings.partner || {}).label || ((ROOT.settings.partner || {}).name || '').split(' ')[0] || 'Partnerka', owners: [] };
+    ROOT.people.p.on = e.target.checked; ROOT.people.upd = Date.now(); if (!e.target.checked && who !== 'me') { who = 'me'; } adopt(ROOT); persist(); renderWho(); renderSet();
+    toast(e.target.checked ? 'Włączono – importuj jej wyciągi jak swoje' : 'Wyłączono (jej dane zostają zapisane)'); };
+  $('#pairBox').innerHTML = DF.pairOn(ROOT) ? `<label for="pairNm">Jej imię w przełączniku</label><input id="pairNm" value="${esc(pLabel())}">` + (who !== 'me' ? '<p class="small" style="color:var(--accent)">Ustawienia partnerki i Splitwise zmieniasz w widoku „Ja”.</p>' : '') : '';
+  if ($('#pairNm')) $('#pairNm').onchange = e => { ROOT.people.p.name = e.target.value.trim() || 'Partnerka'; ROOT.people.upd = Date.now(); persist(); renderWho(); };
+  for (const id of ['#pName', '#pLabel', '#pIb', '#pShare', '#pSince', '#savePartner']) $(id).disabled = who !== 'me';
   $('#pName').value = p.name || ''; $('#pLabel').value = p.label || ''; $('#pIb').value = (p.ibans || []).join('\n'); $('#pShare').value = p.share ?? 50; $('#pSince').value = p.since || '';
   // reguły
   const rules = db.rules.filter(r => !r.deleted);
@@ -2249,8 +2383,8 @@ function homeTodo() {
   if (li && dayDiffUi(asOf, li) > 7) out.push({ p: 3, dot: 'in', t: 'Dawno nie było nowych wyciągów', s: `ostatnia transakcja z banku: ${fmtD(li)}`, b: 'Import', go: () => show('imp') });
   if (!li) out.push({ p: 1, dot: 'hi', t: 'Wczytaj pierwszy wyciąg', s: 'CSV z Erste albo Revoluta', b: 'Import', go: () => show('imp') });
   const P = db.settings.partner || {};
-  if ((P.name || (P.ibans || []).length) && !swOn() && !(db.settings.hint || {}).sw) out.push({ p: 5, dot: '', t: 'Połącz Splitwise', s: 'wspólne wydatki i saldo z ' + L + ' pobiorą się same', b: 'Połącz', go: () => show('set:para'), x: 'sw' });
-  const loanFx = loanGuess();
+  if (!LITE && (P.name || (P.ibans || []).length) && !swOn() && !(db.settings.hint || {}).sw) out.push({ p: 5, dot: '', t: 'Połącz Splitwise', s: 'wspólne wydatki i saldo z ' + L + ' pobiorą się same', b: 'Połącz', go: () => show('set:para'), x: 'sw' });
+  const loanFx = LITE ? null : loanGuess();
   if (loanFx && !Object.values(db.loans || {}).some(l => !l.deleted) && !(db.settings.hint || {}).loan) out.push({ p: 5, dot: '', t: 'Ustaw moduł Kredyt', s: `wykryta rata ${zl2.format(loanFx.amount)} – policzę saldo i oszczędność z nadpłat`, b: 'Ustaw', go: () => show('loan'), x: 'loan' });
   return out.sort((a, b) => a.p - b.p);
 }
@@ -2281,7 +2415,7 @@ function renderHome() {
   if ($('#hkSh')) $('#hkSh').onclick = () => show('sh');
   if ($('#hkFc')) $('#hkFc').onclick = () => show('fc');
   if ($('#hkFw')) $('#hkFw').onclick = () => show('firmg');
-  const d7 = DF.upcoming(db, asOf, 7);
+  const hz = upHorizon(), d7 = DF.upcoming(db, asOf, hz.n); $('#days7H').textContent = hz.label;
   $('#days7').innerHTML = d7.length ? d7.map(u => `<div><span>${ddmm(u.date)}<small>${DOW[new Date(u.date + 'T12:00').getDay()]}${u.date === asOf ? ' · dziś' : ''}</small></span><span>${esc(u.name)}<small>${u.scope === 'firma' ? 'firma' : esc(u.cat || '')}${u.src === 'est' ? ' · szacunek' : ''}${u.overdue ? ' · po terminie' : ''}</small></span><span class="num">${u.amount ? (u.kind === 'inc' ? '+' : '') + zl2.format(u.amount) : ''}</span></div>`).join('') : '<p class="mute small" style="margin:6px 0 0">Nic do zapłaty w najbliższym tygodniu.</p>';
   $('#daysAll').onclick = () => show('fix');
   $('#sumH').textContent = 'Podsumowanie – ' + per().label;
@@ -2331,7 +2465,7 @@ async function swSync(manual) {
     if (manual) toast(swErr(e), 7000);
   } finally { ui.swBusy = false; render(); }
 }
-function swRecompute() { if (swOn() && db.sw && db.sw.items) ui.swRes = DF.swApply(db); }
+function swRecompute() { if (who === 'me' && swOn() && db.sw && db.sw.items) ui.swRes = DF.swApply(db); }
 function maybeSwSync() { const s = db.settings.sw || {}, f = (db.sw || {}).fetched || 0; swRecompute(); if (s.key && s.friendId && navigator.onLine && Date.now() - f > 3600e3) swSync(false); }
 function renderSw() {
   const el = $('#swPanel'); if (!el) return;
@@ -2535,11 +2669,19 @@ async function swSend(t) {
 }
 
 // ================= MAJĄTEK: salda kont i kredyt =================
+function closeOwnDialog(o) {
+  const last = o.accId ? allTx().filter(t => !t.deleted && t.acc === o.accId).map(t => t.date).sort().pop() : null;
+  const next = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + 1); return isoD(x); };
+  const def = last && last < todayIso() ? next(last) : todayIso();
+  dialog('Konto nieaktualne – ' + o.name, `<p>Od wybranego dnia stan konta będzie zawsze <b>0 zł</b>: nie wliczy się do sald, majątku ani „Możesz bezpiecznie wypłacić”. Historia i transakcje sprzed tej daty zostają bez zmian.</p>
+    <label for="clD">Nieaktualne od</label><input id="clD" type="date" value="${esc(def)}">${last ? `<p class="small mute">Ostatnia transakcja: ${esc(fmtD(last))}.</p>` : ''}`,
+    [{ label: 'Oznacz jako nieaktualne', primary: true, onClick: () => { const d = $('#clD').value; if (!d) { toast('Podaj datę'); return false; } o.closed = d; o.upd = Date.now(); persist(); render(); toast('Oznaczono jako nieaktualne'); } }, { label: 'Anuluj' }]);
+}
 function renderAccs() {
   const asOf = todayIso(), bs = DF.accBalances(db, asOf);
   const fmtC = (v, c) => c === 'PLN' ? zl2.format(v) : new Intl.NumberFormat('pl-PL', { style: 'currency', currency: c }).format(v);
-  const rows = bs.sort((a, b) => (a.o.type || '').localeCompare(b.o.type || '') || (b.pl ?? 0) - (a.pl ?? 0)).map(x =>
-    `<div><span>${esc(x.o.name)}<small>${esc(DF.typeName(db, x.o.type))}${x.o.accId ? '' : ' · ostatni wpisany stan + przelewy'}${x.cur !== 'PLN' ? (x.rate ? ` · ≈ ${zl2.format(x.pl)} (kurs ${x.rate.toFixed(4).replace('.', ',')})` : ' · brak kursu – nie liczę do sumy') : ''}</small></span><span class="num">${fmtC(x.bal, x.cur)}</span></div>`);
+  const rows = bs.sort((a, b) => !!a.o.closed - !!b.o.closed || (a.o.type || '').localeCompare(b.o.type || '') || (b.pl ?? 0) - (a.pl ?? 0)).map(x =>
+    `<div${x.o.closed ? ' class="mute"' : ''}><span>${esc(x.o.name)}<small>${x.o.closed ? 'nieaktualne od ' + esc(fmtD(x.o.closed)) + ' · ' : ''}${esc(DF.typeName(db, x.o.type))}${x.o.accId ? '' : ' · ostatni wpisany stan + przelewy'}${x.cur !== 'PLN' ? (x.rate ? ` · ≈ ${zl2.format(x.pl)} (kurs ${x.rate.toFixed(4).replace('.', ',')})` : ' · brak kursu – nie liczę do sumy') : ''}</small></span><span class="num">${fmtC(x.bal, x.cur)}</span></div>`);
   const inc = bs.filter(x => x.o.type !== 'goal' && x.pl != null), sum = inc.reduce((a, x) => a + x.pl, 0), noRate = bs.some(x => x.o.type !== 'goal' && x.pl == null);
   $('#accList').innerHTML = rows.length ? rows.join('') + `<div class="tot"><span>Razem w złotych${noRate ? '<small>bez kont, dla których nie znam kursu</small>' : ''}</span><span class="num">${zl2.format(sum)}</span></div>` : '<p class="mute">Brak sald. Saldo pokazuję dla kont z wyciągiem (Erste, Revolut) i kont, dla których wpiszesz stan w Ustawieniach → Konta.</p>';
   $('#accEdit').onclick = () => show('set:konta');
@@ -2548,6 +2690,160 @@ function loanGuess() {
   const sc = f => (/kredyt/i.test(f.name) ? 4 : 0) + (/kredyt/i.test(f.cat || '') ? 2 : 0) + (/\brata\b|hipote/i.test(f.name) ? 1 : 0) - (/ubezp/i.test(f.name) ? 3 : 0);
   return DF.fixedList(db).filter(f => f.kind === 'exp' && sc(f) > 0).sort((a, b) => sc(b) - sc(a) || b.amount - a.amount)[0] || null;
 }
+// ================= ROK I PORÓWNANIA =================
+const yrDL = r => { const y1 = r.from.slice(0, 4), y2 = r.to.slice(0, 4);
+  if (r.from.slice(5) === '01-01' && r.to.slice(5) === '12-31' && y1 === y2) return y1;
+  const d = x => +x.slice(8) + '.' + x.slice(5, 7);
+  return y1 === y2 ? d(r.from) + '–' + d(r.to) + '.' + y1 : fmtD(r.from) + '–' + fmtD(r.to); };
+const yrMonths = r => { const out = []; for (let m = r.from.slice(0, 7); m <= r.to.slice(0, 7) && out.length < 120; m = DF.addM(m, 1)) out.push(m); return out; };
+function yrPeriods(dF, dT) {
+  const t0 = todayIso();
+  if (ui.cmp === 'custom') {
+    const A = { from: ui.pa.from, to: ui.pa.to }, B = { from: ui.pb.from, to: ui.pb.to };
+    return { A, B, partial: false };
+  }
+  const Y = +ui.yr, endY = Y + '-12-31', A = { from: Y + '-01-01', to: endY < t0 ? endY : t0 };
+  const C = ui.cmp === 'prev' || !ui.cmp ? Y - 1 : +ui.cmp, B = { from: C + '-01-01', to: C + A.to.slice(4) };
+  return { A, B, partial: A.to < endY };
+}
+function renderYear() {
+  const all = allTx().filter(inScope), mode = ui.mode, box = $('#yrBox');
+  for (const b of $$('#yrScope button')) b.setAttribute('aria-pressed', b.dataset.s === ui.scope);
+  for (const b of $$('#yrMode button')) b.setAttribute('aria-pressed', b.dataset.m === mode);
+  $('#yrMode').classList.toggle('hidden', who === 'all' || !allTx().some(t => t.split != null || t.payer === 'partner'));
+  const ds = all.filter(t => !t.deleted).map(t => t.date).sort();
+  if (!ds.length) { box.innerHTML = '<p class="mute">Brak transakcji. Zacznij od zakładki Import.</p>'; return; }
+  const dF = ds[0], t0 = todayIso(), dT = ds[ds.length - 1] > t0 ? ds[ds.length - 1] : t0, y0 = +dF.slice(0, 4), y1 = +t0.slice(0, 4);
+  if (!ui.yr || +ui.yr < y0 || +ui.yr > y1) ui.yr = String(y1);
+  if (!ui.pa) { const m = t0.slice(0, 7), pm = prevM(m, 1); ui.pa = { from: m + '-01', to: t0 }; ui.pb = { from: pm + '-01', to: monthEnd(pm) }; }
+  const years = []; for (let y = y1; y >= y0; y--) years.push(String(y));
+  $('#yrSel').innerHTML = years.map(y => `<option${y === ui.yr ? ' selected' : ''}>${y}</option>`).join('');
+  const cmpOpts = [['prev', 'poprzednim rokiem'], ...years.filter(y => y !== ui.yr && y !== String(+ui.yr - 1)).map(y => [y, 'rokiem ' + y]), ['custom', 'dowolne okresy…']];
+  $('#yrCmp').innerHTML = cmpOpts.map(([v, l]) => `<option value="${v}"${v === (ui.cmp || 'prev') ? ' selected' : ''}>${l}</option>`).join('');
+  const custom = ui.cmp === 'custom';
+  $('#yrCustom').classList.toggle('hidden', !custom);
+  for (const id of ['#yrPrev', '#yrSel', '#yrNext']) $(id).disabled = custom;
+  $('#yrPrev').disabled = custom || +ui.yr <= y0; $('#yrNext').disabled = custom || +ui.yr >= y1;
+  if (custom) { $('#yA1').value = ui.pa.from; $('#yA2').value = ui.pa.to; $('#yB1').value = ui.pb.from; $('#yB2').value = ui.pb.to; }
+  const { A, B, partial } = yrPeriods(dF, dT);
+  if (!(A.from <= A.to && B.from <= B.to)) { box.innerHTML = '<p class="mute">Podaj poprawne daty obu okresów.</p>'; return; }
+  const LA = yrDL(A), LB = yrDL(B), SA = custom ? 'A' : ui.yr, SB = custom ? 'B' : B.from.slice(0, 4);
+  const C = DF.comparePeriods(db, all, mode, ui.scope, A, B), a = C.a, b = C.b;
+  const nA = DF.monthsCovered(A.from, A.to, dF, dT) || 1, nB = DF.monthsCovered(B.from, B.to, dF, dT);
+  const bNoData = B.to < dF, bPart = !bNoData && B.from < dF;
+  const rate = s => s.inc > 0 ? Math.round(s.sav / s.inc * 100) : null;
+  const dd = (x, y, good) => { if (bNoData || !y) return 'brak danych z ' + LB; const p = (x - y) / Math.abs(y) * 100, up = x >= y;
+    if (Math.abs(p) < 0.5) return `bez zmian vs ${esc(LB)}`;
+    return `<span class="${(up === (good === 'up')) ? 'dDn' : 'dUp'}">${up ? '▲' : '▼'} ${Math.abs(p).toFixed(0)}%</span> vs ${esc(LB)} (${zl0.format(y)})`; };
+  // miesiące okresu A (wykres, najlepszy / najgorszy)
+  const msA = yrMonths(A), msB = yrMonths(B), mS = (m, r) => { const f = m + '-01' < r.from ? r.from : m + '-01', e = monthEnd(m) > r.to ? r.to : monthEnd(m); return DF.summary(db, all.filter(t => t.date >= f && t.date <= e), mode, ui.scope); };
+  const serA = msA.map(m => ({ m, ...mS(m, A) })), serB = msB.map(m => ({ m, ...mS(m, B) }));
+  const withData = serA.filter(s => s.m >= dF.slice(0, 7) && (s.inc || s.exp));
+  const best = withData.slice().sort((x, y) => y.left - x.left)[0], worst = withData.slice().sort((x, y) => x.left - y.left)[0];
+  // werdykt
+  const ups = C.cats.filter(r => r.d > 50).slice(0, 3), dns = C.cats.filter(r => r.d < -50).slice(0, 2);
+  let verdict = '';
+  if (!a.inc && !a.exp) verdict = `W okresie ${LA} nie ma transakcji.`;
+  else {
+    verdict = a.left >= 0 ? `W ${LA} zostało Ci ${zl0.format(a.left)}.` : `W ${LA} wydałeś o ${zl0.format(-a.left)} więcej, niż wpłynęło.`;
+    if (!bNoData && b.exp) { const p = (a.exp - b.exp) / b.exp * 100; verdict += Math.abs(p) < 0.5 ? ` Wydatki na tym samym poziomie co w ${LB}.` : ` Wydatki ${p >= 0 ? 'wyższe' : 'niższe'} o ${Math.abs(p).toFixed(0)}% (${zl0.format(Math.abs(a.exp - b.exp))}) niż w ${LB}.`;
+      if (ups.length) verdict += ` Najbardziej wzrosły: ${ups.map(r => `${r.cat} (+${zl0.format(r.d)})`).join(', ')}.`;
+      if (dns.length) verdict += ` Spadły: ${dns.map(r => `${r.cat} (−${zl0.format(-r.d)})`).join(', ')}.`; }
+    const rA = rate(a), rB = rate(b);
+    if (rA !== null) verdict += ` Odłożyłeś ${rA}% wpływów${rB !== null && !bNoData ? ` (${LB}: ${rB}%)` : ''}.`;
+  }
+  // wszystkie lata
+  const yRows = years.slice().reverse().map(y => { const r = { from: y + '-01-01', to: (y + '-12-31') < t0 ? y + '-12-31' : t0 }; const s = DF.summary(db, all.filter(t => t.date >= r.from && t.date <= r.to), mode, ui.scope); return { y, s, n: DF.monthsCovered(r.from, r.to, dF, dT), part: r.to < y + '-12-31' || r.from < dF }; });
+  const maxE = Math.max(1, ...yRows.map(r => r.s.exp));
+  // inne w roku: firma, kredyt, wspólne
+  const inA = t => t.date >= A.from && t.date <= A.to, extra = [];
+  if (ui.scope !== 'prywatne') { const ft = allTx().filter(t => t.scope === 'firma' && inA(t)); if (ft.length) { const f = DF.summary(db, ft, 'cash', 'firma'); extra.push(['Firma', [f.inc > 0.5 ? 'przychód ' + zl0.format(f.inc) : '', 'koszty ' + zl0.format(f.exp), f.draw > 0.5 ? 'wypłacone na prywatne ' + zl0.format(f.draw) : ''].filter(Boolean).join(', ')]); } }
+  for (const l of Object.values(db.loans || {}).filter(l => !l.deleted)) { try { const r = DF.loanSim(db, l, A.to), h = r.hist.filter(x => x.m >= A.from.slice(0, 7) && x.m <= A.to.slice(0, 7));
+    if (h.length) { const cap = h.reduce((s, x) => s + x.inst + x.extra - x.int, 0), ex = h.reduce((s, x) => s + x.extra, 0), it = h.reduce((s, x) => s + x.int, 0), est = h.filter(x => x.est).length;
+      extra.push([l.name || 'Kredyt', `spłacony kapitał ${zl0.format(cap)} (w tym nadpłaty ${zl0.format(ex)}), odsetki ${zl0.format(it)}${est ? ` · ${est} mies. wg harmonogramu` : ''}`]); } } catch (e) {} }
+  { const sh = allTx().filter(t => inA(t) && !t.xfer && !t.deleted && DF.kindOf(db, t.cat) === 'exp' && (t.payer === 'partner' || (t.split != null && t.split < 1) || t.swCorr));
+    if (sh.length) { let tot = 0, mine = 0; for (const t of sh) { const v = -DF.pln(db, t); if (!t.swCorr) tot += v; mine += v * DF.factor(t, 'share'); }
+      extra.push(['Wspólne z ' + partnerLabel(), `wspólne wydatki ${zl0.format(tot)}, Twój udział ${zl0.format(mine)}`]); } }
+  const catTable = (rows, kind) => { if (!rows.length) return '<p class="mute">Brak danych.</p>';
+    const lim = ui.yrAll === kind ? rows.length : 12;
+    return `<div class="scroll"><table class="yt" data-k="${kind}"><thead><tr><th>Kategoria</th><th class="num">${esc(SA)}</th><th class="num">${esc(SB)}</th><th class="num">Zmiana</th><th class="num">${esc(SA)} śr./mies.</th></tr></thead><tbody>${rows.slice(0, lim).map(r => {
+      const good = kind === 'inc' ? r.d >= 0 : r.d <= 0;
+      return `<tr data-cat="${esc(r.cat)}"><td>${esc(r.cat)}</td><td class="num">${zl0.format(r.a)}</td><td class="num">${bNoData ? '—' : zl0.format(r.b)}</td><td class="num ${Math.abs(r.d) < 1 || bNoData ? '' : good ? 'dDn' : 'dUp'}">${bNoData ? '—' : (r.d >= 0 ? '+' : '−') + zl0.format(Math.abs(r.d)) + (r.dp != null ? ` (${r.d >= 0 ? '+' : '−'}${Math.abs(r.dp * 100).toFixed(0)}%)` : r.b < 0.5 && r.a > 0.5 ? ' (nowa)' : '')}</td><td class="num">${zl0.format(r.a / nA)}</td></tr>`; }).join('')}</tbody></table></div>${rows.length > 12 ? `<button class="link" data-all="${kind}">${ui.yrAll === kind ? 'Pokaż mniej' : `Pokaż wszystkie (${rows.length})`}</button>` : ''}`; };
+  box.innerHTML = `<h2 style="margin:0 0 10px">${esc(custom ? LA + ' vs ' + LB : LA)}</h2><div class="kpis yrk">${[
+      ['Wpływy', a.inc, dd(a.inc, b.inc, 'up')], ['Wydatki' + (mode === 'share' ? ' (Twój udział)' : ''), a.exp, dd(a.exp, b.exp, 'down')],
+      ['Odłożone i zainwestowane', a.sav, dd(a.sav, b.sav, 'up')], ['Zostało', a.left, dd(a.left, b.left, 'up'), 'hero']
+    ].map(([l, v, d, c]) => `<div class="kpi ${c || ''}"><div class="l">${esc(l)}</div><div class="v">${zl0.format(v)}</div><div class="d">${d}</div></div>`).join('')}</div>
+    <p class="verdict">${esc(verdict)}</p>
+    <p class="small mute">Średnio na miesiąc: wpływy ${zl0.format(a.inc / nA)}, wydatki ${zl0.format(a.exp / nA)}${rate(a) !== null ? ` · stopa oszczędzania ${rate(a)}%` : ''}${best && worst && withData.length > 1 ? ` · najlepszy miesiąc ${mLabel(best.m)} (${zl0.format(best.left)}), najsłabszy ${mLabel(worst.m)} (${zl0.format(worst.left)})` : ''}.
+      ${partial && !custom ? `Rok ${ui.yr} jeszcze trwa – porównuję z tym samym okresem (${esc(LB)}).` : ''}
+      ${bNoData ? `Brak danych z ${esc(LB)} – wyciągi zaczynają się ${fmtD(dF)}.` : bPart ? `Uwaga: dane z ${esc(LB)} zaczynają się dopiero ${fmtD(dF)}, więc porównanie jest niepełne.` : ''}</p>
+    <div class="panel" style="margin-top:18px"><h2>Miesiąc po miesiącu – ${esc(LA)}</h2>
+      <div class="legend"><span><i style="background:var(--inc)"></i>Wpływy</span><span><i style="background:var(--exp)"></i>Wydatki</span>${bNoData ? '' : `<span><i style="background:none;border-top:2px dashed var(--mute);height:0;margin-top:6px"></i>Wydatki ${esc(LB)}</span>`}</div>
+      <div class="fig" id="yrFig"><svg id="yrSvg" role="img" aria-label="Wpływy i wydatki w kolejnych miesiącach"></svg></div>
+      <details style="margin-top:8px"><summary class="small mute" style="cursor:pointer">Tabela</summary><div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">Wpływy</th><th class="num">Wydatki</th><th class="num">Odłożone</th><th class="num">Zostało</th>${bNoData ? '' : `<th class="num">Wydatki ${esc(LB)}</th>`}</tr></thead><tbody>${serA.map((s, i) => `<tr><td>${mLabel(s.m)}</td><td class="num">${zl0.format(s.inc)}</td><td class="num">${zl0.format(s.exp)}</td><td class="num">${zl0.format(s.sav)}</td><td class="num">${zl0.format(s.left)}</td>${bNoData ? '' : `<td class="num">${serB[i] ? zl0.format(serB[i].exp) : '—'}</td>`}</tr>`).join('')}</tbody></table></div></details></div>
+    <div class="grid2">
+      <div class="panel"><h2>Wydatki według kategorii</h2><p class="small mute" style="margin-top:0">Od największej zmiany. Kliknij kategorię, żeby zobaczyć miesiące.</p>${catTable(C.cats, 'exp')}</div>
+      <div class="panel"><h2>Wpływy według rodzaju</h2>${catTable(C.incCats, 'inc')}</div>
+    </div>
+    ${extra.length ? `<div class="panel" style="margin-top:18px"><h2>Poza tym w ${esc(LA)}</h2><table class="mini"><tbody>${extra.map(([k, v]) => `<tr><td style="padding-right:14px"><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="panel" style="margin-top:18px"><h2>Wszystkie lata</h2><p class="small mute" style="margin-top:0">Kliknij rok, żeby go otworzyć.${yRows.some(r => r.part) ? ' Lata oznaczone * są niepełne (początek danych albo bieżący rok) – porównuj średnie miesięczne.' : ''}</p>
+      <div class="scroll"><table class="yt" id="yrAllT"><thead><tr><th>Rok</th><th class="num">Wpływy</th><th class="num">Wydatki</th><th class="num">Odłożone</th><th class="num">Zostało</th><th class="num">Stopa</th><th class="num">Wydatki śr./mies.</th></tr></thead><tbody>${yRows.map(r => `<tr data-y="${r.y}" class="${r.y === ui.yr && !custom ? 'sel' : ''}"><td>${r.y}${r.part ? '*' : ''}</td><td class="num">${zl0.format(r.s.inc)}</td><td class="num">${zl0.format(r.s.exp)}<span class="ybar" style="width:${Math.round(r.s.exp / maxE * 60)}px"></span></td><td class="num">${zl0.format(r.s.sav)}</td><td class="num">${zl0.format(r.s.left)}</td><td class="num">${rate(r.s) !== null ? rate(r.s) + '%' : '—'}</td><td class="num">${r.n ? zl0.format(r.s.exp / r.n) : '—'}</td></tr>`).join('')}</tbody></table></div></div>`;
+  drawYr.d = { serA, serB: bNoData ? [] : serB, LB }; drawYr();
+  $$('#yrBox [data-all]').forEach(x => x.onclick = () => { ui.yrAll = ui.yrAll === x.dataset.all ? '' : x.dataset.all; renderYear(); });
+  $$('#yrAllT tbody tr').forEach(tr => tr.onclick = () => { ui.yr = tr.dataset.y; if (ui.cmp === 'custom' || ui.cmp === ui.yr) ui.cmp = 'prev'; renderYear(); window.scrollTo(0, 0); });
+  $$('#yrBox table.yt[data-k] tbody tr').forEach(tr => tr.onclick = () => yrCatDialog(tr.dataset.cat, A, B, LA, LB, all, bNoData));
+}
+function yrCatDialog(cat, A, B, LA, LB, all, bNoData) {
+  const mode = ui.mode, msA = yrMonths(A), msB = yrMonths(B);
+  const val = (m, r) => { const f = m + '-01' < r.from ? r.from : m + '-01', e = monthEnd(m) > r.to ? r.to : monthEnd(m); const s = DF.summary(db, all.filter(t => t.cat === cat && t.date >= f && t.date <= e), mode, ui.scope); return (s.cats[cat] || 0) + (s.incCats[cat] || 0); };
+  const rows = msA.map((m, i) => [m, val(m, A), msB[i] && !bNoData ? val(msB[i], B) : null]);
+  const mx = Math.max(1, ...rows.flatMap(r => [r[1], r[2] || 0]));
+  const sa = rows.reduce((s, r) => s + r[1], 0), sb = rows.reduce((s, r) => s + (r[2] || 0), 0);
+  const SA = ui.cmp === 'custom' ? 'A' : A.from.slice(0, 4), SB = ui.cmp === 'custom' ? 'B' : B.from.slice(0, 4);
+  dialog(cat, `${ui.cmp === 'custom' || A.to.slice(5) !== '12-31' ? `<p class="small mute" style="margin-top:0">${esc(SA)}: ${esc(LA)} · ${esc(SB)}: ${esc(LB)}</p>` : ''}<div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">${esc(SA)}</th>${bNoData ? '' : `<th class="num">${esc(SB)}</th>`}</tr></thead><tbody>${rows.map(([m, x, y]) => `<tr><td>${MONTHS[+m.slice(5) - 1]}</td><td class="num">${zl0.format(x)}<span class="ybar" style="width:${Math.round(x / mx * 50)}px"></span></td>${bNoData ? '' : `<td class="num">${y == null ? '—' : zl0.format(y)}<span class="ybar" style="opacity:.4;width:${Math.round((y || 0) / mx * 50)}px"></span></td>`}</tr>`).join('')}
+    <tr><td><b>Razem</b></td><td class="num"><b>${zl0.format(sa)}</b></td>${bNoData ? '' : `<td class="num"><b>${zl0.format(sb)}</b></td>`}</tr></tbody></table></div>`,
+    [{ label: 'Pokaż transakcje', primary: true, onClick: () => { ui.per = 'custom'; ui.from = A.from; ui.to = A.to; $('#fAll').checked = false; ui.todo = false; ui.cats = new Set([cat]); $('#fType').value = ''; show('tx'); } }, { label: 'Zamknij' }]);
+}
+function drawYr() {
+  const svg = $('#yrSvg'), D = drawYr.d; if (!svg || !D || !svg.clientWidth) return;
+  const { serA, serB } = D, W = svg.clientWidth, H = svg.clientHeight, L = 56, Bm = 26, T = 10, R = 6, nar = W < 520, n = serA.length;
+  const max = Math.max(1, ...serA.flatMap(s => [s.inc, s.exp]), ...serB.map(s => s.exp));
+  const step = Math.pow(10, Math.floor(Math.log10(max))), nice = Math.ceil(max / step) * step;
+  const y = v => T + (H - T - Bm) * (1 - Math.max(0, v) / nice), gw = (W - L - R) / n, bw = Math.max(3, Math.min(18, gw / 2 - 3));
+  let s = '';
+  for (let i = 0; i <= 4; i++) { const v = nice * i / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${v >= 1000 ? Math.round(v / 1000) + ' tys.' : v}</text>`; }
+  const bar = (v, x, col) => { const h = Math.max(0, y(0) - y(v)); return h < 1 ? '' : `<path d="M${x},${y(0)} v${-(Math.max(0, h - 3))} q0,-3 3,-3 h${bw - 6} q3,0 3,3 v${Math.max(0, h - 3)}z" fill="${col}"/>`; };
+  serA.forEach((d, i) => { const cx = L + gw * i + gw / 2;
+    s += `<g data-i="${i}" class="tg">${bar(d.inc, cx - bw - 1, 'var(--inc)')}${bar(d.exp, cx + 1, 'var(--exp)')}<rect x="${L + gw * i}" y="${T}" width="${gw}" height="${H - T - Bm}" fill="transparent"/></g>`;
+    if (!nar || n <= 6 || i % 2 === 0) s += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${n > 12 ? MONTHS[+d.m.slice(5) - 1].slice(0, 3) + ' ' + d.m.slice(2, 4) : MONTHS[+d.m.slice(5) - 1]}</text>`; });
+  const pts = serB.slice(0, n).map((d, i) => [L + gw * i + gw / 2, y(d.exp)]);
+  if (pts.length > 1) s += `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--mute)" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/>` + pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--panel)" stroke="var(--mute)" stroke-width="2" pointer-events="none"/>`).join('');
+  svg.innerHTML = s;
+  const fig = $('#yrFig'); let tip = fig.querySelector('.tip'); if (!tip) { tip = document.createElement('div'); tip.className = 'tip hidden'; fig.appendChild(tip); }
+  svg.querySelectorAll('.tg').forEach(g => {
+    g.onmouseenter = g.ontouchstart = () => { const i = +g.dataset.i, d = serA[i], p = serB[i];
+      tip.textContent = `${mLabel(d.m)}: wpływy ${zl0.format(d.inc)} · wydatki ${zl0.format(d.exp)}${p ? ` · ${mLabel(p.m)}: ${zl0.format(p.exp)}` : ''}`;
+      tip.style.left = Math.min(W - 140, Math.max(140, L + gw * i + gw / 2)) + 'px'; tip.style.top = (T + 20) + 'px'; tip.classList.remove('hidden'); };
+    g.onmouseleave = () => tip.classList.add('hidden');
+    g.onclick = () => { ui.per = 'month'; ui.month = serA[+g.dataset.i].m; show('dash'); };
+  });
+}
+new ResizeObserver(() => drawYr()).observe($('#yrFig') || document.body);
+$('#yrSel').onchange = e => { ui.yr = e.target.value; if (ui.cmp === ui.yr) ui.cmp = 'prev'; renderYear(); };
+$('#yrPrev').onclick = () => { ui.yr = String(+ui.yr - 1); if (ui.cmp === ui.yr) ui.cmp = 'prev'; renderYear(); };
+$('#yrNext').onclick = () => { ui.yr = String(+ui.yr + 1); if (ui.cmp === ui.yr) ui.cmp = 'prev'; renderYear(); };
+$('#yrCmp').onchange = e => { ui.cmp = e.target.value; renderYear(); };
+$$('#yrScope button').forEach(b => b.onclick = () => { ui.scope = b.dataset.s; $$('#scopeSeg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === ui.scope)); renderYear(); });
+$$('#yrMode button').forEach(b => b.onclick = () => { ui.mode = b.dataset.m; $$('#modeSeg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.m === ui.mode)); renderYear(); });
+for (const id of ['yA1', 'yA2', 'yB1', 'yB2']) $('#' + id).onchange = () => { const v = id => $('#' + id).value; if (v('yA1') && v('yA2') && v('yB1') && v('yB2')) { ui.pa = { from: v('yA1'), to: v('yA2') }; ui.pb = { from: v('yB1'), to: v('yB2') }; renderYear(); } };
+$$('#yrQuick [data-q]').forEach(b => b.onclick = () => {
+  const t0 = todayIso(), m = t0.slice(0, 7), q = b.dataset.q, back = (r, k) => ({ from: DF.addM(r.from.slice(0, 7), -k) + r.from.slice(7), to: (x => x.slice(5) > monthEnd(x.slice(0, 7)).slice(5) ? monthEnd(x.slice(0, 7)) : x)(DF.addM(r.to.slice(0, 7), -k) + r.to.slice(7)) });
+  if (q === 'm') { const pm = prevM(m, 1); ui.pa = { from: m + '-01', to: t0 }; ui.pb = { from: pm + '-01', to: monthEnd(pm) }; }
+  else if (q === 'mm') { const pm = prevM(m, 1); ui.pa = { from: pm + '-01', to: monthEnd(pm) }; ui.pb = back(ui.pa, 12); }
+  else { const len = q === 'q' ? 3 : 6, y = +m.slice(0, 4), cur = Math.floor((+m.slice(5) - 1) / len), pi = cur - 1, yy = pi < 0 ? y - 1 : y, st = ((pi + 12 / len) % (12 / len)) * len + 1;
+    const f = yy + '-' + String(st).padStart(2, '0'); ui.pa = { from: f + '-01', to: monthEnd(DF.addM(f, len - 1)) }; ui.pb = back(ui.pa, 12); }
+  renderYear(); });
+
 function renderLoan() {
   const box = $('#loanBox'), loans = Object.values(db.loans || {}).filter(l => !l.deleted);
   if (!loans.length) {
@@ -2587,6 +2883,7 @@ function loanDialog(l, guess) {
     <div style="flex:1;min-width:140px"><label>${i === 0 ? 'od miesiąca (opcjonalnie)' : 'od miesiąca'}</label><input type="month" data-f value="${esc(x.from || '')}"></div>${i ? '<button type="button" class="link" data-del>usuń</button>' : ''}</div>`;
   dialog(isNew ? 'Nowy kredyt' : l.name, `<label for="lnN">Nazwa</label><input id="lnN" value="${esc(l.name)}">
     <label for="lnK">Płatność z wyciągów (rata i nadpłaty)</label><select id="lnK"><option value="">— wybierz —</option>${fx.map(f => `<option value="${esc(f.key)}"${f.key === l.key ? ' selected' : ''}>${esc(f.name)} · ${zl2.format(f.amount)}${f.extraAvg ? ' + nadpłaty' : ''}</option>`).join('')}</select>
+    ${DF.pairOn(ROOT) ? `<label for="lnP">Czyj kredyt</label><select id="lnP"><option value="me"${(l.person || (who === 'p' ? 'p' : 'me')) === 'me' ? ' selected' : ''}>Mój</option><option value="p"${(l.person || (who === 'p' ? 'p' : '')) === 'p' ? ' selected' : ''}>${esc(pLabel())}</option><option value="both"${l.person === 'both' ? ' selected' : ''}>Wspólny (pokazuj u obojga)</option></select>` : ''}
     <h3 style="margin:16px 0 4px">Dane z umowy</h3>
     <p class="small mute" style="margin:0">Z umowy albo pierwszego harmonogramu – wtedy policzę wszystko od początku.</p>
     <div class="row"><div style="flex:1;min-width:150px"><label for="lnA">Kwota kredytu (zł)</label><input id="lnA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.amount || '')}"></div>
@@ -2613,6 +2910,7 @@ function loanDialog(l, guess) {
       const id = l.id || 'ln' + Date.now().toString(36);
       db.loans[id] = { id, name: $('#lnN').value.trim() || 'Kredyt', key: k, amount: full ? A : 0, start: full ? S : '', total: full ? T : 0, rates: rs, rate: rs[rs.length - 1].rate,
         bal: B > 0 ? B : 0, balDate: B > 0 ? (D || todayIso()) : '', inst: num('#lnI') > 0 ? num('#lnI') : 0, months: l.months || 0, upd: Date.now() };
+      if ($('#lnP')) { const pp = $('#lnP').value; db.loans[id].person = pp === 'me' ? undefined : pp; syncRoot(); if (ROOT.loans[id]) ROOT.loans[id].person = db.loans[id].person; db = DF.personView(ROOT, who); }
       persist(); render(); toast('Zapisano kredyt');
     } }, ...(isNew ? [] : [{ label: 'Usuń', onClick: () => { db.loans[l.id] = { ...l, deleted: true, upd: Date.now() }; persist(); render(); } }]), { label: 'Anuluj' }]);
   const bindDel = () => $$('#lnRates [data-del]').forEach(b => b.onclick = () => { b.closest('.lnRate').remove(); });
@@ -2654,6 +2952,12 @@ $('#ownAdd').onclick = () => {
   $('#ownNewNm').value = $('#ownNewIb').value = '';
   const n = DF.recategorize(db); persist(); renderSet(); toast('Dodano konto' + (n ? `, przeliczono ${n} transakcji` : ''));
 };
+$('#saveCyc').onclick = () => {
+  const d = parseInt($('#cycDay').value);
+  if ($('#cycDay').value && !(d >= 1 && d <= 28)) { toast('Podaj dzień od 1 do 28'); return; }
+  db.settings.cycle = d ? { day: d, mode: $('#cycPer').checked && d > 1 ? 'period' : 'until' } : {}; db.settings.upd = Date.now();
+  ui.per = 'month'; ui.month = curMonth(); persist(); render(); toast(d ? 'Zapisano dzień ' + d : 'Wyłączono własny dzień');
+};
 $('#savePartner').onclick = () => {
   const d = new Date(), iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
   db.settings.partner = { name: $('#pName').value.trim(), label: $('#pLabel').value.trim(), ibans: $('#pIb').value.split('\n').map(DF.normIban).filter(Boolean),
@@ -2675,13 +2979,13 @@ $('#saveDrive').onclick = async () => {
   try { await Drive.init(); toast('Zapisano. Zmiana folderu zadziała po ponownym otwarciu.'); } catch (e) { toast(e.message); }
 };
 $('#backup').onclick = async () => {
-  const blob = new Blob([await DF.encrypt(db, key, salt, keyIt)], { type: 'application/json' });
+  const blob = new Blob([await DF.encrypt(syncRoot(), key, salt, keyIt)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'finanse-kopia-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
 $('#restore').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const r = await DF.decrypt(await f.text(), pw); db = DF.merge(db, r.db); persist(); render(); toast('Wczytano i scalono kopię'); }
+  try { const r = await DF.decrypt(await f.text(), pw); adopt(DF.merge(syncRoot(), r.db)); persist(); render(); toast('Wczytano i scalono kopię'); }
   catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); }
 };
 $('#chPw').onclick = async () => {
@@ -2693,6 +2997,7 @@ $('#chPw').onclick = async () => {
 
 autoUnlock();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (LITE) { const h = $('#tyH'); if (h) h.textContent = 'Ty'; }
 }
 </script>
 </body>

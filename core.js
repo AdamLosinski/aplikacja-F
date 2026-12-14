@@ -49,8 +49,10 @@
   }
 
   // ---------- rozpoznanie banku ----------
+  const mbHead = rows => rows.findIndex(r => r.some(c => /^#?\s*Data (operacji|księgowania)/i.test((c || '').trim())) && r.some(c => /Kwota/i.test(c || '')));
   function detect(rows) {
     const h = (rows[0] || []).map(x => x.trim());
+    if (mbHead(rows.slice(0, 80)) >= 0 && rows.slice(0, 80).some(r => r.some(c => /^#/.test((c || '').trim())))) return 'mbank';
     if (h.includes('Started Date') && h.includes('Amount') && h.includes('State')) return 'revolut';
     if (rows[0] && /^'?\d[\d ]{20,}$/.test((rows[0][2] || '').trim()) && rows.slice(1, 6).some(r => dmy(r[0]))) return 'erste';
     if (rows.slice(0, 6).filter(r => dmy(r[0]) && dmy(r[1])).length >= 2) return 'erste';
@@ -75,6 +77,43 @@
       });
     }
     return { accounts: [account], tx, owner };
+  }
+
+  // mBank: CSV „Historia/Lista operacji” – nagłówek z metadanymi (#Klient, #Numer rachunku, #Waluta), potem tabela z kolumnami #Data…;#Kwota
+  const ymdAny = s => { s = String(s || '').trim(); let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) return `${m[1]}-${m[2]}-${m[3]}`; m = /^(\d{2})[.\-/](\d{2})[.\-/](\d{4})/.exec(s); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+  function parseMbank(rows) {
+    const clean = c => String(c || '').replace(/^#/, '').trim();
+    const after = re => { for (let i = 0; i < rows.length - 1; i++) if (rows[i].some(c => re.test(clean(c)))) { const v = rows[i + 1].map(clean).filter(Boolean); if (v.length) return v; } return []; };
+    const hi = mbHead(rows), H = rows[hi].map(c => norm(clean(c)));
+    const col = (...names) => H.findIndex(h => names.some(n => h === n || h.startsWith(n)));
+    const iB = col('data ksiegowania'), iD = col('data operacji'), iO = col('opis operacji'), iT = col('tytul'), iC = col('nadawca/odbiorca', 'nadawca', 'odbiorca'),
+      iN = col('numer konta', 'rachunek nadawcy', 'rachunek odbiorcy'), iK = col('kwota'), iS = col('saldo po operacji', 'saldo'), iR = col('rachunek'), iCat = col('kategoria');
+    const owner = (after(/^Klient$/i)[0] || '').trim();
+    let iban = normIban((after(/^Numer rachunku$/i)[0] || '')) || normIban((after(/^dla rachunk/i)[0] || '').replace(/^.*?-/, '')) || '';
+    const cur0 = (after(/^Waluta$/i)[0] || '').trim().toUpperCase();
+    const accounts = {}, tx = [];
+    // id z 4 ostatnich cyfr rachunku – ten sam rachunek w starym i nowym formacie eksportu trafia do jednego konta
+    const accFor = (ib, label, cur) => { const l4 = ib ? ib.slice(-4) : ((String(label || '').match(/\d{4}(?=\D*$)/) || [])[0] || ''), kind = (String(label || '').match(/^[^\d.]+/) || [''])[0].replace(/[\s-]+$/, '').trim();
+      const id = 'mbank-' + (l4 || norm(label || 'konto').replace(/\W+/g, '')) + '-' + cur;
+      if (!accounts[id]) accounts[id] = { id, bank: 'mBank', name: 'mBank ' + (kind && kind !== '-' ? kind + ' ' : '') + (l4 ? '…' + l4 : cur), cur, owner, scope: 'prywatne' };
+      if (ib && !accounts[id].iban) accounts[id].iban = ib;
+      return accounts[id]; };
+    for (const r of rows.slice(hi + 1)) {
+      const date = ymdAny(r[iD >= 0 ? iD : iB]), book = ymdAny(r[iB >= 0 ? iB : iD]) || date;
+      if (!date || iK < 0 || !String(r[iK] || '').trim()) continue;
+      const rawK = String(r[iK]), cur = (/([A-Z]{3})\s*$/.exec(rawK.trim()) || [])[1] || cur0 || 'PLN';
+      const amount = round2(amt(rawK.replace(/[A-Z]{3}\s*$/, '')));
+      const rowAcc = iR >= 0 && iR !== iN ? String(r[iR] || '').trim() : '';
+      const a = accFor(iban, rowAcc || (after(/^dla rachunk/i)[0] || ''), cur);
+      const desc = String(r[iO] || '').replace(/\s+/g, ' ').trim(), title = iT >= 0 ? String(r[iT] || '').replace(/\s+/g, ' ').trim() : '';
+      const cp = iC >= 0 ? String(r[iC] || '').replace(/\s+/g, ' ').trim() : '';
+      const t = { id: 'm' + hash([a.id, r.join('|')].join('|')), acc: a.id, date, book, title: [desc, title].filter(Boolean).join(' · '), cp, cpAcc: iN >= 0 ? normIban(String(r[iN] || '').replace(/'/g, '')) : '',
+        amount, cur, bal: iS >= 0 && String(r[iS] || '').trim() ? amt(String(r[iS]).replace(/[A-Z]{3}\s*$/, '')) : null, src: 'mbank' };
+      if (iCat >= 0 && r[iCat]) t.bankCat = String(r[iCat]).trim();
+      tx.push(t);
+    }
+    if (!tx.length) throw new Error('Plik z mBanku nie zawiera operacji.');
+    return { accounts: Object.values(accounts), tx, owner };
   }
 
   function parseRevolut(rows) {
@@ -175,7 +214,8 @@
     const bank = detect(rows);
     if (bank === 'erste') return { bank, ...parseErste(rows) };
     if (bank === 'revolut') return { bank, ...parseRevolut(rows) };
-    throw new Error('Nie rozpoznano formatu pliku „' + (name || '') + '”. Obsługiwane: CSV z Erste i z Revoluta.');
+    if (bank === 'mbank') return { bank, ...parseMbank(rows) };
+    throw new Error('Nie rozpoznano formatu pliku „' + (name || '') + '”. Obsługiwane: CSV z Erste, Revoluta i mBanku.');
   }
 
   // ---------- kategorie ----------
@@ -281,6 +321,7 @@
     if (a.iban && ix[a.iban]) { const o = ix[a.iban]; if (!o.accId) { o.accId = a.id; o.upd = Date.now(); } a.scope = o.type === 'business' ? 'firma' : 'prywatne'; return o; }
     if (ownOfAcc(db, a.id)) return ownOfAcc(db, a.id);
     const o = { id: 'o-' + a.id, name: a.name, type: a.scope === 'firma' ? 'business' : 'personal', ibans: a.iban && a.iban !== 'nieznane' ? [a.iban] : [], accId: a.id, bank: a.bank, points: [], upd: Date.now() };
+    if (a.person) o.person = a.person;
     db.own[o.id] = o; return o;
   }
   function revolutOwn(db) { return ownList(db).find(o => o.bank === 'Revolut' || /revolut/i.test(o.name)); }
@@ -291,7 +332,7 @@
     const text = txText(t), mine = ownOfAcc(db, t.acc);
     if (t.cpAcc) {
       const o = ibanIndex(db)[t.cpAcc];
-      if (o && (!mine || o.id !== mine.id)) return { key: o.id, type: o.type, name: o.name };
+      if (o && (!mine || o.id !== mine.id) && (o.person || 'me') === personOf(db, t)) return { key: o.id, type: o.type, name: o.name };
       if ((db.notOwn || []).includes(t.cpAcc)) return null;
     }
     if (t.src === 'revolut' && /^(topup|exchange|transfer)$/i.test(t.type || '') && /topup|exchange|pocket|savings|vault/i.test((t.type || '') + ' ' + t.title))
@@ -535,7 +576,11 @@
 
   // ---------- obliczenia ----------
   const pln = (db, t) => t.cur === 'PLN' ? t.amount : t.amount * (db.settings.rates[t.cur] || 0);
-  const month = t => t.date.slice(0, 7);
+  // Miesiąc rozliczeniowy: przy dniu startu np. 10 „grudzień” to 10.12–9.01 (ustawienie settings.cycle, tryb 'period')
+  let CYC = 1;
+  const setCycle = d => { CYC = d > 1 && d <= 28 ? d | 0 : 1; };
+  const cycM = date => { if (CYC <= 1 || +date.slice(8, 10) >= CYC) return date.slice(0, 7); const y = +date.slice(0, 4), m = +date.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0'); };
+  const month = t => cycM(t.date);
   // korekta ze Splitwise nie jest ruchem pieniędzy – liczy się tylko w „Mój udział”
   const factor = (t, mode) => t.deleted ? 0 : t.swCorr ? (mode === 'share' ? 1 : 0) : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
 
@@ -563,6 +608,22 @@
     }
     s.left = s.inc - s.exp - s.sav;
     return s;
+  }
+
+  // Porównanie dwóch okresów: sumy i kategorie (zmiana w zł i %), posortowane od największej zmiany
+  function comparePeriods(db, txs, mode, view, A, B) {
+    const inR = r => t => t.date >= r.from && t.date <= r.to;
+    const a = summary(db, txs.filter(inR(A)), mode, view), b = summary(db, txs.filter(inR(B)), mode, view);
+    const row = (k, x, y) => ({ cat: k, a: x || 0, b: y || 0, d: (x || 0) - (y || 0), dp: y > 0.5 ? ((x || 0) - y) / y : null });
+    const list = (ca, cb) => [...new Set([...Object.keys(ca), ...Object.keys(cb)])].map(k => row(k, ca[k], cb[k]))
+      .filter(r => Math.abs(r.a) > 0.5 || Math.abs(r.b) > 0.5).sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+    return { a, b, cats: list(a.cats, b.cats), incCats: list(a.incCats, b.incCats) };
+  }
+  // Ile miesięcy okresu ma dane (do średniej miesięcznej, gdy wyciągi zaczynają się w połowie roku)
+  function monthsCovered(from, to, dataFrom, dataTo) {
+    const f = from > dataFrom ? from : dataFrom, t = to < dataTo ? to : dataTo;
+    if (!f || !t || f > t) return 0;
+    return (+t.slice(0, 4) - +f.slice(0, 4)) * 12 + (+t.slice(5, 7) - +f.slice(5, 7)) + 1;
   }
 
   // Rozliczenie z partnerką: dodatnie saldo = partnerka oddaje Tobie
@@ -633,7 +694,13 @@
     return Object.values(db.tx).filter(t => !t.deleted && t.xfer && t.xfer.key === o.id && !['savings', 'invest', 'goal'].includes(accType(db, t.acc)))
       .map(t => ({ date: t.date, d: -pln(db, t) })).sort((a, b) => a.date.localeCompare(b.date));
   }
+  // Konto nieaktualne (zamknięte): od dnia o.closed saldo zawsze 0 zł; historia sprzed tej daty bez zmian
   function balanceFn(db, o) {
+    const f = balanceFn0(db, o);
+    if (!o.closed) return f;
+    return d => d >= o.closed ? 0 : f ? f(d) : null;
+  }
+  function balanceFn0(db, o) {
     if (o.accId) {
       const txs = Object.values(db.tx).filter(t => t.acc === o.accId && !t.deleted && t.bal != null);
       if (txs.length) {
@@ -676,6 +743,51 @@
   }
 
   // ---------- scalanie (dwa urządzenia) ----------
+  // ---------- para: dane drugiej osoby (np. partnerki) w tym samym, zaszyfrowanym pliku ----------
+  // konto/konto własne/kredyt/transakcja mają opcjonalne pole person: 'p' (partnerka); brak = 'me'; kredyt może mieć 'both'.
+  // Widok osoby to płytka kopia bazy z przefiltrowanymi kolekcjami – wszystkie obliczenia działają bez zmian.
+  const PCOLL = ['tx', 'accounts', 'own', 'loans'];
+  const personOf = (db, t) => t.person || (((db.accounts || {})[t.acc]) || {}).person || 'me';
+  const pairOn = db => !!(db.people && db.people.p && db.people.p.on);
+  function personView(root, who) {
+    if (!pairOn(root) || who === 'all' || !who) return who === 'all' && pairOn(root) ? Object.assign({}, root, { __who: 'all' }) : root;
+    const isP = who === 'p', v = Object.assign({}, root, { __who: who });
+    const pick = (coll, f) => { const o = {}; for (const id in root[coll] || {}) if (f(root[coll][id], id)) o[id] = root[coll][id]; return o; };
+    v.tx = pick('tx', t => (personOf(root, t) === 'p') === isP);
+    v.accounts = pick('accounts', (a, id) => isP ? (a.person === 'p' || /^manual-/.test(id)) : a.person !== 'p');
+    v.own = pick('own', o => (o.person === 'p') === isP);
+    v.loans = pick('loans', l => l.person === 'both' || (l.person === 'p') === isP);
+    if (isP) {
+      const P = root.people.p, mine = Object.values(root.own || {}).filter(o => !o.deleted && o.person !== 'p' && o.type !== 'business').flatMap(o => o.ibans || []);
+      v.settings = Object.assign({}, root.settings, { owners: (P.owners || []).slice(), partner: { name: (root.settings.owners || [])[0] || '', label: P.meLabel || 'Adam', ibans: mine, since: (root.settings.partner || {}).since || '', share: 100 - ((root.settings.partner || {}).share ?? 50) } });
+    }
+    return v;
+  }
+  // zapisuje zmiany z widoku osoby do pełnej bazy (nowe wpisy, podmienione obiekty, zmienione pola główne)
+  function syncView(root, v) {
+    if (!v || v === root) return root;
+    const who = v.__who;
+    for (const k of Object.keys(v)) {
+      if (k === '__who') continue;
+      if (PCOLL.includes(k) && who !== 'all') {
+        const r = root[k] = root[k] || {};
+        for (const id in v[k]) { const x = v[k][id]; if (r[id] !== x) { if (who === 'p') { if (k === 'tx') x.person = 'p'; else if (k === 'loans') x.person = x.person || 'p'; else if (!/^manual-/.test(id)) x.person = 'p'; } r[id] = x; } }
+      } else if (k === 'settings' && who === 'p') {
+        for (const s in v.settings) if (s !== 'partner' && s !== 'owners') root.settings[s] = v.settings[s];
+        root.people.p.owners = v.settings.owners;
+      } else root[k] = v[k];
+    }
+    return root;
+  }
+  // konta i identyfikatory z wyciągu partnerki nie mogą zderzyć się z Twoimi (np. Revolut bez numeru rachunku)
+  function tagParsedForP(p, root) {
+    const map = {};
+    for (const a of p.accounts) { const ex = ((root || {}).accounts || {})[a.id]; if ((ex && ex.person !== 'p') || (!ex && a.bank === 'Revolut' && !a.iban)) { map[a.id] = a.id + '~p'; a.id = map[a.id]; } }
+    for (const t of p.tx) { if (map[t.acc]) { t.acc = map[t.acc]; t.id = 'p' + t.id; } t.person = 'p'; }
+    for (const a of p.accounts) a.person = 'p';
+    return p;
+  }
+
   function merge(a, b) { // wynik: a uzupełnione o b; nowszy wpis wygrywa
     const out = migrate(JSON.parse(JSON.stringify(a))); b = migrate(JSON.parse(JSON.stringify(b)));
     for (const id in b.tx) if (!out.tx[id] || (b.tx[id].upd || 0) > (out.tx[id].upd || 0)) out.tx[id] = b.tx[id];
@@ -696,6 +808,7 @@
     if (b.sw && (!out.sw || (b.sw.fetched || 0) > (out.sw.fetched || 0))) out.sw = b.sw;
     for (const k of ['fixed', 'budgets', 'meters', 'loans']) { out[k] = out[k] || {}; for (const id in (b[k] || {})) if (!out[k][id] || (b[k][id].upd || 0) > (out[k][id].upd || 0)) out[k][id] = b[k][id]; }
     if ((b.settings && b.settings.upd || 0) > (out.settings.upd || 0)) out.settings = b.settings;
+    if (b.people && (!out.people || (b.people.upd || 0) > (out.people.upd || 0))) out.people = b.people;
     return out;
   }
 
@@ -1405,6 +1518,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
