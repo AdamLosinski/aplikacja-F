@@ -1659,6 +1659,7 @@ const settleCat = () => DF.resolve(db, 'Rozliczenia wspólne');
 function shEffect(t) { // + = ona jest winna Tobie, − = Ty jesteś winien
   const v = DF.pln(db, t);
   if (t.cat === settleCat()) return -v;
+  if (t.swCorr) return v;
   if (t.payer === 'partner') return v * (t.split ?? 0.5);
   if (t.split != null && t.split < 1) return -v * (1 - t.split);
   return 0;
@@ -1677,10 +1678,11 @@ function renderShared() {
     $('#shSetup').onclick = () => { show('set:para'); const el = $('#pName'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } };
     $('#shList').innerHTML = ''; $('#shMore').classList.add('hidden'); return;
   }
-  const r = DF.settlement(db), b = r.balance;
+  const r = DF.settlement(db), swb = swBalance(), fromSw = swb && swb.src === 'sw', b = fromSw ? swb.v : r.balance;
   const msg = Math.abs(b) < 1 ? 'Jesteście rozliczeni.' : b > 0 ? `${L} jest Ci winna` : `Jesteś winien: ${L}`;
+  const swNote = fromSw ? `<p class="small" style="margin:6px 0 0">Saldo ze Splitwise (cała historia, eksport z ${esc(new Date((db.sw || {}).fetched).toLocaleDateString('pl-PL'))}). Kafelki i historia niżej to wyliczenie z wyciągów i Splitwise od ${esc(p.since ? fmtD(p.since) : 'początku danych')} – wyszłoby ${zl2.format(Math.abs(r.balance))} (${r.balance >= 0 ? 'jej dług' : 'Twój dług'}); różnica to rozliczenia sprzed tej daty i przelewy, których nie ma w Splitwise.</p>` : '';
   $('#shBal').innerHTML = `<h2>Rozliczenie z: ${esc(L)}</h2>
-    <div class="shbal"><span class="big" style="color:${Math.abs(b) < 1 ? 'var(--ink)' : b > 0 ? 'var(--ok)' : 'var(--accent)'}">${zl2.format(Math.abs(b))}</span><span>${esc(msg)}</span></div>
+    <div class="shbal"><span class="big" style="color:${Math.abs(b) < 1 ? 'var(--ink)' : b > 0 ? 'var(--ok)' : 'var(--accent)'}">${zl2.format(Math.abs(b))}</span><span>${esc(msg)}</span></div>${swNote}
     <div class="row" style="margin-top:14px"><button class="primary" id="shAdd">+ Dodaj wspólny wydatek</button><button id="shSettle"${Math.abs(b) < 1 ? ' disabled' : ''}>Rozlicz się</button><button id="shTx" class="link">Oznacz wydatek z wyciągu</button></div>
     <div class="kpis" style="margin-top:16px">
       <div class="kpi"><div class="l">Zapłaciłeś za wspólne</div><div class="v" style="font-size:24px">${zl0.format(r.sharedMine)}</div><div class="d">jej część ${zl0.format(r.owedToMe)}</div></div>
@@ -1693,11 +1695,15 @@ function renderShared() {
   $('#shSettle').onclick = () => settleDialog(b);
   $('#shTx').onclick = () => { $('#fShared').checked = false; $('#fAll').checked = false; ui.cats = new Set(); show('tx'); toast('Kliknij nazwę transakcji i wybierz podział z: ' + L); };
   const since = p.since || '', fl = $('#shFilter').value, sc = settleCat();
-  const list = allTx().filter(t => !t.xfer && (t.split != null || t.payer === 'partner' || t.cat === sc) && (!since || t.date >= since))
+  const list = allTx().filter(t => !t.xfer && (t.split != null || t.payer === 'partner' || t.cat === sc || t.swCorr) && (!since || t.date >= since))
     .filter(t => !fl || (fl === 'set' ? t.cat === sc : fl === 'her' ? t.payer === 'partner' : (t.cat !== sc && t.payer !== 'partner')))
     .sort((a, c) => c.date.localeCompare(a.date) || c.id.localeCompare(a.id));
   $('#shList').innerHTML = list.length ? list.slice(0, ui.shLimit).map(t => {
-    const e = shEffect(t), isSet = t.cat === sc, who = isSet ? (t.amount > 0 ? `${L} oddała Tobie` : `Ty oddałeś: ${L}`) : t.payer === 'partner' ? 'płaciła ' + L : 'płaciłeś Ty';
+    const e = shEffect(t), isSet = t.cat === sc, it = t.swCorr ? ((db.sw || {}).items || {})[t.sw] : null;
+    if (it) return `<div data-id="${esc(t.id)}" style="cursor:pointer"><span class="dd">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7))}<small>${esc(t.date.slice(0, 4))}</small></span>
+      <span class="nm">${esc(it.desc || 'Splitwise')}<small>płaciłeś Ty · rozliczone zbiorczo (bez pary w wyciągu) · ${esc(t.cat)}</small></span>
+      <span class="am">${zl2.format(it.cost)}<small style="color:var(--ok)">jej dług +${zl2.format(e)}</small></span></div>`;
+    const who = isSet ? (t.amount > 0 ? `${L} oddała Tobie` : `Ty oddałeś: ${L}`) : t.payer === 'partner' ? 'płaciła ' + L : 'płaciłeś Ty';
     return `<div data-id="${esc(t.id)}" style="cursor:pointer"><span class="dd">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7))}<small>${esc(t.date.slice(0, 4))}</small></span>
       <span class="nm">${esc(isSet ? 'Rozliczenie' + (t.title ? ' · ' + t.title : '') : (t.title && t.src === 'manual' ? t.title : DF.label(t)))}<small>${esc(who)}${isSet ? '' : ' · ' + esc(splitText(t)) + ' · ' + esc(t.cat)}</small></span>
       <span class="am">${zl2.format(Math.abs(DF.pln(db, t)))}<small style="color:${e > 0 ? 'var(--ok)' : e < 0 ? 'var(--accent)' : 'var(--mute)'}">${Math.abs(e) < 0.01 ? '—' : isSet ? (t.amount > 0 ? 'jej dług −' : 'Twój dług −') + zl2.format(Math.abs(e)) : e > 0 ? 'jej dług +' + zl2.format(e) : 'Twój dług +' + zl2.format(-e)}</small></span></div>`;

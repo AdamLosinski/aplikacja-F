@@ -573,7 +573,7 @@
       if (t.deleted || t.xfer || (since && t.date < since) || (upTo && t.date > upTo)) continue;
       const v = pln(db, t);
       if (t.cat === settle) { if (v > 0) r.paidIn += v; else r.paidOut -= v; continue; }
-      if (t.swCorr) { r.owedToMe += v; continue; }                    // korekta zbiorcza ze Splitwise = jej część
+      if (t.swCorr) { const it = ((db.sw || {}).items || {})[t.sw]; r.owedToMe += v; r.sharedMine += it ? it.cost : 2 * v; continue; }   // korekta zbiorcza ze Splitwise = jej część
       if (t.payer === 'partner') { r.iOwe += -v * (t.split ?? 0.5); r.sharedHers += -v; continue; }
       if (t.split != null && t.split < 1 && kindOf(db, t.cat) !== 'tr') { r.owedToMe += -v * (1 - t.split); r.sharedMine += -v; }
     }
