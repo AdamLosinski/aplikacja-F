@@ -2794,15 +2794,16 @@ function renderYear() {
   $$('#yrBox table.yt[data-k] tbody tr').forEach(tr => tr.onclick = () => yrCatDialog(tr.dataset.cat, A, B, LA, LB, all, bNoData));
 }
 function yrCatDialog(cat, A, B, LA, LB, all, bNoData) {
-  const mode = ui.mode, msA = yrMonths(A), msB = yrMonths(B);
-  const val = (m, r) => { const f = m + '-01' < r.from ? r.from : m + '-01', e = monthEnd(m) > r.to ? r.to : monthEnd(m); const s = DF.summary(db, all.filter(t => t.cat === cat && t.date >= f && t.date <= e), mode, ui.scope); return (s.cats[cat] || 0) + (s.incCats[cat] || 0); };
+  // „Wypłata z firmy” to nie kategoria transakcji, tylko przelew wewnętrzny z konta firmowego – liczę ją z pełnego podsumowania miesiąca
+  const mode = ui.mode, msA = yrMonths(A), msB = yrMonths(B), special = cat === DF.DRAW;
+  const val = (m, r) => { const f = m + '-01' < r.from ? r.from : m + '-01', e = monthEnd(m) > r.to ? r.to : monthEnd(m); const s = DF.summary(db, all.filter(t => (special || t.cat === cat) && t.date >= f && t.date <= e), mode, ui.scope); return (s.cats[cat] || 0) + (s.incCats[cat] || 0); };
   const rows = msA.map((m, i) => [m, val(m, A), msB[i] && !bNoData ? val(msB[i], B) : null]);
   const mx = Math.max(1, ...rows.flatMap(r => [r[1], r[2] || 0]));
   const sa = rows.reduce((s, r) => s + r[1], 0), sb = rows.reduce((s, r) => s + (r[2] || 0), 0);
   const SA = ui.cmp === 'custom' ? 'A' : A.from.slice(0, 4), SB = ui.cmp === 'custom' ? 'B' : B.from.slice(0, 4);
   dialog(cat, `${ui.cmp === 'custom' || A.to.slice(5) !== '12-31' ? `<p class="small mute" style="margin-top:0">${esc(SA)}: ${esc(LA)} · ${esc(SB)}: ${esc(LB)}</p>` : ''}<div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">${esc(SA)}</th>${bNoData ? '' : `<th class="num">${esc(SB)}</th>`}</tr></thead><tbody>${rows.map(([m, x, y]) => `<tr><td>${MONTHS[+m.slice(5) - 1]}</td><td class="num">${zl0.format(x)}<span class="ybar" style="width:${Math.round(x / mx * 50)}px"></span></td>${bNoData ? '' : `<td class="num">${y == null ? '—' : zl0.format(y)}<span class="ybar" style="opacity:.4;width:${Math.round((y || 0) / mx * 50)}px"></span></td>`}</tr>`).join('')}
     <tr><td><b>Razem</b></td><td class="num"><b>${zl0.format(sa)}</b></td>${bNoData ? '' : `<td class="num"><b>${zl0.format(sb)}</b></td>`}</tr></tbody></table></div>`,
-    [{ label: 'Pokaż transakcje', primary: true, onClick: () => { ui.per = 'custom'; ui.from = A.from; ui.to = A.to; $('#fAll').checked = false; ui.todo = false; ui.cats = new Set([cat]); $('#fType').value = ''; show('tx'); } }, { label: 'Zamknij' }]);
+    [{ label: 'Pokaż transakcje', primary: true, onClick: () => { ui.per = 'custom'; ui.from = A.from; ui.to = A.to; $('#fAll').checked = false; ui.todo = false; ui.cats = new Set([special ? DF.XFER : cat]); $('#fType').value = ''; show('tx'); } }, { label: 'Zamknij' }]);
 }
 function drawYr() {
   const svg = $('#yrSvg'), D = drawYr.d; if (!svg || !D || !svg.clientWidth) return;
