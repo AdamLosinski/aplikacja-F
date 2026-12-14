@@ -727,7 +727,8 @@
     };
   }
   function savingsOverview(db, from, to) {
-    const list = ownList(db).filter(o => o.type === 'savings' || o.type === 'invest');
+    // konta nieaktualne pomijam, jeśli zamknięto je przed początkiem okresu
+    const list = ownList(db).filter(o => (o.type === 'savings' || o.type === 'invest') && !(o.closed && o.closed <= from));
     const prevDay = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - 1); return x.toISOString().slice(0, 10); };
     return list.map(o => {
       const f = balanceFn(db, o), fl = ownFlows(db, o).filter(x => x.date >= from && x.date <= to);

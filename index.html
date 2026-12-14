@@ -2678,7 +2678,8 @@ function closeOwnDialog(o) {
     [{ label: 'Oznacz jako nieaktualne', primary: true, onClick: () => { const d = $('#clD').value; if (!d) { toast('Podaj datę'); return false; } o.closed = d; o.upd = Date.now(); persist(); render(); toast('Oznaczono jako nieaktualne'); } }, { label: 'Anuluj' }]);
 }
 function renderAccs() {
-  const asOf = todayIso(), bs = DF.accBalances(db, asOf);
+  // konta oznaczone jako nieaktualne (od dziś lub wcześniej) nie pojawiają się w Majątku
+  const asOf = todayIso(), bs = DF.accBalances(db, asOf).filter(x => !(x.o.closed && x.o.closed <= asOf));
   const fmtC = (v, c) => c === 'PLN' ? zl2.format(v) : new Intl.NumberFormat('pl-PL', { style: 'currency', currency: c }).format(v);
   const rows = bs.sort((a, b) => !!a.o.closed - !!b.o.closed || (a.o.type || '').localeCompare(b.o.type || '') || (b.pl ?? 0) - (a.pl ?? 0)).map(x =>
     `<div${x.o.closed ? ' class="mute"' : ''}><span>${esc(x.o.name)}<small>${x.o.closed ? 'nieaktualne od ' + esc(fmtD(x.o.closed)) + ' · ' : ''}${esc(DF.typeName(db, x.o.type))}${x.o.accId ? '' : ' · ostatni wpisany stan + przelewy'}${x.cur !== 'PLN' ? (x.rate ? ` · ≈ ${zl2.format(x.pl)} (kurs ${x.rate.toFixed(4).replace('.', ',')})` : ' · brak kursu – nie liczę do sumy') : ''}</small></span><span class="num">${fmtC(x.bal, x.cur)}</span></div>`);
