@@ -134,7 +134,9 @@ table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;fon
 @media(max-width:700px){.per{width:100%}#perCustom:not(.hidden){display:flex;flex:1 1 100%;gap:6px;align-items:center}.per select{flex:0 1 auto;max-width:34%}.per input[type=month],.per input[type=date]{flex:1 1 0;min-width:0;width:0}.per .arr{flex:0 0 auto;padding:0 6px}}
 html{overflow-x:hidden}
 .hbtns{display:flex;gap:4px;order:5}
-body.lite nav.tabs button[data-v=ws],body.lite nav.tabs button[data-v=firmg],body.lite #scopeSeg,body.lite #modeSeg,body.lite #firmPanel,body.lite #whoSeg,body.lite [data-sp=para],body.lite .nolite{display:none!important}#whoSeg{order:4}
+body.lite nav.tabs button[data-v=ws],body.lite nav.tabs button[data-v=firmg],body.lite #scopeSeg,body.lite #modeSeg,body.lite #firmPanel,body.lite #whoSeg,body.lite [data-sp=para],body.lite .nolite,body.lite #fcScope,body.lite #fScope,body.lite #yrScope,body.lite #catTbl th:nth-child(4),body.lite #catTbl td:nth-child(4){display:none!important}
+body:not(.lite) [data-sp=pomoc],body:not(.lite) #helpBtn{display:none!important}
+.help h3{margin:18px 0 6px}.help li{margin:4px 0}#whoSeg{order:4}
 .ico{min-height:40px;min-width:40px;padding:0;border:1px solid var(--rule);background:var(--panel);border-radius:10px;display:inline-grid;place-items:center}
 .ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ico[aria-current=page]{background:var(--ink);color:var(--bg)}
@@ -193,6 +195,7 @@ nav.tabs svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1
   <button id="reauth" class="hidden primary">Synchronizuj</button>
   <div class="hbtns"><button id="srchBtn" class="ico" aria-label="Szukaj transakcji" title="Szukaj"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
   <button id="addBtn" class="ico" aria-label="Dodaj: import, wydatek" title="Dodaj"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="helpBtn" class="ico" aria-label="Pomoc" title="Pomoc" style="font-weight:700;font-size:18px">?</button>
   <button id="gearBtn" class="ico" data-v="set" aria-label="Ustawienia" title="Ustawienia"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button></div>
   <nav class="tabs" aria-label="Sekcje">
     <button data-v="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Start</span><b class="badge hidden" id="homeBadge"></b></button>
@@ -587,7 +590,7 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
 <section id="v-set" class="hidden">
   <div class="sets">
     <div class="panel wide" data-sp="kat"><h2>Kategorie</h2>
-      <p class="small mute">Zmień nazwę, typ lub oznacz kategorię jako firmową. Usunięta kategoria przenosi swoje transakcje i reguły do wybranej innej.</p>
+      <p class="small mute">Zmień nazwę, typ<span class="nolite"> lub oznacz kategorię jako firmową</span>. Usunięta kategoria przenosi swoje transakcje i reguły do wybranej innej.</p>
       <div class="scroll cards" id="catTbl"></div>
       <div class="row" style="margin-top:12px"><input id="newCat" placeholder="Nowa kategoria" style="flex:2;min-width:180px"><select id="newKind" style="flex:1;min-width:140px"><option value="exp">wydatek</option><option value="inc">wpływ</option><option value="sav">oszczędności</option><option value="tr">pomijana (przelew)</option></select><select id="newGrp" style="flex:1;min-width:150px" aria-label="Rodzaj"></select><button id="addCat">Dodaj</button></div>
       <h3 style="margin-top:20px">Rodzaje kategorii</h3>
@@ -642,6 +645,31 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
       <label for="setAfter">Plik po imporcie (tylko przy dostępie do całego Dysku)</label><select id="setAfter"><option value="trash">przenieś do kosza Dysku (zalecane – wyciągi nie są szyfrowane)</option><option value="move">przenieś do „Zaimportowane”</option></select>
       <p class="small mute">Adres aplikacji (dla Google Cloud): <code id="originTxt2"></code></p>
       <button id="saveDrive">Zapisz</button></div>
+    <div class="panel wide help" data-sp="pomoc"><h2>Pomoc – jak korzystać z Budżetu domowego</h2>
+      <p>Budżet domowy czyta wyciągi z Twojego banku, sam przypisuje wydatki do kategorii i pokazuje, ile wydajesz, na co i jak to wygląda w czasie. Dane są zaszyfrowane Twoim hasłem i zapisane na Twoim Dysku Google – nikt poza Tobą ich nie odczyta.</p>
+      <h3>Pierwsze kroki</h3>
+      <ol>
+        <li><b>Dostęp do Google.</b> Aplikacja jest w fazie testów, więc Twój adres Gmail musi zostać dodany do listy testerów. Napisz do osoby, która udostępniła Ci aplikację<span id="helpContact"></span>, i podaj swój adres Gmail.</li>
+        <li><b>Otwórz link</b>, który dostałeś (zawiera identyfikator połączenia z Google). Na telefonie możesz potem dodać aplikację do ekranu głównego.</li>
+        <li><b>Ustaw hasło</b> (min. 12 znaków) i kliknij „Otwórz z Dysku Google”. Zaloguj się swoim kontem Google i zgódź na dostęp do plików aplikacji. Hasła nie da się odzyskać – zapisz je w bezpiecznym miejscu.</li>
+        <li><b>Wczytaj wyciąg.</b> W bankowości internetowej Erste: Historia → wybierz okres → Pobierz → CSV. W aplikacji: Transakcje → Import → wybierz plik (albo przycisk „+” w nagłówku). Najlepiej wczytać od razu kilka miesięcy wstecz.</li>
+        <li><b>Przejrzyj kategorie.</b> Transakcje → Do przejrzenia. Zmiana kategorii z zaznaczonym „zapamiętaj” tworzy regułę – podobne transakcje kategoryzują się już same.</li>
+        <li><b>Wpisz swoje imię i nazwisko</b> (Ustawienia → Konto i bezpieczeństwo → Ty), żeby przelewy między Twoimi kontami nie liczyły się jako wydatki.</li>
+      </ol>
+      <h3>Co jest w aplikacji</h3>
+      <ul>
+        <li><b>Start</b> – Do zrobienia (co warto sprawdzić), najbliższe płatności, podsumowanie miesiąca (wpływy, wydatki, odłożone, zostało), wydatki według kategorii, wpływy według rodzaju i wykres ostatnich 12 miesięcy. Okres zmieniasz u góry (miesiąc, kwartał, rok, własny zakres).</li>
+        <li><b>Rok i porównania</b> – podsumowanie roku, porównanie z poprzednim rokiem lub dowolnymi okresami, zmiany w kategoriach i tabela wszystkich lat.</li>
+        <li><b>Transakcje</b> – wszystkie operacje z wyszukiwarką i filtrami; „Do przejrzenia” – te, których kategorię warto potwierdzić; „Import” – wczytywanie wyciągów.</li>
+        <li><b>Plan</b> – prognoza do końca miesiąca i budżety na kategorie; „Płatności i media” – stałe opłaty wykryte w wyciągach i kalendarz płatności.</li>
+      </ul>
+      <h3>Ustawienia</h3>
+      <ul>
+        <li><b>Kategorie i reguły</b> – zmiana nazwy i typu kategorii, dodawanie nowych, rodzaje (grupy kategorii). Reguły powstają, gdy przy zmianie kategorii zostawisz „zapamiętaj”; możesz dodać warunek (słowo w opisie, zakres kwoty). „Przelicz kategorie” przypisuje kategorie od nowa wszystkim transakcjom, których nie zmieniałeś ręcznie.</li>
+        <li><b>Konta</b> – Twoje konta własne. Przelewy między nimi nie są wydatkami ani wpływami. Typ konta decyduje o liczeniu: oszczędnościowe – trafia do „Odłożone”. Konto, którego już nie używasz, oznacz jako „nieaktualne”.</li>
+        <li><b>Konto i bezpieczeństwo</b> – Twoje imię i nazwisko, Mój dzień miesiąca (np. dzień wypłaty), połączenie z Dyskiem, kopia zapasowa, zmiana hasła, wylogowanie.</li>
+      </ul>
+    </div>
     <div class="panel" data-sp="bez"><h2>Bezpieczeństwo i kopia</h2>
       <div class="row"><button id="backup">Pobierz kopię (zaszyfrowaną)</button><label class="small" style="margin:0"><input type="file" id="restore" accept=".json" style="max-width:260px"></label></div>
       <label for="newPw">Zmień hasło</label><div class="row"><input id="newPw" type="password" style="flex:1" autocomplete="new-password"><button id="chPw">Zmień</button></div>
@@ -705,8 +733,9 @@ const NS = LITE ? 'bd-' : '';
 if (LITE) document.body.classList.add('lite');
 const store = { get(k) { try { return localStorage.getItem(NS + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(NS + k, v); } catch (e) {} } };
 let conf = { clientId: '', folder: LITE ? 'Budzet' : 'Finanse', after: 'trash', scope: 'file' };
+const DATA_FILE = LITE ? 'budzet.json' : 'dane.json';
 // link z ?cid=… ustawia identyfikator klienta Google (nie jest tajny) – wygodne przy udostępnianiu aplikacji innej osobie
-try { const q = new URLSearchParams(location.search), cid = q.get('cid'); if (cid && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(cid)) { conf.clientId = cid; localStorage.setItem(NS + 'df-conf', JSON.stringify({ ...JSON.parse(localStorage.getItem(NS + 'df-conf') || '{}'), clientId: cid })); history.replaceState(null, '', location.pathname); } } catch (e) {}
+try { const q = new URLSearchParams(location.search), cid = q.get('cid'), kt = q.get('kontakt'); const upd = {}; if (cid && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(cid)) { conf.clientId = cid; upd.clientId = cid; } if (kt && /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(kt)) { conf.contact = kt; upd.contact = kt; } if (Object.keys(upd).length) { localStorage.setItem(NS + 'df-conf', JSON.stringify({ ...JSON.parse(localStorage.getItem(NS + 'df-conf') || '{}'), ...upd })); history.replaceState(null, '', location.pathname); } } catch (e) {}
 try { Object.assign(conf, JSON.parse(store.get('df-conf') || '{}')); } catch (e) {}
 const saveConf = () => store.set('df-conf', JSON.stringify(conf));
 
@@ -714,6 +743,7 @@ const saveConf = () => store.set('df-conf', JSON.stringify(conf));
 // db – widok aktywnej osoby (Ja / partnerka / Razem); ROOT – pełna baza, która jest szyfrowana i zapisywana
 let ROOT = null, who = 'me';
 function adopt(root) { if (LITE && root && root.settings && !root.settings.taxDates) root.settings.taxDates = { on: false, vat: false };
+  if (LITE && root && root.settings && !root.settings.liteCats) DF.liteCats(root);
   ROOT = root; if (!DF.pairOn(ROOT)) who = 'me'; db = DF.personView(ROOT, who); const m0 = ui.month; ui.month = m0 === today() ? curMonth() : (applyCycle(), m0); return db; }
 function syncRoot() { if (ROOT && db && db !== ROOT) DF.syncView(ROOT, db); return ROOT || db; }
 function setWho(w) { syncRoot(); who = w; db = DF.personView(ROOT, who); if (who === 'all') ui.mode = 'cash'; render(); renderWho(); }
@@ -786,14 +816,14 @@ const Drive = (() => {
   async function open() {
     if (conf.scope !== 'wide') {
       // przy dostępie „tylko pliki aplikacji” widać wyłącznie pliki utworzone przez aplikację – szukamy jej pliku z danymi
-      const fs = (await find(`name='dane.json' and trashed=false`, 'files(id,name,version,parents,modifiedTime)')).sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
+      const fs = (await find(`name='${DATA_FILE}' and trashed=false`, 'files(id,name,version,parents,modifiedTime)')).sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
       if (fs[0]) { fileId = fs[0].id; version = fs[0].version; ids.root = (fs[0].parents || [])[0] || await folder(conf.folder || 'Finanse', 'root'); return g(API + '/files/' + fs[0].id + '?alt=media', {}, 'text'); }
       ids.root = await folder(conf.folder || 'Finanse', 'root'); fileId = null; return null;
     }
     ids.root = await folder(conf.folder || 'Finanse', 'root');
     ids.inbox = await folder('Wyciagi', ids.root);
     ids.done = await folder('Zaimportowane', ids.inbox);
-    const f = (await find(`name='dane.json' and '${ids.root}' in parents and trashed=false`))[0];
+    const f = (await find(`name='${DATA_FILE}' and '${ids.root}' in parents and trashed=false`))[0];
     if (!f) { fileId = null; return null; }
     fileId = f.id; version = f.version;
     return g(API + '/files/' + f.id + '?alt=media', {}, 'text');
@@ -802,7 +832,7 @@ const Drive = (() => {
     if (!token) throw new Error('Brak połączenia z Dyskiem');
     if (!fileId) {
       const b = 'df' + Math.random().toString(36).slice(2);
-      const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: 'dane.json', parents: [ids.root], mimeType: 'application/json' })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${b}--`;
+      const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DATA_FILE, parents: [ids.root], mimeType: 'application/json' })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${b}--`;
       const r = await g(UP + '/files?uploadType=multipart&fields=id,version', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
       fileId = r.id; version = r.version; return;
     }
@@ -1061,10 +1091,10 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); importFile
 // ================= WIDOKI =================
 // Nawigacja: 5 sekcji (+ ustawienia pod zębatką), w każdej podwidoki
 const GROUPS = LITE ? {
-  home: [['dash', 'Start']],
+  home: [['dash', 'Start'], ['yr', 'Rok i porównania']],
   txg: [['tx', 'Wszystkie'], ['rev', 'Do przejrzenia'], ['imp', 'Import']],
   plan: [['fc', 'Prognoza i budżety'], ['fix', 'Płatności i media']],
-  set: [['set:kat', 'Kategorie i reguły'], ['set:konta', 'Konta'], ['set:bez', 'Konto i bezpieczeństwo']]
+  set: [['set:kat', 'Kategorie i reguły'], ['set:konta', 'Konta'], ['set:bez', 'Konto i bezpieczeństwo'], ['set:pomoc', 'Pomoc']]
 } : {
   home: [['dash', 'Start'], ['yr', 'Rok i porównania']],
   txg: [['tx', 'Wszystkie'], ['rev', 'Do przejrzenia'], ['sh', 'Wspólne'], ['imp', 'Import']],
@@ -1920,7 +1950,7 @@ function fixDialog(f) {
     <div class="row"><div style="flex:1;min-width:130px"><label for="fxE">Jak często</label><select id="fxE">${Object.entries(EVERY).map(([k, l]) => `<option value="${k}"${+k === (f.every || 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
     <div style="flex:1;min-width:130px"><label for="fxS">Pierwsza płatność (miesiąc)</label><input id="fxS" type="month" value="${esc(f.start || todayIso().slice(0, 7))}"></div></div>
     <div class="row"><div style="flex:1;min-width:130px"><label for="fxK">Rodzaj</label><select id="fxK"><option value="exp"${f.kind !== 'inc' ? ' selected' : ''}>koszt</option><option value="inc"${f.kind === 'inc' ? ' selected' : ''}>wpływ</option></select></div>
-    <div style="flex:1;min-width:130px"><label for="fxP">Zakres</label><select id="fxP"><option value="prywatne">prywatne</option><option value="firma"${f.scope === 'firma' ? ' selected' : ''}>firma</option></select></div></div>
+    <div class="nolite" style="flex:1;min-width:130px"><label for="fxP">Zakres</label><select id="fxP"><option value="prywatne">prywatne</option><option value="firma"${f.scope === 'firma' ? ' selected' : ''}>firma</option></select></div></div>
     <label for="fxC">Kategoria</label><select id="fxC">${catOptions(f.cat)}</select>
     ${isNew ? '' : `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:14px"><input type="checkbox" id="fxO" style="width:auto;min-height:0"${f.off ? ' checked' : ''}> wyłącz (nie licz w prognozie i kalendarzu)</label>`}`;
   const save = () => {
@@ -2315,7 +2345,8 @@ function renderSet() {
     };
   });
   // partnerka
-  const p = db.settings.partner;
+  // ustawienia partnerki zawsze z pełnej bazy – w widoku partnerki jej „partnerem” jesteś Ty, ale tu pokazuję i edytuję Twoje ustawienia
+  const p = (ROOT || db).settings.partner;
   { const c = cyc(); $('#cycDay').value = c.day || ''; $('#cycPer').checked = c.mode === 'period'; }
   $('#pairOn').checked = DF.pairOn(ROOT);
   $('#pairOn').onchange = e => { syncRoot(); ROOT.people = ROOT.people || {}; ROOT.people.p = ROOT.people.p || { name: (ROOT.settings.partner || {}).label || ((ROOT.settings.partner || {}).name || '').split(' ')[0] || 'Partnerka', owners: [] };
@@ -2999,7 +3030,9 @@ $('#chPw').onclick = async () => {
 
 autoUnlock();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-if (LITE) { const h = $('#tyH'); if (h) h.textContent = 'Ty'; }
+if (LITE) { const h = $('#tyH'); if (h) h.textContent = 'Ty';
+  $('#helpBtn').onclick = () => show('set:pomoc');
+  if (conf.contact) $('#helpContact').textContent = ' (' + conf.contact + ')'; }
 }
 </script>
 </body>

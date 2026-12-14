@@ -242,6 +242,31 @@
     ['g-inc-pra', 'Praca', 'inc', ['Wynagrodzenie', 'Przychód firmy']],
     ['g-exp-other', 'Pozostałe', 'exp', []], ['g-inc-other', 'Pozostałe', 'inc', []], ['g-sav-other', 'Pozostałe', 'sav', []], ['g-tr-other', 'Pozostałe', 'tr', []]
   ];
+  // Uproszczone kategorie dla aplikacji „Budżet domowy” (bez firmy); stare nazwy z reguł wbudowanych przechodzą aliasem
+  const LITE_CATS = [
+    ['Jedzenie', 'exp', 'g-exp-cod'], ['Restauracje i kawiarnie', 'exp', 'g-exp-prz'], ['Zakupy', 'exp', 'g-exp-cod'], ['Mieszkanie i rachunki', 'exp', 'g-exp-dom'],
+    ['Kredyty i raty', 'exp', 'g-exp-dom'], ['Transport', 'exp', 'g-exp-tra'], ['Zdrowie', 'exp', 'g-exp-cod'], ['Sport i hobby', 'exp', 'g-exp-prz'],
+    ['Dzieci', 'exp', 'g-exp-cod'], ['Zwierzęta', 'exp', 'g-exp-cod'], ['Ubezpieczenia', 'exp', 'g-exp-dom'], ['Subskrypcje', 'exp', 'g-exp-prz'],
+    ['Rozrywka', 'exp', 'g-exp-prz'], ['Podróże', 'exp', 'g-exp-prz'], ['Prezenty i okazje', 'exp', 'g-exp-prz'], ['Edukacja', 'exp', 'g-exp-roz'],
+    ['Gotówka', 'exp', 'g-exp-cod'], ['Podatki i opłaty', 'exp', 'g-exp-dom'], ['Inne wydatki', 'exp', 'g-exp-other'],
+    ['Wynagrodzenie', 'inc', 'g-inc-pra'], ['Zwroty', 'inc', 'g-inc-other'], ['Inne wpływy', 'inc', 'g-inc-other'], [XFER, 'tr', 'g-tr-other']
+  ];
+  const LITE_ALIAS = { 'Restauracje': 'Restauracje i kawiarnie', 'Transport i auto': 'Transport', 'Mieszkanie i media': 'Mieszkanie i rachunki', 'Kredyty': 'Kredyty i raty',
+    'Karta kredytowa': 'Kredyty i raty', 'Zdrowie i sport': 'Zdrowie', 'Podatki i urzędy': 'Podatki i opłaty', 'Firma: ZUS i księgowość': 'Podatki i opłaty',
+    'Firma: koszty': 'Inne wydatki', 'Przychód firmy': 'Inne wpływy', 'Rozliczenia wspólne': 'Inne wpływy' };
+  const LITE_GROUPS = [['g-exp-dom', 'Dom i rachunki', 'exp'], ['g-exp-cod', 'Codzienne', 'exp'], ['g-exp-tra', 'Transport', 'exp'], ['g-exp-prz', 'Przyjemności', 'exp'],
+    ['g-exp-roz', 'Rozwój', 'exp'], ['g-inc-pra', 'Praca', 'inc'], ['g-exp-other', 'Pozostałe', 'exp'], ['g-inc-other', 'Pozostałe', 'inc'], ['g-sav-other', 'Pozostałe', 'sav'], ['g-tr-other', 'Pozostałe', 'tr']];
+  function liteCats(db) {
+    const now = Date.now();
+    db.catAlias = Object.assign({}, db.catAlias || {}, LITE_ALIAS);
+    const keep = (db.categories || []).filter(c => !c.deleted && !LITE_ALIAS[c.name] && !LITE_CATS.some(x => x[0] === c.name) && !DEFAULT_CATS.some(x => x.name === c.name));
+    db.categories = LITE_CATS.map(([name, kind, group]) => ({ name, kind, scope: '', group, upd: now })).concat(keep);
+    db.groups = LITE_GROUPS.map(([id, name, kind]) => ({ id, name, kind, upd: now })).concat((db.groups || []).filter(g => !LITE_GROUPS.some(x => x[0] === g.id) && g.id !== 'g-exp-fir'));
+    for (const t of Object.values(db.tx || {})) if (LITE_ALIAS[t.cat]) { t.cat = LITE_ALIAS[t.cat]; if (t.scope === 'firma') t.scope = 'prywatne'; t.upd = now; }
+    for (const r of db.rules || []) if (LITE_ALIAS[r.cat]) { r.cat = LITE_ALIAS[r.cat]; r.scope = ''; r.upd = now; }
+    db.settings.liteCats = 1; db.settings.upd = now;
+    return db;
+  }
   const otherGroup = kind => 'g-' + kind + '-other';
   const groupList = (db, kind) => (db.groups || []).filter(g => !g.deleted && (!kind || g.kind === kind))
     .sort((a, b) => (a.id === otherGroup(a.kind)) - (b.id === otherGroup(b.kind)) || a.name.localeCompare(b.name, 'pl'));
@@ -1519,6 +1544,6 @@
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);
