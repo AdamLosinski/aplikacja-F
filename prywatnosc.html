@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polityka prywatności – Domowe Finanse i Budżet domowy</title>
+<style>
+  body { font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1d1d1b; background: #faf8f3; margin: 0; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 28px 0 6px; }
+  p, li { margin: 6px 0; }
+  .mute { color: #6b675e; font-size: 14px; }
+  a { color: #1f5fa8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Polityka prywatności</h1>
+  <p class="mute">Dotyczy aplikacji „Domowe Finanse” (adamlosinski.github.io/aplikacja-F/) oraz „Budżet domowy” (adamlosinski.github.io/aplikacja-F/budzet/). Obowiązuje od 15 grudnia 2026 r.</p>
+
+  <h2>W skrócie</h2>
+  <p>Aplikacja działa w całości w Twojej przeglądarce. Twoje dane finansowe są szyfrowane na Twoim urządzeniu hasłem, które znasz tylko Ty, i zapisywane na Twoim własnym Dysku Google. Autor aplikacji nie ma do nich dostępu, nie prowadzi serwera z danymi użytkowników, nie używa analityki ani reklam i niczego nie sprzedaje ani nie udostępnia.</p>
+
+  <h2>Jakie dane przetwarza aplikacja</h2>
+  <ul>
+    <li>Dane, które sam(a) wczytujesz lub wpisujesz: wyciągi bankowe (CSV), transakcje, kategorie, budżety, ustawienia, imię i nazwisko do rozpoznawania przelewów między własnymi kontami.</li>
+    <li>Wszystkie te dane są przetwarzane lokalnie w przeglądarce i przed zapisem szyfrowane (AES-256-GCM, klucz wyprowadzany z Twojego hasła algorytmem PBKDF2).</li>
+  </ul>
+
+  <h2>Dostęp do Google (Dysk Google)</h2>
+  <ul>
+    <li>Aplikacja prosi wyłącznie o zakres <code>drive.file</code>: może tworzyć i zmieniać tylko pliki, które sama utworzyła (folder aplikacji z zaszyfrowanym plikiem danych), albo które wskażesz jej sam(a). Nie widzi pozostałych plików na Twoim Dysku.</li>
+    <li>Token dostępu Google jest używany tylko w Twojej przeglądarce do odczytu i zapisu zaszyfrowanego pliku danych. Nie jest przesyłany autorowi ani nikomu innemu.</li>
+    <li>Korzystanie z informacji otrzymanych z interfejsów API Google i ich przekazywanie do innych aplikacji jest zgodne z <a href="https://developers.google.com/terms/api-services-user-data-policy">Zasadami dotyczącymi danych użytkownika w usługach interfejsów API Google</a>, w tym z wymaganiami dotyczącymi ograniczonego użytkowania (Limited Use).</li>
+    <li>Dane uzyskane przez interfejsy API Google nie są wykorzystywane do reklam, nie są sprzedawane, nie są czytane przez ludzi i nie służą do trenowania modeli sztucznej inteligencji.</li>
+  </ul>
+
+  <h2>Dane na urządzeniu</h2>
+  <p>Aplikacja zapisuje w pamięci przeglądarki (localStorage, IndexedDB) zaszyfrowaną kopię danych i ustawienia połączenia, żeby działać szybciej i bez internetu. Jeśli wybierzesz „Zapamiętaj to urządzenie”, klucz do danych jest przechowywany w przeglądarce przez wybrany okres. Aplikacja nie używa plików cookie do śledzenia.</p>
+
+  <h2>Usługi zewnętrzne</h2>
+  <ul>
+    <li>Strona jest hostowana w GitHub Pages; GitHub może rejestrować techniczne dane połączenia (np. adres IP) zgodnie z własną polityką prywatności.</li>
+    <li>Logowanie i zapis danych odbywa się przez usługi Google (Google Identity Services, Google Drive API) na zasadach Google.</li>
+    <li>Dodatkowe integracje dostępne tylko w „Domowe Finanse” (np. inFakt, Splitwise) są włączane wyłącznie przez użytkownika i łączą się z tymi usługami na jego koncie.</li>
+  </ul>
+
+  <h2>Usunięcie danych i cofnięcie dostępu</h2>
+  <ul>
+    <li>Dane usuniesz, kasując folder aplikacji („Budzet” lub „Finanse”) ze swojego Dysku Google oraz czyszcząc dane witryny w przeglądarce.</li>
+    <li>Dostęp aplikacji do konta Google cofniesz na stronie <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+  </ul>
+
+  <h2>Kontakt</h2>
+  <p>Pytania dotyczące prywatności kieruj na adres e-mail pomocy widoczny na ekranie logowania Google tej aplikacji.</p>
+
+  <h2>Zmiany</h2>
+  <p>O istotnych zmianach tej polityki informujemy, aktualizując datę na początku tej strony.</p>
+</main>
+</body>
+</html>
