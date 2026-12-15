@@ -649,12 +649,11 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
       <p>Budżet domowy czyta wyciągi z Twojego banku, sam przypisuje wydatki do kategorii i pokazuje, ile wydajesz, na co i jak to wygląda w czasie. Dane są zaszyfrowane Twoim hasłem i zapisane na Twoim Dysku Google – nikt poza Tobą ich nie odczyta.</p>
       <h3>Pierwsze kroki</h3>
       <ol>
-        <li><b>Dostęp do Google.</b> Aplikacja jest w fazie testów, więc Twój adres Gmail musi zostać dodany do listy testerów. Napisz do osoby, która udostępniła Ci aplikację<span id="helpContact"></span>, i podaj swój adres Gmail.</li>
-        <li><b>Otwórz link</b>, który dostałeś (zawiera identyfikator połączenia z Google). Na telefonie możesz potem dodać aplikację do ekranu głównego.</li>
-        <li><b>Ustaw hasło</b> (min. 12 znaków) i kliknij „Otwórz z Dysku Google”. Zaloguj się swoim kontem Google i zgódź na dostęp do plików aplikacji. Hasła nie da się odzyskać – zapisz je w bezpiecznym miejscu.</li>
+        <li><b>Otwórz link aplikacji</b> i dodaj ją do ekranu głównego telefonu (Chrome: menu ⋮ → „Dodaj do ekranu głównego”; Safari: Udostępnij → „Do ekranu początkowego”).</li>
+        <li><b>Ustaw hasło</b> (min. 12 znaków) i kliknij „Otwórz z Dysku Google”. Zaloguj się swoim kontem Google i zgódź na dostęp do plików aplikacji. Hasła nie da się odzyskać – zapisz je w bezpiecznym miejscu. Jeśli Google pokaże „Odmowa dostępu”, napisz do osoby, która udostępniła Ci aplikację<span id="helpContact"></span>.</li>
+        <li><b>Odpowiedz na dwa pytania</b> kreatora (imię i nazwisko, dzień wypłaty) – możesz je pominąć i uzupełnić później w Ustawieniach.</li>
         <li><b>Wczytaj wyciąg.</b> W bankowości internetowej Erste: Historia → wybierz okres → Pobierz → CSV. W aplikacji: Transakcje → Import → wybierz plik (albo przycisk „+” w nagłówku). Najlepiej wczytać od razu kilka miesięcy wstecz.</li>
         <li><b>Przejrzyj kategorie.</b> Transakcje → Do przejrzenia. Zmiana kategorii z zaznaczonym „zapamiętaj” tworzy regułę – podobne transakcje kategoryzują się już same.</li>
-        <li><b>Wpisz swoje imię i nazwisko</b> (Ustawienia → Konto i bezpieczeństwo → Ty), żeby przelewy między Twoimi kontami nie liczyły się jako wydatki.</li>
       </ol>
       <h3>Co jest w aplikacji</h3>
       <ul>
@@ -734,6 +733,8 @@ if (LITE) document.body.classList.add('lite');
 const store = { get(k) { try { return localStorage.getItem(NS + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(NS + k, v); } catch (e) {} } };
 let conf = { clientId: '', folder: LITE ? 'Budzet' : 'Finanse', after: 'trash', scope: 'file' };
 const DATA_FILE = LITE ? 'budzet.json' : 'dane.json';
+// Budżet domowy: identyfikator klienta Google wpisany na stałe (nie jest tajny) – użytkownik nic nie konfiguruje
+const BUILT_CID = '591360156462-cp17it1hi1307p2cs2s5ac7qm7240lla.apps.googleusercontent.com';
 // link z ?cid=… ustawia identyfikator klienta Google (nie jest tajny) – wygodne przy udostępnianiu aplikacji innej osobie
 try { const q = new URLSearchParams(location.search), cid = q.get('cid'), kt = q.get('kontakt'); const upd = {}; if (cid && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(cid)) { conf.clientId = cid; upd.clientId = cid; } if (kt && /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(kt)) { conf.contact = kt; upd.contact = kt; } if (Object.keys(upd).length) { localStorage.setItem(NS + 'df-conf', JSON.stringify({ ...JSON.parse(localStorage.getItem(NS + 'df-conf') || '{}'), ...upd })); history.replaceState(null, '', location.pathname); } } catch (e) {}
 try { Object.assign(conf, JSON.parse(store.get('df-conf') || '{}')); } catch (e) {}
@@ -883,8 +884,10 @@ async function flush() {
 
 // ================= ODBLOKOWANIE =================
 $('#originTxt').textContent = $('#originTxt2').textContent = location.origin;
+if (LITE) { if (BUILT_CID && !conf.clientId) conf.clientId = BUILT_CID; conf.scope = 'file'; }
 $('#cfgClient').value = conf.clientId;
 if (!conf.clientId) $('#cfgBox').open = true;
+if (LITE && conf.clientId) $('#cfgBox').classList.add('hidden');
 Drive.init().catch(e => { $('#lockErr').textContent = e.message; });
 $('#cfgSave').onclick = async () => {
   conf.clientId = $('#cfgClient').value.trim(); saveConf();
@@ -956,6 +959,30 @@ function openApp() {
   swRecompute(); show('home');
   takeShared();
   setTimeout(maybeIfkSync, 1500); setTimeout(maybeSwSync, 2200);
+  if (LITE && !Object.keys(db.tx).length && !db.settings.wizard) setTimeout(startWizard, 400);
+}
+// Budżet domowy: kreator pierwszego uruchomienia – imię, dzień wypłaty, pierwszy wyciąg
+function startWizard() {
+  const done = () => { db.settings.wizard = 1; db.settings.upd = Date.now(); persist(); };
+  dialog('Witaj w Budżecie domowym', `<p>Dwa krótkie pytania, potem wczytasz pierwszy wyciąg.</p>
+    <label for="wzN">Twoje imię i nazwisko (tak jak w przelewach)</label><input id="wzN" placeholder="np. Anna Kowalska" value="${esc((db.settings.owners || []).join(', '))}">
+    <p class="small mute" style="margin:4px 0 0">Dzięki temu przelewy między Twoimi kontami nie liczą się jako wydatki.</p>
+    <label for="wzD">Dzień wypłaty (opcjonalnie)</label><input id="wzD" type="number" min="1" max="28" inputmode="numeric" placeholder="np. 10">
+    <p class="small mute" style="margin:4px 0 0">Na Starcie zobaczysz płatności do tego dnia. Możesz to zmienić w Ustawieniach.</p>`,
+    [{ label: 'Dalej', primary: true, onClick: () => {
+      const n = $('#wzN').value.split(',').map(x => x.trim()).filter(Boolean), d = parseInt($('#wzD').value);
+      if (n.length) db.settings.owners = n;
+      if (d >= 1 && d <= 28) db.settings.cycle = { day: d, mode: 'until' };
+      done(); setTimeout(wizardImport, 200);
+    } }, { label: 'Pomiń', onClick: () => { done(); } }]);
+}
+function wizardImport() {
+  dialog('Wczytaj pierwszy wyciąg', `<ol class="small" style="padding-left:18px;margin:0">
+      <li>Zaloguj się do bankowości internetowej Erste <b>na komputerze</b>.</li>
+      <li>Historia → wybierz rachunek i okres (najlepiej kilka miesięcy wstecz).</li>
+      <li>Pobierz → format <b>CSV</b>.</li>
+      <li>Wczytaj plik tutaj. Na telefonie możesz też otworzyć plik i wybrać „Udostępnij” → Budżet.</li></ol>`,
+    [{ label: 'Wybierz plik', primary: true, onClick: () => { show('imp'); setTimeout(() => $('#file').click(), 50); } }, { label: 'Później' }]);
 }
 // Zaufane urządzenie: otwórz od razu z zaszyfrowanej kopii na tym urządzeniu
 async function autoUnlock() {
