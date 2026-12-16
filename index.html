@@ -302,6 +302,8 @@ table.yt td,table.yt th{padding:8px 6px}table.yt tbody tr{cursor:pointer}table.y
 .ti.z{opacity:.45}
 .ti.sp{font-weight:600}
 .tree .tclr{margin:6px 0 0;font-size:13px}
+.tree{position:relative}.tfold{position:absolute;top:4px;right:0;z-index:1;border:0;background:none;min-height:32px;padding:2px 8px;color:var(--mute);font-size:18px;line-height:1;border-radius:6px;cursor:pointer}.tfold:hover{background:var(--bg);color:var(--ink)}
+.tree:has(details:not([open])) .tfold{display:none}
 .tx{display:grid;grid-template-columns:26px 86px minmax(0,1fr) 190px 52px 130px;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--rule)}
 .tx .pk{width:18px;height:18px;min-height:0;margin:0}
 .tx.on{background:color-mix(in srgb,var(--inc) 9%,transparent)}
@@ -347,7 +349,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 </style>
 <section id="v-tx" class="hidden">
  <div class="txwrap">
-  <aside class="tree"><details id="treeBox" open><summary id="treeSum">Kategorie</summary><div id="catTree"></div></details></aside>
+  <aside class="tree"><button class="tfold" id="treeFold" type="button"></button><details id="treeBox" open><summary id="treeSum">Kategorie</summary><div id="catTree"></div></details></aside>
   <div class="txmain">
   <div class="filters">
     <input id="fQ" class="wide" type="search" placeholder="Szukaj: tekst, kwota, data, nr konta" aria-label="Szukaj: tekst, kwota, data albo numer rachunku">
@@ -1446,7 +1448,8 @@ function renderTree(base) {
       for (const c of gc) s += `<label class="ti c${cnt[c.name] ? '' : ' z'}">${box(`data-c="${esc(c.name)}"`, sel.has(c.name))} ${esc(c.name)}<span class="n">${cnt[c.name] || 0}</span></label>`;
     }
   }
-  s += `<p class="tclr">${(sel.size || ui.todo) ? `<button class="link" id="treeClr">Wyczyść filtr kategorii</button> · ` : ''}<button class="link" id="treeFold">${treeClosed.size ? 'rozwiń wszystko' : 'zwiń wszystko'}</button></p>`;
+  s += (sel.size || ui.todo) ? `<p class="tclr"><button class="link" id="treeClr">Wyczyść filtr kategorii</button></p>` : '';
+  { const f = $('#treeFold'), t = treeClosed.size ? 'Rozwiń wszystkie kategorie' : 'Zwiń wszystkie kategorie'; f.textContent = treeClosed.size ? '⊞' : '⊟'; f.title = t; f.setAttribute('aria-label', t); }
   $('#catTree').innerHTML = s;
   $('#treeSum').textContent = sel.size ? `Kategorie (${sel.size} zaznaczonych)` : 'Kategorie';
   $$('#catTree input[data-mixed]').forEach(i => i.indeterminate = true);
