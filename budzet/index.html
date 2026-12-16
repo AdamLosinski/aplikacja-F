@@ -134,7 +134,7 @@ table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;fon
 @media(max-width:700px){.per{width:100%}#perCustom:not(.hidden){display:flex;flex:1 1 100%;gap:6px;align-items:center}.per select{flex:0 1 auto;max-width:34%}.per input[type=month],.per input[type=date]{flex:1 1 0;min-width:0;width:0}.per .arr{flex:0 0 auto;padding:0 6px}}
 html{overflow-x:hidden}
 .hbtns{display:flex;gap:4px;order:5}
-body.lite nav.tabs button[data-v=ws],body.lite nav.tabs button[data-v=firmg],body.lite #scopeSeg,body.lite #modeSeg,body.lite #firmPanel,body.lite #whoSeg,body.lite [data-sp=para],body.lite .nolite,body.lite #fcScope,body.lite #fScope,body.lite #yrScope,body.lite #catTbl th:nth-child(4),body.lite #catTbl td:nth-child(4){display:none!important}
+body.lite nav.tabs button[data-v=ws],body.lite nav.tabs button[data-v=firmg],body.lite #scopeSeg,body.lite #modeSeg,body.lite #firmPanel,body.lite #whoSeg,body.lite [data-sp=para],body.lite .nolite,body.lite #fcScope,body.lite #fixScope,body.lite #fixScopeNote,body.lite #fScope,body.lite #yrScope,body.lite #catTbl th:nth-child(4),body.lite #catTbl td:nth-child(4){display:none!important}
 body:not(.lite) [data-sp=pomoc],body:not(.lite) #helpBtn{display:none!important}
 .help h3{margin:18px 0 6px}.help li{margin:4px 0}#whoSeg{order:4}
 .ico{min-height:40px;min-width:40px;padding:0;border:1px solid var(--rule);background:var(--panel);border-radius:10px;display:inline-grid;place-items:center}
@@ -464,6 +464,8 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 
 <!-- STAŁE I MEDIA -->
 <section id="v-fix" class="hidden">
+  <div class="seg" id="fixScope" role="group" aria-label="Zakres" style="margin-bottom:12px"><button data-s="all" aria-pressed="true">Wszystko</button><button data-s="prywatne" aria-pressed="false">Prywatne</button><button data-s="firma" aria-pressed="false">Firma</button></div>
+  <p class="small mute" id="fixScopeNote" style="margin:-4px 0 12px"></p>
   <div class="kpis" id="fixKpis"></div>
   <div class="grid2">
     <div class="panel">
@@ -1977,38 +1979,52 @@ const MKINDS = { power: ['Prąd', 'kWh'], water: ['Woda', 'm³'], gas: ['Gaz', '
 $('#upDays').onchange = () => renderFix();
 $('#taxOn').onchange = $('#vatOn').onchange = () => { db.settings.taxDates = { on: $('#taxOn').checked, vat: $('#vatOn').checked }; db.settings.upd = Date.now(); persist(); renderFix(); };
 $('#fixAdd').onclick = () => fixDialog(null);
+ui.fixScope = 'all';
+$$('#fixScope button').forEach(b => b.onclick = () => { ui.fixScope = b.dataset.s; $$('#fixScope button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderFix(); });
 $('#mtAdd').onclick = () => meterDialog(null);
 function renderFix() {
-  const asOf = todayIso(), m0 = asOf.slice(0, 7), fx = DF.fixedList(db, asOf), on = fx.filter(f => !f.off);
-  const perM = k => on.filter(f => f.kind === k).reduce((a, f) => a + f.amount / Math.max(1, f.every || 1), 0);
-  const leftNow = on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && String(f.day).padStart(2, '0') >= asOf.slice(8, 10)).reduce((a, f) => a + f.amount, 0);
+  const sc = LITE ? 'prywatne' : ui.fixScope, inS = x => sc === 'all' || (x.scope || 'prywatne') === sc;
+  const asOf = todayIso(), m0 = asOf.slice(0, 7), fx = DF.fixedList(db, asOf).filter(inS), on = fx.filter(f => !f.off);
+  const est = (name, amount, kind, day, note) => ({ key: 'est:' + name, name, amount, kind, day, every: 1, scope: kind === 'inc' ? 'prywatne' : 'firma', est: true, cat: note });
+  // firma: ZUS, PIT i VAT mają zmienne kwoty – średnia z 6 mies.; prywatne: z firmy liczy się tylko to, co wypłacasz na konto prywatne
+  const ta = DF.taxAverages(db, asOf, 6), taxRows = sc === 'prywatne' || LITE ? [] : [['ZUS', ta.zus, 20], ['PIT (ryczałt / zaliczka)', ta.pit, 20], ['VAT', ta.vat, 25]].filter(x => x[1] > 0.5).map(([n, v, d]) => est(n + ' – średnio', v, 'exp', d, `średnia z ${ta.months} mies.`));
+  const dA = sc === 'prywatne' && !LITE ? DF.drawAverage(db, asOf, 6) : 0, drawRows = dA > 0.5 ? [est('Wypłaty z firmy – średnio', dA, 'inc', '–', 'przelewy z konta firmowego na prywatne, średnia z 6 mies.')] : [];
+  const expRows = on.filter(f => f.kind === 'exp').concat(taxRows), incRows = on.filter(f => f.kind === 'inc' && (sc !== 'prywatne' || f.scope !== 'firma')).concat(drawRows);
+  const perM = rows => rows.reduce((a, f) => a + f.amount / Math.max(1, f.every || 1), 0);
+  // do końca miesiąca: stałe płatności + terminy podatków w tym miesiącu (kwota z inFaktu/faktur albo średnia), jeśli przelewu jeszcze nie ma
+  const paidTax = new Set(allTx().filter(t => !t.deleted && t.amount < 0 && t.date.slice(0, 7) === m0).map(t => DF.taxCatType(db, t.cat)).filter(Boolean));
+  const taxLeft = sc === 'prywatne' || LITE ? [] : DF.upcoming(db, asOf, 31).filter(u => ['tax', 'est', 'infakt'].includes(u.src) && u.date.slice(0, 7) === m0 && u.date >= asOf && !['paid', 'paidInfakt', 'zero'].includes(u.state))
+    .map(u => ({ u, ty: u.type || (/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : 'vat') })).filter(x => !paidTax.has(x.ty) && (x.u.amount || ta[x.ty]))
+    .map(({ u, ty }) => ({ key: 'est:' + u.name, name: u.name, amount: u.amount || ta[ty], day: +u.date.slice(8, 10), every: 1, scope: 'firma', est: true, cat: u.amount ? (u.src === 'infakt' ? 'kwota z inFaktu' : 'szacunek z faktur') : 'szacunek – średnia z ' + ta.months + ' mies.' }));
+  const leftRows = on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && String(f.day).padStart(2, '0') >= asOf.slice(8, 10)).concat(taxLeft).sort((a, b) => a.day - b.day);
+  const leftNow = leftRows.reduce((a, f) => a + f.amount, 0);
   const ms = Object.values(db.meters || {}).filter(x => !x.deleted), mCost = ms.reduce((a, x) => a + (DF.meterStats(x, asOf).monthCost || 0), 0);
-  $('#fixKpis').innerHTML = [['Stałe koszty / mies.', perM('exp'), on.filter(f => f.kind === 'exp').length + ' pozycji (roczne i kwartalne w przeliczeniu na miesiąc)'], ['Stałe wpływy / mies.', perM('inc'), on.filter(f => f.kind === 'inc').length + ' pozycji'], ['Do zapłaty do końca miesiąca', leftNow, 'stałe płatności, które jeszcze nie wyszły', 'hero'], ['Media – szacunek / mies.', mCost, ms.length ? 'z odczytów liczników i cen' : 'dodaj liczniki poniżej']]
+  $('#fixScopeNote').textContent = { all: 'Firma i prywatne razem. Przychody firmy liczone w całości, a wypłaty z firmy pominięte – to przelew między Twoimi kontami.', prywatne: 'Tylko konta prywatne. Z firmy liczy się to, co realnie wpływa na konto prywatne (wypłaty z firmy).', firma: 'Tylko firma: stałe koszty, ZUS, PIT i VAT oraz przychody firmy.' }[sc];
+  $('#fixKpis').innerHTML = [['Stałe koszty / mies.', perM(expRows), expRows.length + ' pozycji (roczne i kwartalne w przeliczeniu na miesiąc' + (taxRows.length ? ', podatki i ZUS – średnio' : '') + ')'], ['Stałe wpływy / mies.', perM(incRows), incRows.length + ' pozycji'], ['Do zapłaty do końca miesiąca', leftNow, 'stałe płatności' + (taxLeft.length ? ' i podatki' : '') + ', które jeszcze nie wyszły', 'hero'], ['Media – szacunek / mies.', mCost, ms.length ? 'z odczytów liczników i cen' : 'dodaj liczniki poniżej']]
     .map(([l, v, d, c], i) => `<div class="kpi ${c || ''}"${i < 3 ? ` data-kp="${i}" role="button" tabindex="0" style="cursor:pointer" title="Pokaż, z czego to wynika"` : ''}><div class="l">${esc(l)}${i < 3 ? ' <span class="mute">›</span>' : ''}</div><div class="v">${zl0.format(v)}</div><div class="d">${esc(d)}${i < 3 ? ' · <u>pokaż listę</u>' : ''}</div></div>`).join('');
   // rozbicie kart: które pozycje składają się na kwotę
   const kpList = i => {
-    const rows = i === 2 ? on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && String(f.day).padStart(2, '0') >= asOf.slice(8, 10)).sort((a, b) => a.day - b.day)
-      : on.filter(f => f.kind === (i === 1 ? 'inc' : 'exp')).sort((a, b) => b.amount / (b.every || 1) - a.amount / (a.every || 1));
+    const rows = i === 2 ? leftRows : (i === 1 ? incRows : expRows).slice().sort((a, b) => b.amount / (b.every || 1) - a.amount / (a.every || 1));
     const val = f => i === 2 ? f.amount : f.amount / Math.max(1, f.every || 1), tot = rows.reduce((a, f) => a + val(f), 0);
-    dialog(['Stałe koszty – w przeliczeniu na miesiąc', 'Stałe wpływy – w przeliczeniu na miesiąc', 'Do zapłaty do końca miesiąca'][i],
-      (i === 2 ? `<p class="small mute">Stałe płatności z terminem od dziś do końca miesiąca, których przelewu jeszcze nie widać na wyciągach. Gdy zaimportujesz wyciąg z taką płatnością, zniknie z listy.</p>` : `<p class="small mute">Płatności wykryte jako cykliczne (lub dodane ręcznie). Roczne i kwartalne są podzielone na miesiące.</p>`) +
-      (rows.length ? `<table><thead><tr><th>Dzień</th><th>Pozycja</th><th style="text-align:right">Kwota</th></tr></thead><tbody>${rows.map(f => `<tr data-k="${esc(f.key)}" style="cursor:pointer"><td>${f.day}.</td><td>${esc(f.name)}<div class="small mute">${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''} · ${esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}${i !== 2 && (f.every || 1) > 1 ? ' · ' + zl2.format(f.amount) + ' za raz' : ''}</div></td><td style="text-align:right;white-space:nowrap">${zl2.format(val(f))}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td><b>Razem</b></td><td style="text-align:right"><b>${zl2.format(tot)}</b></td></tr></tfoot></table>
+    dialog(['Stałe koszty – w przeliczeniu na miesiąc', 'Stałe wpływy – w przeliczeniu na miesiąc', 'Do zapłaty do końca miesiąca'][i] + ` · ${{ all: 'wszystko', prywatne: 'prywatne', firma: 'firma' }[sc]}`,
+      (i === 2 ? `<p class="small mute">Stałe płatności${taxLeft.length ? ' i terminy podatków' : ''} od dziś do końca miesiąca, których przelewu jeszcze nie widać na wyciągach. Po imporcie wyciągu z taką płatnością znika z listy.</p>` : `<p class="small mute">Płatności wykryte jako cykliczne (lub dodane ręcznie). Roczne i kwartalne są podzielone na miesiące.${taxRows.length || drawRows.length ? ' Pozycje „średnio” to średnia z ostatnich miesięcy – ich kwoty się zmieniają.' : ''}</p>`) +
+      (rows.length ? `<table><thead><tr><th>Dzień</th><th>Pozycja</th><th style="text-align:right">Kwota</th></tr></thead><tbody>${rows.map(f => `<tr${f.est ? '' : ` data-k="${esc(f.key)}" style="cursor:pointer"`}><td>${f.day}${f.day === '–' ? '' : '.'}</td><td>${esc(f.name)}<div class="small mute">${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.est ? '' : ' · ' + esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}${i !== 2 && (f.every || 1) > 1 ? ' · ' + zl2.format(f.amount) + ' za raz' : ''}</div></td><td style="text-align:right;white-space:nowrap">${zl2.format(val(f))}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td><b>Razem</b></td><td style="text-align:right"><b>${zl2.format(tot)}</b></td></tr></tfoot></table>
       <p class="small mute">Kliknij pozycję, aby poprawić kwotę, dzień lub ją wyłączyć.</p>` : '<p class="mute">Brak pozycji.</p>'),
       [{ label: 'Zamknij', primary: true }], () => $$('#dlgB tr[data-k]').forEach(tr => tr.onclick = () => { const f = fx.find(x => x.key === tr.dataset.k); closeDlg(); if (f) fixDialog(f); }));
   };
   $$('#fixKpis [data-kp]').forEach(el => { el.onclick = () => kpList(+el.dataset.kp); el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kpList(+el.dataset.kp); } }; });
   const tax = db.settings.taxDates || {}; $('#taxOn').checked = tax.on !== false; $('#vatOn').checked = tax.vat !== false; $('#vatOn').disabled = tax.on === false;
-  const up = DF.upcoming(db, asOf, +$('#upDays').value);
+  const up = DF.upcoming(db, asOf, +$('#upDays').value).filter(inS);
   $('#upList').innerHTML = up.length ? up.map(u => { const d = new Date(u.date + 'T12:00');
     return `<div><span class="dd">${esc(u.date.slice(8, 10) + '.' + u.date.slice(5, 7))}<small>${DOW[d.getDay()]}${u.date === asOf ? ' · dziś' : ''}</small></span>
       <span class="nm">${esc(u.name)}<small>${u.src === 'tax' ? '<span class="tag tax">termin firmowy</span>' : u.src === 'est' ? `<span class="tag firm" title="VAT należny ${zl2.format(u.est.out)} − naliczony ${zl2.format(u.est.inn)}">szacunek z faktur – deklaracji jeszcze nie ma</span>` : u.src === 'infakt' ? (u.overdue ? '<span class="tag tax">po terminie – brak przelewu</span>' : u.state === 'diff' ? '<span class="tag tax">przelew w innej kwocie</span>' : u.state === 'paid' ? '<span class="tag ok">zapłacone ✓</span>' : '<span class="tag firm">kwota z inFaktu</span>') : esc(u.cat || '') + (u.scope === 'firma' ? ' · firma' : '')}</small></span>
-      <span class="am">${u.amount ? (u.kind === 'inc' ? '+' : '') + zl2.format(u.amount) : ''}</span></div>`; }).join('') : '<p class="mute">Brak płatności w tym okresie.</p>';
+      <span class="am">${u.amount ? (u.kind === 'inc' ? '+' : '') + zl2.format(u.amount) : u.src === 'tax' && ta[/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : 'vat'] > 0.5 ? `<span class="mute" title="średnia z ostatnich miesięcy">~${zl0.format(ta[/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : 'vat'])}</span>` : ''}</span></div>`; }).join('') : '<p class="mute">Brak płatności w tym okresie.</p>';
   const mByFix = {}; for (const x of Object.values(db.meters || {})) if (!x.deleted && x.fixKey) mByFix[x.fixKey] = x;
   const mInfo = f => { const x = mByFix[f.key]; if (!x) return ''; const st = DF.meterStats(x, asOf); return ` · licznik ${esc(x.name)}${st.perDay != null ? ': ~' + (st.perDay * 30.4).toLocaleString('pl-PL', { maximumFractionDigits: 1 }) + ' ' + esc(x.unit || '') + '/mies.' : ''}`; };
   const item = f => `<div data-k="${esc(f.key)}" class="${f.off ? 'off' : ''}" style="cursor:pointer"><span class="dd">${f.day}.<small>${esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}</small></span>
     <span class="nm">${esc(f.name)}<small>${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.off ? ' · wyłączone' : f.paidThis && DF.dueIn(f, m0) ? ' · zapłacone w tym mies. ✓' : ''}${f.auto ? '' : ' · dodane ręcznie'}${mInfo(f)}${f.extraAvg ? ' · poza tym dodatkowe wpłaty, śr. ' + zl0.format(f.extraAvg) + '/mies. (np. nadpłaty)' : ''}</small></span>
     <span class="am">${f.kind === 'inc' ? '+' : ''}${zl2.format(f.amount)}</span></div>`;
-  const ex = fx.filter(f => f.kind === 'exp'), inc = fx.filter(f => f.kind === 'inc');
+  const ex = fx.filter(f => f.kind === 'exp'), inc = fx.filter(f => f.kind === 'inc' && (sc !== 'prywatne' || f.scope !== 'firma'));
   $('#fixList').innerHTML = (ex.length ? ex.map(item).join('') : '<p class="mute">Nie wykryto stałych kosztów – potrzeba co najmniej 3 miesięcy wyciągów. Możesz dodać je ręcznie.</p>') +
     (inc.length ? '<h3 style="margin:16px 0 0">Stałe wpływy</h3>' + inc.map(item).join('') : '');
   $$('#fixList [data-k]').forEach(el => el.onclick = () => fixDialog(fx.find(f => f.key === el.dataset.k)));
