@@ -599,6 +599,7 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
   <div class="sets">
     <div class="panel wide" data-sp="kat"><h2>Kategorie</h2>
       <p class="small mute">Zmień nazwę, typ<span class="nolite"> lub oznacz kategorię jako firmową</span>. Usunięta kategoria przenosi swoje transakcje i reguły do wybranej innej.</p>
+      <div id="nc26" class="nolite"></div>
       <div class="scroll cards" id="catTbl"></div>
       <div class="row" style="margin-top:12px"><input id="newCat" placeholder="Nowa kategoria" style="flex:2;min-width:180px"><select id="newKind" style="flex:1;min-width:140px"><option value="exp">wydatek</option><option value="inc">wpływ</option><option value="sav">oszczędności</option><option value="tr">pomijana (przelew)</option></select><select id="newGrp" style="flex:1;min-width:150px" aria-label="Rodzaj"></select><button id="addCat">Dodaj</button></div>
       <h3 style="margin-top:20px">Rodzaje kategorii</h3>
@@ -1410,7 +1411,22 @@ function catOptions(sel, withEmpty) {
 }
 const xfDesc = t => (t.amount < 0 ? '→ ' : '← ') + t.xfer.name;
 // propozycja = kategoria nadana automatycznie, jeszcze niezatwierdzona przez Ciebie
-const isTodo = t => !t.xfer && !t.manual && !t.ok && ['default', 'learned', 'similar', 'rule'].includes(t.by);
+const isTodo = t => !t.xfer && !t.manual && !t.ok && ['default', 'learned', 'similar', 'rule', 'fx'].includes(t.by);
+// jednorazowy nowy podział kategorii: podgląd na kopii, potem zastosowanie na pełnej bazie (z kopią zapasową)
+function cats2026Dialog() {
+  const prev = DF.cats2026(JSON.parse(JSON.stringify(syncRoot())));
+  const rows = Object.entries(prev.moved).map(([to, from]) => [to, Object.values(from).reduce((a, b) => a + b, 0), from]).sort((a, b) => b[1] - a[1])
+    .map(([to, n, from]) => `<tr><td><b>${esc(to)}</b><div class="small mute">${Object.entries(from).map(([f, k]) => esc(f) + ' ' + k).join(' · ')}${prev.samples[to] && prev.samples[to].length ? `<br>np. ${prev.samples[to].map(esc).join(', ')}` : ''}</div></td><td style="vertical-align:top;text-align:right">${n}</td></tr>`).join('');
+  dialog('Nowy podział kategorii', `<p class="small">Rodzaje: <b>Mieszkanie</b> (Czynsz i media, Utrzymanie i remonty, Zakupy do domu), <b>Samochód i dojazdy</b> (Paliwo, Utrzymanie samochodu, Parking, Taksówki, Komunikacja i inne przejazdy), <b>Codzienne</b> (Zakupy spożywcze, Zakupy osobiste, Usługi osobiste, Zdrowie i sport, Zwierzęta, Subskrypcje), <b>Zobowiązania</b> (Kredyty, Podatki i urzędy, Ubezpieczenia). Przyjemności, Firma i Pozostałe zostają.</p>
+    <p class="small">Zmieni kategorię <b>${prev.n}</b> transakcji. Kolejne importy: wydatki w obcej walucie → Podróże (poza subskrypcjami i firmą), Virgin 30–31 zł → Czynsz i media.</p>
+    <div class="scroll" style="max-height:45vh"><table><thead><tr><th>Nowa kategoria · skąd</th><th style="text-align:right">Liczba</th></tr></thead><tbody>${rows || '<tr><td colspan="2">Brak zmian</td></tr>'}</tbody></table></div>`,
+    [{ label: 'Pobierz kopię i zastosuj', primary: true, onClick: () => applyCats2026(true) }, { label: 'Zastosuj bez kopii', onClick: () => applyCats2026(false) }, { label: 'Anuluj' }]);
+}
+async function applyCats2026(bk) {
+  if (bk) await $('#backup').onclick();
+  const R = syncRoot(), res = DF.cats2026(R);
+  adopt(R); persist(); render(); renderSet(); toast(`Gotowe – nowy podział kategorii, zmieniono ${res.n} transakcji`, 4000);
+}
 const confirmTx = t => { if (t.xfer) return false; t.ok = true; t.upd = Date.now(); return true; };
 
 function txBase() { // wszystkie filtry poza kategoriami
@@ -2306,6 +2322,9 @@ function cardify(sel) {
 function renderSet() {
   $$('#v-set [data-sp]').forEach(el => el.classList.toggle('hidden', ui.setPage !== 'all' && el.dataset.sp !== ui.setPage));
   renderSw(); renderProxyPanel();
+  { const R = ROOT || db, on = !LITE && !R.settings.cats2026 && ['Jedzenie i zakupy', 'Transport'].some(n => DF.catOf(R, n));
+    $('#nc26').innerHTML = on ? `<div class="note" style="margin:10px 0;padding:12px;border:1px solid var(--rule);border-radius:10px"><b>Nowy podział kategorii</b><p class="small mute" style="margin:4px 0 8px">Mieszkanie, Samochód i dojazdy, Codzienne, Zobowiązania – z rozdzieleniem zakupów, transportu i wydatków w walutach. Najpierw zobaczysz podgląd.</p><button id="nc26Btn">Pokaż podgląd</button></div>` : '';
+    if (on) $('#nc26Btn').onclick = cats2026Dialog; }
   const all = allTx(), catCount = {}, xfCount = {};
   const accCount = {};
   for (const t of all) { catCount[t.cat] = (catCount[t.cat] || 0) + 1; accCount[t.acc] = (accCount[t.acc] || 0) + 1; if (t.xfer) xfCount[t.xfer.key] = (xfCount[t.xfer.key] || 0) + 1; }
