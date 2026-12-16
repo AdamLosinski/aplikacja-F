@@ -122,7 +122,7 @@ nav.tabs{gap:2px;flex-wrap:nowrap}nav.tabs .mx{display:none}nav.tabs .moreB{disp
 .per{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .per select,.per input{min-height:38px;padding:6px 8px;width:auto}
 .per .arr{min-height:38px;min-width:38px;padding:0 10px;font-size:20px;line-height:1}
-.tx .xf{grid-column:span 1;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx .xf{grid-column:span 1;font-size:13px;color:var(--mute);overflow-wrap:anywhere}
 .tx .xf.rv{color:var(--accent)}
 .simlist{max-height:44vh;overflow:auto;border:1px solid var(--rule);border-radius:8px;margin:6px 0}
 .sim{display:grid;grid-template-columns:auto 82px 1fr auto;gap:8px;align-items:center;margin:0;padding:6px 10px;border-bottom:1px solid var(--rule);color:var(--ink);cursor:pointer}
@@ -156,6 +156,7 @@ nav.tabs svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1
 .home{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;margin-bottom:18px}
 @media(max-width:900px){.home{grid-template-columns:minmax(0,1fr)}}
 .tdq{display:grid;gap:0}
+.tdq .tdb{display:flex;gap:4px;align-items:center}.tdq .tdx{border:0;background:none;color:var(--mute);font-size:20px;line-height:1;padding:4px 8px;min-height:36px}.tdq .tdx:hover{color:var(--ink);background:var(--bg)}
 .tdq .it{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule)}
 .tdq .it:last-child{border-bottom:0}
 .tdq .dot{width:10px;height:10px;border-radius:50%;background:var(--mute)}
@@ -277,8 +278,9 @@ table.yt td,table.yt th{padding:8px 6px}table.yt tbody tr{cursor:pointer}table.y
 
 <!-- TRANSAKCJE -->
 <style>
-.filters{display:grid;grid-template-columns:2fr repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
-@media(max-width:800px){.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.filters .wide{grid-column:1/-1}}
+.filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.filters .wide{flex:3 1 240px;min-width:0}.filters select{flex:1 1 auto;width:auto;min-width:0;max-width:100%}
+@media(max-width:800px){.filters .wide{flex-basis:100%}}
 .txl{background:var(--panel);border:1px solid var(--rule);border-radius:12px}
 .txwrap{display:grid;grid-template-columns:250px minmax(0,1fr);gap:18px;align-items:start}
 @media(max-width:900px){.txwrap{grid-template-columns:minmax(0,1fr)}}
@@ -290,9 +292,13 @@ table.yt td,table.yt th{padding:8px 6px}table.yt tbody tr{cursor:pointer}table.y
 .ti:hover{background:var(--bg)}
 .ti input{width:auto;min-height:0;margin:0}
 .ti .n{margin-left:auto;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
-.ti.k{font-weight:700;margin-top:8px;border-top:1px solid var(--rule);padding-top:9px}
-.ti.g{font-weight:600;padding-left:14px}
-.ti.c{padding-left:30px}
+.ti.k{font-weight:700}
+.tr.k{margin-top:8px;border-top:1px solid var(--rule);padding-top:5px}
+.tr{display:flex;align-items:center}.tr .ti{flex:1;min-width:0}
+.tw{border:0;background:none;padding:0;min-height:28px;width:22px;flex:0 0 22px;color:var(--mute);font-size:12px;cursor:pointer;border-radius:4px}
+.tw:hover{background:var(--bg);color:var(--ink)}
+.tr.g{padding-left:10px}
+.ti.c{padding-left:36px}
 .ti.z{opacity:.45}
 .ti.sp{font-weight:600}
 .tree .tclr{margin:6px 0 0;font-size:13px}
@@ -313,8 +319,8 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 .tx:last-child{border-bottom:0}
 .tx .wh{border:0;background:none;padding:0;min-height:0;text-align:left;border-radius:4px;width:100%}
 .tx .wh:hover .who{text-decoration:underline}
-.tx .who{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tx .what{font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tx .who{font-weight:500;overflow-wrap:anywhere}
+.tx .what{font-size:13px;color:var(--mute);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .tx select{min-height:38px;padding:6px 8px;font-size:14px}
 .tx .sc{min-height:38px;padding:4px;font-size:13px;border-color:var(--rule)}
 .tx .sc.f{background:var(--ink);color:var(--bg)}
@@ -344,7 +350,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
   <aside class="tree"><details id="treeBox" open><summary id="treeSum">Kategorie</summary><div id="catTree"></div></details></aside>
   <div class="txmain">
   <div class="filters">
-    <input id="fQ" class="wide" type="search" placeholder="Szukaj: tekst, kwota 120 lub 100-200, data 11.12, nr konta" aria-label="Szukaj: tekst, kwota, data albo numer rachunku">
+    <input id="fQ" class="wide" type="search" placeholder="Szukaj: tekst, kwota, data, nr konta" aria-label="Szukaj: tekst, kwota, data albo numer rachunku">
     <select id="fType" aria-label="Rodzaj"><option value="">Wpływy i wydatki</option><option value="inc">Tylko wpływy</option><option value="exp">Tylko wydatki</option><option value="xfer">Przelewy między kontami</option></select>
     <select id="fScope" aria-label="Zakres"><option value="">Prywatne i firma</option><option value="prywatne">Prywatne</option><option value="firma">Firma</option></select>
     <select id="fAcc" aria-label="Konto"></select>
@@ -507,7 +513,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 <!-- OSZCZĘDNOŚCI -->
 <section id="v-sav" class="hidden">
   <div class="grid2" style="margin-top:0;margin-bottom:18px">
-    <div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Salda kont</h2><button class="link" id="accEdit">zarządzaj kontami</button></div><div class="accs" id="accList"></div></div>
+    <div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Salda kont <small class="mute" id="accAsOf" style="font-size:14px;font-weight:400"></small></h2><button class="link" id="accEdit">zarządzaj kontami</button></div><div class="accs" id="accList"></div></div>
     <div class="panel"><h2 id="flowTitle">Przelewy między kontami</h2><div id="flowTbl" class="scroll"></div></div>
   </div>
   <div class="kpis" id="savKpis"></div>
@@ -628,7 +634,8 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
     <div class="panel" data-sp="bez"><h2 id="tyH">Ty i firma</h2>
       <input id="ryc" type="hidden">
       <label for="owners">Twoje imię i nazwisko (rozpoznawanie przelewów własnych)</label><input id="owners" placeholder="np. Jan Kowalski">
-      <button id="saveMisc" style="margin-top:10px">Zapisz</button></div>
+      <button id="saveMisc" style="margin-top:10px">Zapisz</button>
+      <p class="small" id="todoHidden" style="margin-top:12px"></p></div>
     <div class="panel" data-sp="bez"><h2>Mój dzień miesiąca</h2>
       <p class="small mute" style="margin-top:0">Np. dzień wypłaty. „Najbliższe dni” na Starcie pokażą płatności do tego dnia zamiast 7 dni.</p>
       <label for="cycDay">Dzień miesiąca (puste = wyłączone)</label><input id="cycDay" type="number" min="1" max="28" step="1" inputmode="numeric" placeholder="np. 10">
@@ -1428,15 +1435,18 @@ function renderTree(base) {
   for (const k of KORDER) {
     const kc = catsSorted(k); if (!kc.length) continue;
     const kOn = kc.filter(c => sel.has(c.name)).length, kN = kc.reduce((a, c) => a + (cnt[c.name] || 0), 0);
-    s += `<label class="ti k${kN ? '' : ' z'}">${box(`data-k="${k}"`, kOn === kc.length, kOn && kOn < kc.length)} ${esc(DF.KIND_NAMES[k])}<span class="n">${kN}</span></label>`;
+    const kClosed = treeClosed.has('k:' + k);
+    s += `<div class="tr k"><button class="tw" data-tw="k:${k}" aria-expanded="${!kClosed}" aria-label="${kClosed ? 'Rozwiń' : 'Zwiń'} ${esc(DF.KIND_NAMES[k])}">${kClosed ? '▸' : '▾'}</button><label class="ti k${kN ? '' : ' z'}">${box(`data-k="${k}"`, kOn === kc.length, kOn && kOn < kc.length)} ${esc(DF.KIND_NAMES[k])}<span class="n">${kN}</span></label></div>`;
+    if (kClosed) continue;
     for (const g of DF.groupList(db, k)) {
       const gc = kc.filter(c => DF.groupOf(db, c).id === g.id); if (!gc.length) continue;
-      const gOn = gc.filter(c => sel.has(c.name)).length, gN = gc.reduce((a, c) => a + (cnt[c.name] || 0), 0);
-      s += `<label class="ti g${gN ? '' : ' z'}">${box(`data-g="${esc(g.id)}"`, gOn === gc.length, gOn && gOn < gc.length)} ${esc(g.name)}<span class="n">${gN}</span></label>`;
+      const gOn = gc.filter(c => sel.has(c.name)).length, gN = gc.reduce((a, c) => a + (cnt[c.name] || 0), 0), gClosed = treeClosed.has('g:' + g.id);
+      s += `<div class="tr g"><button class="tw" data-tw="g:${esc(g.id)}" aria-expanded="${!gClosed}" aria-label="${gClosed ? 'Rozwiń' : 'Zwiń'} ${esc(g.name)}">${gClosed ? '▸' : '▾'}</button><label class="ti g${gN ? '' : ' z'}">${box(`data-g="${esc(g.id)}"`, gOn === gc.length, gOn && gOn < gc.length)} ${esc(g.name)}<span class="n">${gN}</span></label></div>`;
+      if (gClosed) continue;
       for (const c of gc) s += `<label class="ti c${cnt[c.name] ? '' : ' z'}">${box(`data-c="${esc(c.name)}"`, sel.has(c.name))} ${esc(c.name)}<span class="n">${cnt[c.name] || 0}</span></label>`;
     }
   }
-  s += (sel.size || ui.todo) ? `<p class="tclr"><button class="link" id="treeClr">Wyczyść filtr kategorii</button></p>` : '';
+  s += `<p class="tclr">${(sel.size || ui.todo) ? `<button class="link" id="treeClr">Wyczyść filtr kategorii</button> · ` : ''}<button class="link" id="treeFold">${treeClosed.size ? 'rozwiń wszystko' : 'zwiń wszystko'}</button></p>`;
   $('#catTree').innerHTML = s;
   $('#treeSum').textContent = sel.size ? `Kategorie (${sel.size} zaznaczonych)` : 'Kategorie';
   $$('#catTree input[data-mixed]').forEach(i => i.indeterminate = true);
@@ -1448,7 +1458,12 @@ function renderTree(base) {
     toggle(names, i.checked);
   });
   const clr = $('#treeClr'); if (clr) clr.onclick = () => { ui.cats = new Set(); ui.todo = false; renderTx(); };
+  $$('#catTree [data-tw]').forEach(b => b.onclick = () => { const k = b.dataset.tw; treeClosed.has(k) ? treeClosed.delete(k) : treeClosed.add(k); saveTree(); renderTree(base); });
+  $('#treeFold').onclick = () => { if (treeClosed.size) treeClosed.clear(); else for (const k of KORDER) for (const g of DF.groupList(db, k)) treeClosed.add('g:' + g.id); saveTree(); renderTree(base); };
 }
+// zwinięte rodzaje i typy w drzewie kategorii – zapamiętane na tym urządzeniu
+const treeClosed = new Set((() => { try { return JSON.parse(store.get('df-tree') || '[]'); } catch (e) { return []; } })());
+function saveTree() { store.set('df-tree', JSON.stringify([...treeClosed])); }
 let lastList = [];
 function renderTx() {
   const p = per(), base = txBase(), all = $('#fAll').checked, other = $('#fOther').checked, ty = $('#fType').value, sc = $('#fScope').value;
@@ -2375,6 +2390,9 @@ function renderSet() {
   // ustawienia partnerki zawsze z pełnej bazy – w widoku partnerki jej „partnerem” jesteś Ty, ale tu pokazuję i edytuję Twoje ustawienia
   const p = (ROOT || db).settings.partner;
   { const c = cyc(); $('#cycDay').value = c.day || ''; $('#cycPer').checked = c.mode === 'period'; }
+  { const h = Object.keys(db.settings.todoHide || {}).length + Object.keys(db.settings.hint || {}).filter(k => db.settings.hint[k]).length;
+    $('#todoHidden').innerHTML = h ? `Ukryte sprawy w „Do zrobienia”: ${h} · <button class="link" id="todoShow">pokaż znowu wszystkie</button>` : '';
+    if (h) $('#todoShow').onclick = () => { db.settings.todoHide = {}; db.settings.hint = {}; db.settings.upd = Date.now(); persist(); renderSet(); toast('Wszystkie sprawy znów widoczne'); }; }
   $('#pairOn').checked = DF.pairOn(ROOT);
   $('#pairOn').onchange = e => { syncRoot(); ROOT.people = ROOT.people || {}; ROOT.people.p = ROOT.people.p || { name: (ROOT.settings.partner || {}).label || ((ROOT.settings.partner || {}).name || '').split(' ')[0] || 'Partnerka', owners: [] };
     ROOT.people.p.on = e.target.checked; ROOT.people.upd = Date.now(); if (!e.target.checked && who !== 'me') { who = 'me'; } adopt(ROOT); persist(); renderWho(); renderSet();
@@ -2444,7 +2462,17 @@ function homeTodo() {
   if (!LITE && (P.name || (P.ibans || []).length) && !swOn() && !(db.settings.hint || {}).sw) out.push({ p: 5, dot: '', t: 'Połącz Splitwise', s: 'wspólne wydatki i saldo z ' + L + ' pobiorą się same', b: 'Połącz', go: () => show('set:para'), x: 'sw' });
   const loanFx = LITE ? null : loanGuess();
   if (loanFx && !Object.values(db.loans || {}).some(l => !l.deleted) && !(db.settings.hint || {}).loan) out.push({ p: 5, dot: '', t: 'Ustaw moduł Kredyt', s: `wykryta rata ${zl2.format(loanFx.amount)} – policzę saldo i oszczędność z nadpłat`, b: 'Ustaw', go: () => show('loan'), x: 'loan' });
-  return out.sort((a, b) => a.p - b.p);
+  // ukryte sprawy: klucz = rodzaj sprawy (tytuł bez liczb); „na 7 dni” wraca po terminie, „na zawsze” – do przywrócenia w Ustawieniach
+  const hide = db.settings.todoHide || {}, hint = db.settings.hint || {};
+  for (const x of out) x.k = x.x || todoKey(x.t);
+  return out.filter(x => !hint[x.k] && !(hide[x.k] && (hide[x.k] === 'always' || hide[x.k] > asOf))).sort((a, b) => a.p - b.p);
+}
+const todoKey = t => 'td:' + String(t).replace(/[\d\s.,]+(zł)?/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
+function todoHideDialog(x) {
+  const until = d => { const t = new Date(todayIso() + 'T12:00'); t.setDate(t.getDate() + d); return isoD(t); };
+  const set = v => { db.settings.todoHide = { ...(db.settings.todoHide || {}), [x.k]: v }; db.settings.upd = Date.now(); persist(); renderHome(); toast('Ukryto' + (v === 'always' ? ' – przywrócisz w Ustawieniach → Konto i bezpieczeństwo' : ' do ' + fmtD(v))); };
+  dialog('Ukryj sprawę', `<p><b>${esc(x.t)}</b></p><p class="small mute">Ukrywam ten rodzaj sprawy – gdy np. zmieni się liczba transakcji, nadal nie będzie się pokazywać.</p>`,
+    [{ label: 'Na 7 dni', primary: true, onClick: () => set(until(7)) }, { label: 'Na 30 dni', onClick: () => set(until(30)) }, { label: 'Na zawsze', onClick: () => set('always') }, { label: 'Anuluj' }]);
 }
 const dayDiffUi = (a, b) => Math.round((new Date(a + 'T12:00') - new Date(b + 'T12:00')) / 864e5);
 function swBalance() {
@@ -2456,10 +2484,10 @@ function swBalance() {
 function renderHome() {
   const asOf = todayIso(), items = homeTodo(), L = partnerLabel();
   $('#tdqN').textContent = items.length ? items.length + (items.length === 1 ? ' sprawa' : items.length < 5 ? ' sprawy' : ' spraw') : '';
-  $('#tdq').innerHTML = items.length ? items.map((x, i) => `<div class="it"><span class="dot ${x.dot}"></span><span class="tt">${esc(x.t)}<small>${esc(x.s || '')}${x.x ? ` · <button class="link" data-x="${x.x}" style="padding:0;font-size:13px">nie pokazuj</button>` : ''}</small></span><button data-i="${i}"${i === 0 && x.dot === 'hi' ? ' class="primary"' : ''}>${esc(x.b)}</button></div>`).join('')
+  $('#tdq').innerHTML = items.length ? items.map((x, i) => `<div class="it"><span class="dot ${x.dot}"></span><span class="tt">${esc(x.t)}<small>${esc(x.s || '')}</small></span><span class="tdb"><button data-i="${i}"${i === 0 && x.dot === 'hi' ? ' class="primary"' : ''}>${esc(x.b)}</button><button class="tdx" data-h="${i}" aria-label="Ukryj sprawę: ${esc(x.t)}" title="Ukryj">×</button></span></div>`).join('')
     : '<div class="it"><span class="dot ok"></span><span class="tt">Wszystko zrobione ✓<small>nie ma nic do zatwierdzenia ani do zapłaty po terminie</small></span><span></span></div>';
   $$('#tdq [data-i]').forEach(b => b.onclick = () => items[+b.dataset.i].go());
-  $$('#tdq [data-x]').forEach(b => b.onclick = () => { db.settings.hint = { ...(db.settings.hint || {}), [b.dataset.x]: true }; db.settings.upd = Date.now(); persist(); renderHome(); });
+  $$('#tdq [data-h]').forEach(b => b.onclick = () => todoHideDialog(items[+b.dataset.h]));
   const fc = DF.freeCash(db, asOf), sb = swBalance(), fw = DF.firmWithdraw(db, asOf);
   const k = [];
   k.push(`<div class="kpi hero wide"><div class="l">Wolne środki do końca miesiąca</div><div class="v">${fc.has ? zl0.format(fc.free) : '—'}</div><div class="d">${fc.has ? `saldo kont bieżących ${zl0.format(fc.bal)} − płatności stałe do końca miesiąca ${zl0.format(fc.out)}${fc.inn ? ' + wpływy ' + zl0.format(fc.inn) : ''}` : 'oznacz swoje konta bieżące w Ustawieniach → Konta'}</div></div>`);
@@ -2736,8 +2764,12 @@ function closeOwnDialog(o) {
     [{ label: 'Oznacz jako nieaktualne', primary: true, onClick: () => { const d = $('#clD').value; if (!d) { toast('Podaj datę'); return false; } o.closed = d; o.upd = Date.now(); persist(); render(); toast('Oznaczono jako nieaktualne'); } }, { label: 'Anuluj' }]);
 }
 function renderAccs() {
-  // konta oznaczone jako nieaktualne (od dziś lub wcześniej) nie pojawiają się w Majątku
-  const asOf = todayIso(), bs = DF.accBalances(db, asOf).filter(x => !(x.o.closed && x.o.closed <= asOf));
+  // salda na koniec wybranego okresu (najpóźniej dziś); pokazuję tylko konta aktywne w okresie –
+  // z saldem albo z ruchem; nieaktualne od tej daty i puste bez ruchu pomijam
+  const p = per(), t0 = todayIso(), asOf = p.to < t0 ? p.to : t0, moved = new Set();
+  for (const t of allTx()) if (!t.deleted && t.date >= p.from && t.date <= asOf) { if (t.acc) moved.add('a:' + t.acc); if (t.xfer && t.xfer.key) moved.add('o:' + t.xfer.key); }
+  const bs = DF.accBalances(db, asOf).filter(x => !(x.o.closed && x.o.closed <= asOf) && !(Math.abs(x.bal || 0) < 0.005 && !moved.has('a:' + x.o.accId) && !moved.has('o:' + x.o.id)));
+  $('#accAsOf').textContent = 'na ' + fmtD(asOf);
   const fmtC = (v, c) => c === 'PLN' ? zl2.format(v) : new Intl.NumberFormat('pl-PL', { style: 'currency', currency: c }).format(v);
   const rows = bs.sort((a, b) => !!a.o.closed - !!b.o.closed || (a.o.type || '').localeCompare(b.o.type || '') || (b.pl ?? 0) - (a.pl ?? 0)).map(x =>
     `<div${x.o.closed ? ' class="mute"' : ''}><span>${esc(x.o.name)}<small>${x.o.closed ? 'nieaktualne od ' + esc(fmtD(x.o.closed)) + ' · ' : ''}${esc(DF.typeName(db, x.o.type))}${x.o.accId ? '' : ' · ostatni wpisany stan + przelewy'}${x.cur !== 'PLN' ? (x.rate ? ` · ≈ ${zl2.format(x.pl)} (kurs ${x.rate.toFixed(4).replace('.', ',')})` : ' · brak kursu – nie liczę do sumy') : ''}</small></span><span class="num">${fmtC(x.bal, x.cur)}</span></div>`);
