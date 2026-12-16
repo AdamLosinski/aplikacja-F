@@ -765,7 +765,8 @@
       if (o.type === 'invest' && pts.length >= 2) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; const flw = ownFlows(db, o).filter(x => x.date > a.date && x.date <= b.date).reduce((s, x) => s + x.d, 0); result = { from: a.date, to: b.date, value: b.amount - a.amount - flw }; }
       const cur = accCur(db, o), rt = cur === 'PLN' ? 1 : (db.settings.rates[cur] || 0), cv = v => v == null ? null : Math.round(v * rt * 100) / 100;
       return { o, cur, has: !!f, now: f ? cv(f(to)) : null, start: f ? cv(f(prevDay(from))) : null, inn, out, fn: f, last: pts.length ? pts[pts.length - 1] : null, result };
-    });
+    // w okresie pokazuję tylko konta aktywne: z saldem albo z ruchem; puste i nieaktualne bez ruchu pomijam
+    }).filter(r => !((r.o.closed || r.now != null) && Math.abs(r.now || 0) < 0.5 && Math.abs(r.start || 0) < 0.5 && r.inn < 0.5 && r.out < 0.5));
   }
 
   // ---------- scalanie (dwa urządzenia) ----------
