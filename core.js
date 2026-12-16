@@ -290,6 +290,15 @@
 
   // [regex na znormalizowanym tekście, kategoria, znak kwoty: 1 = tylko wpływ, -1 = tylko wydatek]
   const R = (re, cat, sign) => ({ re: new RegExp(re), cat, sign: sign || 0 });
+  const NC_RE = {
+    park: /parking|parkow|parkomat|apcoa|epark|e-park|strefa platnego|citypark|parkuj|easypark/,
+    taxi: /\buber\b(?!\s*\*?\s*eats)|\bubr\*|\bbolt\b(?!\s*\.?\s*(food|eu\/o))|free ?now|itaxi|\btaxi|taksow/,
+    fuel: /orlen|\bbp\b|bp-|shell|circle k|lotos|moya|\bamic\b|paliw|benzyn|\bmol\b|\bavia\b/,
+    car: /jet wash|myjni|autoserwis|wycieraczk|wulkaniz|opon[ay]|mechanik|warsztat|przeglad|inter ?cars|motoryzac|stacja kontroli|car wash/,
+    remont: /ikea|castorama|leroy|\bobi\b|mrowka|\bpsb\b|bricomarche|bricoman|hydraulik|elektryk|budowl|\bjula\b/,
+    osob: /zalando|reserved|\bh ?& ?m\b|hm\.com|\bccc\b|\bzara\b|deichmann|sinsay|mohito|cropp|bershka|pull ?& ?bear|stradivarius|massimo dutti|tk ?maxx|answear|modivo|eobuwie|half price|\b4f\b|\bnike\b|adidas|decathlon|sportisimo|vistula|wolczanka|bizuteri|\bapart\b|kubota|douglas|sephora|notino|vinted/,
+    dom: /rossmann|hebe|drogeri|pepco|\baction\b|dealz|\btedi\b|jysk|super-pharm|allegro|amazon|temu|aliexpress|alipay|empik|media ?markt|x-kom|rtv ?euro|euro ?rtv|chemi/
+  };
   const DEFAULT_RULES = [
     R('wynagrodzenie|pensja', 'Wynagrodzenie', 1),
     R('zwrot z podatku|zwrot przelewu|zwrot blednego|refund', 'Zwroty', 1),
@@ -297,7 +306,10 @@
     R('splata kredytu|wczesn czesc spl|czesc mobile|pakiet ubezp|ubezp.*hipote|alior bank|\\bblp\\d', 'Kredyty', -1),
     R('splata (zadluzenia )?karty|centrum kart', 'Karta kredytowa', -1),
     R('netflix|spotify|xbox|disney|hbo|^max\\b|youtube|anthropic|openai|chatgpt|apple\\.com|icloud|google \\*|microsoft', 'Subskrypcje', -1),
-    R('uber \\*eats|pyszne|wolt|glovo|restaurac|sushi|mcdonald|kebap|kebab|doner|burger|pizz|pastrami|\\bbar\\b|bistro|dziki bill|maremma|old man|delikatnie|kfc|starbucks|cafe|kawiarn', 'Restauracje', -1),
+    R('uber \\*eats|bolt ?\\.?food|bolt\\.eu\\/o|pyszne|wolt|glovo|restaurac|sushi|mcdonald|kebap|kebab|doner|burger|pizz|pastrami|\\bbar\\b|bistro|dziki bill|maremma|old man|delikatnie|kfc|starbucks|cafe|kawiarn', 'Restauracje', -1),
+    // nowy podział (grudzień 2026) – działa tylko, gdy taka kategoria istnieje; inaczej reguła jest pomijana
+    R(NC_RE.park.source, 'Parking', -1), R(NC_RE.taxi.source, 'Taksówki', -1), R(NC_RE.fuel.source, 'Paliwo', -1), R(NC_RE.car.source, 'Utrzymanie samochodu', -1),
+    R(NC_RE.remont.source, 'Utrzymanie i remonty', -1), R(NC_RE.osob.source, 'Zakupy osobiste', -1), R(NC_RE.dom.source, 'Zakupy do domu', -1),
     R('\\buber\\b|\\bubr\\*|bolt|\\blime\\b|mobilet|autostrad|orlen|\\bbp\\b|bp-|shell|circle k|lotos|moya|\\bamic\\b|city-nav|apcoa|parking|\\bztm\\b|jet wash|myjni|autoserwis|sncf|wycieraczk|paliw|benzyn', 'Transport i auto', -1),
     R('biedronka|lidl|stokrotka|carrefour|zabka|auchan|kaufland|netto|\\bdino\\b|lewiatan|transgourmet|piekarni|cukierni|olejni|chata polska|spolem|frisco', 'Jedzenie', -1),
     R('czynsz|\\benea\\b|ebok\\.enea|\\binea\\b|virgin mobile|\\bplay\\b|orange|t-mobile|pgnig|aquanet|energa|tauron|utrzymanie domu|hydraulik', 'Mieszkanie i media', -1),
@@ -427,7 +439,7 @@
     for (const r of DEFAULT_RULES) {
       if (r.sign === 1 && t.amount < 0) continue;
       if (r.sign === -1 && t.amount > 0) continue;
-      if (r.re.test(text)) return { cat: C(r.cat), by: 'default' };
+      if (r.re.test(text) && catOf(db, C(r.cat))) return { cat: C(r.cat), by: 'default' };
     }
     if (acc.scope === 'firma') return { cat: C(t.amount >= 0 ? 'Przychód firmy' : 'Firma: koszty'), by: 'fallback' };
     return { cat: C(t.amount >= 0 ? 'Inne wpływy' : 'Inne wydatki'), by: 'fallback' };
@@ -440,6 +452,9 @@
     if (t.cat === XFER) { t.manual = false; t.ok = false; }
     if (t.manual || t.ok) return t;
     const r = categorize(t, db);
+    // wydatki w obcej walucie → wybrana kategoria (np. Podróże); bez subskrypcji i kosztów firmowych
+    const fx = (db.settings || {}).fxCat;
+    if (fx && t.amount < 0 && isForeign(t) && catOf(db, fx) && kindOf(db, r.cat) === 'exp' && r.cat !== resolve(db, 'Subskrypcje') && !((catOf(db, r.cat) || {}).scope === 'firma') && accType(db, t.acc) !== 'business') { r.cat = fx; r.by = 'fx'; }
     const c = catOf(db, r.cat);
     t.cat = r.cat; t.by = r.by;
     if (r.split != null) t.split = r.split;
@@ -447,6 +462,7 @@
     return t;
   }
 
+  const isForeign = t => (t.cur && t.cur !== 'PLN') || (() => { const m = /KART[ĄA]\s+[\d.,]+\s+([A-Z]{3})\b/i.exec(t.title || ''); return !!m && m[1].toUpperCase() !== 'PLN'; })();
   const catOf = (db, name) => (db.categories || DEFAULT_CATS).find(c => c.name === name);
   const kindOf = (db, name) => (catOf(db, name) || { kind: 'exp' }).kind;
 
@@ -568,6 +584,9 @@
     let n = 0;
     for (const t of Object.values(db.tx)) if (t.cat === from) { t.cat = to; t.upd = now; n++; }
     for (const r of db.rules) if (r.cat === from) { r.cat = to; r.upd = now; }
+    const B = db.budgets || {}, bf = B[from];
+    if (bf && !bf.deleted && bf.amt) { const bt = B[to]; B[to] = { amt: (bt && !bt.deleted ? bt.amt || 0 : 0) + bf.amt, upd: now }; B[from] = { amt: 0, deleted: true, upd: now }; }
+    for (const f of Object.values(db.fixed || {})) if (f.cat === from) { f.cat = to; f.upd = now; }
     return n;
   }
   function renameCat(db, from, to) {
@@ -584,6 +603,62 @@
     if (!catOf(db, target) || name === target) throw new Error('Wybierz inną kategorię docelową.');
     db.categories = db.categories.filter(c => c.name !== name);
     return retarget(db, name, target);
+  }
+
+  // ---------- nowy podział kategorii (jednorazowo, Domowe Finanse, grudzień 2026) ----------
+  // Działa na kopii do podglądu albo na pełnej bazie. Zwraca podsumowanie przeniesień i przykłady.
+  function cats2026(db) {
+    const now = Date.now(), orig = {}, live = Object.values(db.tx || {}).filter(t => !t.deleted);
+    for (const t of live) orig[t.id] = t.cat;
+    const has = n => !!catOf(db, n);
+    const move = (from, to) => { if (!has(from) || from === to) return; if (has(to)) deleteCat(db, from, to); else renameCat(db, from, to); };
+    const food = has('Jedzenie i zakupy') ? 'Jedzenie i zakupy' : null, trans = has('Transport') ? 'Transport' : null;
+    const foodIds = new Set(live.filter(t => food && t.cat === food).map(t => t.id)), transIds = new Set(live.filter(t => trans && t.cat === trans).map(t => t.id));
+    [['Czynsz mieszkaniowy', 'Czynsz i media'], ['Media', 'Czynsz i media'], ['Internet', 'Czynsz i media'], ['Utrzymanie domu', 'Utrzymanie i remonty'],
+     ['Jedzenie i zakupy', 'Zakupy spożywcze'], ['Odzież', 'Zakupy osobiste'], ['Zdrowie', 'Zdrowie i sport'], ['Sport', 'Zdrowie i sport'], ['Pies', 'Zwierzęta'],
+     ['Transport', 'Komunikacja i inne przejazdy'], ['Firma księgowość', 'Firma: księgowość'], ['Firma podatek PIT', 'Firma: PIT'], ['Firma podatek VAT', 'Firma: VAT']].forEach(([a, b]) => move(a, b));
+    const grp = (id, name) => { let g = db.groups.find(x => x.id === id); if (!g) db.groups.push(g = { id, name, kind: 'exp', upd: now }); else Object.assign(g, { name, deleted: false, upd: now }); return id; };
+    const plan = [[grp('g-exp-dom', 'Mieszkanie'), ['Czynsz i media', 'Utrzymanie i remonty', 'Zakupy do domu']],
+      [grp('g-exp-tra', 'Samochód i dojazdy'), ['Paliwo', 'Utrzymanie samochodu', 'Parking', 'Taksówki', 'Komunikacja i inne przejazdy']],
+      [grp('g-exp-cod', 'Codzienne'), ['Zakupy spożywcze', 'Zakupy osobiste', 'Usługi osobiste', 'Zdrowie i sport', 'Zwierzęta', 'Subskrypcje']],
+      [grp('g-exp-zob', 'Zobowiązania'), ['Kredyty', 'Podatki i urzędy', 'Ubezpieczenia']]];
+    for (const [g, names] of plan) for (const name of names) {
+      let c = catOf(db, name); if (!c) db.categories.push(c = { name, kind: 'exp', scope: '', upd: now });
+      Object.assign(c, { group: g, upd: now }); if (db.catAlias[name]) { delete db.catAlias[name]; db.aliasUpd = now; }
+    }
+    const firm = n => (catOf(db, n) || {}).scope === 'firma' || /^Firma/.test(n || '');
+    const set = (t, cat) => { if (t.cat !== cat && has(cat)) { t.cat = cat; t.upd = now; } };
+    for (const t of live) {
+      if (t.xfer || t.amount >= 0) continue;
+      const x = txText(t);
+      if (foodIds.has(t.id)) { if (NC_RE.remont.test(x)) set(t, 'Utrzymanie i remonty'); else if (NC_RE.osob.test(x)) set(t, 'Zakupy osobiste'); else if (NC_RE.dom.test(x)) set(t, 'Zakupy do domu'); }
+      if (transIds.has(t.id)) { if (NC_RE.park.test(x)) set(t, 'Parking'); else if (NC_RE.taxi.test(x)) set(t, 'Taksówki'); else if (NC_RE.fuel.test(x)) set(t, 'Paliwo'); else if (NC_RE.car.test(x)) set(t, 'Utrzymanie samochodu'); }
+      if (/ikea/.test(x) && !firm(t.cat)) set(t, 'Utrzymanie i remonty');
+      if (/virgin/.test(x) && Math.abs(t.amount) >= 29.5 && Math.abs(t.amount) <= 31.5) set(t, 'Czynsz i media');
+      else if (has('Podróże') && isForeign(t) && kindOf(db, t.cat) === 'exp' && !firm(t.cat) && t.cat !== 'Subskrypcje' && accType(db, t.acc) !== 'business') set(t, 'Podróże');
+    }
+    // Twoje reguły ze „starych” worków kierują teraz do nowych kategorii
+    for (const r of db.rules || []) if (!r.deleted && ['Zakupy spożywcze', 'Komunikacja i inne przejazdy'].includes(r.cat)) {
+      const v = norm(r.value + ' ' + (r.label || '')), to = r.cat === 'Zakupy spożywcze'
+        ? (NC_RE.remont.test(v) ? 'Utrzymanie i remonty' : NC_RE.osob.test(v) ? 'Zakupy osobiste' : NC_RE.dom.test(v) ? 'Zakupy do domu' : null)
+        : (NC_RE.park.test(v) ? 'Parking' : NC_RE.taxi.test(v) ? 'Taksówki' : NC_RE.fuel.test(v) ? 'Paliwo' : NC_RE.car.test(v) ? 'Utrzymanie samochodu' : null);
+      if (to) { r.cat = to; r.upd = now; }
+    }
+    if (!(db.rules || []).some(r => r.id === 'u-virgin')) db.rules.unshift({ id: 'u-virgin', type: 'text', value: 'virgin', label: '„virgin” 29,50–31,50 zł', cat: 'Czynsz i media', sign: -1, scope: '', split: null, cond: { min: 29.5, max: 31.5 }, upd: now });
+    if (resolve(db, 'Zakupy') === 'Zakupy spożywcze') { db.catAlias['Zakupy'] = 'Zakupy do domu'; db.aliasUpd = now; }
+    // puste rodzaje wydatków znikają
+    for (const g of db.groups) if (g.kind === 'exp' && !g.deleted && g.id !== otherGroup('exp') && !db.categories.some(c => c.group === g.id)) { g.deleted = true; g.upd = now; }
+    if (has('Podróże')) db.settings.fxCat = 'Podróże';
+    db.settings.cats2026 = now; db.settings.upd = now;
+    // podsumowanie: dokąd i skąd trafiły transakcje
+    const moved = {}, samples = {};
+    for (const t of live) {
+      const a = orig[t.id], b = t.cat; if (a === b) continue;
+      const m = moved[b] = moved[b] || {}; m[a] = (m[a] || 0) + 1;
+      const s = samples[b] = samples[b] || {}, l = label(t).slice(0, 30); s[l] = (s[l] || 0) + 1;
+    }
+    for (const k in samples) samples[k] = Object.entries(samples[k]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
+    return { moved, samples, n: Object.values(moved).reduce((a, m) => a + Object.values(m).reduce((x, y) => x + y, 0), 0) };
   }
 
   // ---------- ręczne wpisy (np. płaci partnerka, gotówka) ----------
@@ -1543,7 +1618,7 @@
   }
 
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
-    label, ruleKey, matchesKey, merchantKey, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
+    label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
