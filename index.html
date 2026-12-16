@@ -1984,7 +1984,19 @@ function renderFix() {
   const leftNow = on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && String(f.day).padStart(2, '0') >= asOf.slice(8, 10)).reduce((a, f) => a + f.amount, 0);
   const ms = Object.values(db.meters || {}).filter(x => !x.deleted), mCost = ms.reduce((a, x) => a + (DF.meterStats(x, asOf).monthCost || 0), 0);
   $('#fixKpis').innerHTML = [['Stałe koszty / mies.', perM('exp'), on.filter(f => f.kind === 'exp').length + ' pozycji (roczne i kwartalne w przeliczeniu na miesiąc)'], ['Stałe wpływy / mies.', perM('inc'), on.filter(f => f.kind === 'inc').length + ' pozycji'], ['Do zapłaty do końca miesiąca', leftNow, 'stałe płatności, które jeszcze nie wyszły', 'hero'], ['Media – szacunek / mies.', mCost, ms.length ? 'z odczytów liczników i cen' : 'dodaj liczniki poniżej']]
-    .map(([l, v, d, c]) => `<div class="kpi ${c || ''}"><div class="l">${esc(l)}</div><div class="v">${zl0.format(v)}</div><div class="d">${esc(d)}</div></div>`).join('');
+    .map(([l, v, d, c], i) => `<div class="kpi ${c || ''}"${i < 3 ? ` data-kp="${i}" role="button" tabindex="0" style="cursor:pointer" title="Pokaż, z czego to wynika"` : ''}><div class="l">${esc(l)}${i < 3 ? ' <span class="mute">›</span>' : ''}</div><div class="v">${zl0.format(v)}</div><div class="d">${esc(d)}${i < 3 ? ' · <u>pokaż listę</u>' : ''}</div></div>`).join('');
+  // rozbicie kart: które pozycje składają się na kwotę
+  const kpList = i => {
+    const rows = i === 2 ? on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && String(f.day).padStart(2, '0') >= asOf.slice(8, 10)).sort((a, b) => a.day - b.day)
+      : on.filter(f => f.kind === (i === 1 ? 'inc' : 'exp')).sort((a, b) => b.amount / (b.every || 1) - a.amount / (a.every || 1));
+    const val = f => i === 2 ? f.amount : f.amount / Math.max(1, f.every || 1), tot = rows.reduce((a, f) => a + val(f), 0);
+    dialog(['Stałe koszty – w przeliczeniu na miesiąc', 'Stałe wpływy – w przeliczeniu na miesiąc', 'Do zapłaty do końca miesiąca'][i],
+      (i === 2 ? `<p class="small mute">Stałe płatności z terminem od dziś do końca miesiąca, których przelewu jeszcze nie widać na wyciągach. Gdy zaimportujesz wyciąg z taką płatnością, zniknie z listy.</p>` : `<p class="small mute">Płatności wykryte jako cykliczne (lub dodane ręcznie). Roczne i kwartalne są podzielone na miesiące.</p>`) +
+      (rows.length ? `<table><thead><tr><th>Dzień</th><th>Pozycja</th><th style="text-align:right">Kwota</th></tr></thead><tbody>${rows.map(f => `<tr data-k="${esc(f.key)}" style="cursor:pointer"><td>${f.day}.</td><td>${esc(f.name)}<div class="small mute">${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''} · ${esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}${i !== 2 && (f.every || 1) > 1 ? ' · ' + zl2.format(f.amount) + ' za raz' : ''}</div></td><td style="text-align:right;white-space:nowrap">${zl2.format(val(f))}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td><b>Razem</b></td><td style="text-align:right"><b>${zl2.format(tot)}</b></td></tr></tfoot></table>
+      <p class="small mute">Kliknij pozycję, aby poprawić kwotę, dzień lub ją wyłączyć.</p>` : '<p class="mute">Brak pozycji.</p>'),
+      [{ label: 'Zamknij', primary: true }], () => $$('#dlgB tr[data-k]').forEach(tr => tr.onclick = () => { const f = fx.find(x => x.key === tr.dataset.k); closeDlg(); if (f) fixDialog(f); }));
+  };
+  $$('#fixKpis [data-kp]').forEach(el => { el.onclick = () => kpList(+el.dataset.kp); el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kpList(+el.dataset.kp); } }; });
   const tax = db.settings.taxDates || {}; $('#taxOn').checked = tax.on !== false; $('#vatOn').checked = tax.vat !== false; $('#vatOn').disabled = tax.on === false;
   const up = DF.upcoming(db, asOf, +$('#upDays').value);
   $('#upList').innerHTML = up.length ? up.map(u => { const d = new Date(u.date + 'T12:00');
