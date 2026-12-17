@@ -810,9 +810,15 @@ const Drive = (() => {
   // Nie daje dostępu do danych (te są zaszyfrowane hasłem), tylko do plików aplikacji na Dysku. Czyszczony przy „Zablokuj” i po wygaśnięciu.
   const TK = NS + 'df-gtok', scopeNow = () => conf.scope === 'wide' ? 'wide' : 'file';
   let canKeep = false, tokExp = 0; // tylko na zaufanym urządzeniu
-  function keepOn(on) { canKeep = on; if (on && token) keep(); else if (!on) { try { localStorage.removeItem(TK); } catch (e) {} } }
+  function keepOn(on) { canKeep = on; if (on && token) keep(); else if (!on) { try { localStorage.removeItem(TK); localStorage.removeItem(NS + 'df-ghint'); } catch (e) {} } }
   function keep(sec) { if (sec) tokExp = Date.now() + Math.max(0, +sec - 120) * 1000; if (!canKeep || !token) return; try { localStorage.setItem(TK, JSON.stringify({ t: token, exp: tokExp || Date.now() + 3e6, s: scopeNow() })); } catch (e) {} }
   function forget() { token = null; try { localStorage.removeItem(TK); } catch (e) {} }
+  // adres konta Google (tylko na zaufanym urządzeniu): Google nie pyta wtedy o wybór konta
+  const HK = NS + 'df-ghint', hintGet = () => { try { return localStorage.getItem(HK) || ''; } catch (e) { return ''; } };
+  async function learnHint() {
+    if (!canKeep || hintGet()) return;
+    try { const r = await g('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)'); if (r.user && r.user.emailAddress) localStorage.setItem(HK, r.user.emailAddress); } catch (e) {}
+  }
   function restore() {
     try { const r = JSON.parse(localStorage.getItem(TK) || 'null'); if (r && r.t && r.exp > Date.now() && r.s === scopeNow()) { token = r.t; tokExp = r.exp; return true; } } catch (e) {}
     forget(); return false;
@@ -822,12 +828,12 @@ const Drive = (() => {
       if (!client) return rej(new Error('Najpierw wpisz Client ID w „Połączenie z Google”.'));
       client.callback = r => { if (r.error) rej(new Error('Google: ' + (r.error_description || r.error))); else { token = r.access_token; keep(r.expires_in); res(); } };
       client.error_callback = e => rej(new Error(e.type === 'popup_closed' ? 'Zamknięto okno logowania Google.' : 'Logowanie Google nie powiodło się (' + e.type + ').'));
-      client.requestAccessToken({ prompt: prompt ?? '' });
+      const h = hintGet(); client.requestAccessToken(h ? { prompt: prompt ?? '', hint: h } : { prompt: prompt ?? '' });
     });
   }
   async function g(url, opt = {}, as = 'json') {
     const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } });
-    if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
+    if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); if (window.armAutoSync) armAutoSync(); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
     if (!r.ok) throw new Error('Dysk Google: błąd ' + r.status + ' ' + (await r.text()).slice(0, 160));
     return as === 'json' ? r.json() : as === 'buf' ? r.arrayBuffer() : r.text();
   }
@@ -889,7 +895,7 @@ const Drive = (() => {
     return find(`'${ids.house}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`, 'files(id,name,mimeType,size,webViewLink)');
   }
   async function houseDone(f) { return g(API + '/files/' + f.id + '?fields=id&addParents=' + ids.houseDone + '&removeParents=' + ids.house, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
-  return { init, getToken, restore, forget, keepOn, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token };
+  return { init, getToken, restore, forget, keepOn, learnHint, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token };
 })();
 
 // ================= ZAPIS =================
@@ -1036,7 +1042,7 @@ async function autoUnlock() {
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
     Drive.keepOn(true);
-    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); } }
+    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncState('Połączę z Dyskiem przy pierwszym kliknięciu', true); $('#reauth').classList.remove('hidden'); armAutoSync(); } }
   } catch (e) { await Trust.clear(); $('#lockErr').textContent = 'Zapamiętanie wygasło – wpisz hasło.'; }
 }
 // Jedno kliknięcie: logowanie Google (zwykle tylko mignie okienko), pobranie zmian, import wyciągów
@@ -1051,7 +1057,7 @@ async function connectDrive(silent) {
       catch (e) { await Trust.clear(); toast('Hasło zostało zmienione na innym urządzeniu – zaloguj się ponownie'); setTimeout(() => location.reload(), 2500); return; }
       markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase();
     }
-    $('#reauth').classList.add('hidden'); render(); await flush(); await scanDrive(true); if (window.scanHouse) scanHouse(true);
+    $('#reauth').classList.add('hidden'); Drive.learnHint(); render(); await flush(); await scanDrive(true); if (window.scanHouse) scanHouse(true);
   } catch (e) { syncState(e.message, true); $('#reauth').classList.remove('hidden'); }
 }
 function needConfirm() {
@@ -1060,7 +1066,15 @@ function needConfirm() {
   if ($('#pw2').value !== pw) { $('#lockErr').textContent = 'Hasła się różnią.'; return false; }
   return true;
 }
-$('#reauth').onclick = () => connectDrive();
+$('#reauth').onclick = () => { autoArmed = false; connectDrive(); };
+// Google wydaje dostęp tylko po kliknięciu – gdy go brak, pierwsze kliknięcie w aplikacji (dowolne) łączy z Dyskiem; okienko Google tylko mignie
+let autoArmed = false;
+function armAutoSync() { autoArmed = true; }
+window.armAutoSync = armAutoSync;
+addEventListener('click', e => {
+  if (!autoArmed || !key || mode !== 'drive' || Drive.connected() || e.target.closest('#reauth,#lock,dialog')) return;
+  autoArmed = false; connectDrive();
+}, true);
 $('#lockBtn').onclick = async () => { try { clearTimeout(saveTimer); if (key) await flush(); } catch (e) {} Drive.forget(); await Trust.clear(); location.reload(); };
 
 // ================= IMPORT =================
