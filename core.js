@@ -554,7 +554,7 @@
       }
       delete db.ownAccounts; delete db.ownIbans;
     }
-    for (const c of DEFAULT_CATS) if (!db.catAlias[c.name] && !db.categories.some(x => x.name === c.name)) db.categories.push({ ...c });
+    for (const c of DEFAULT_CATS) if (!db.catAlias[c.name] && !db.categories.some(x => x.name === c.name) && !(db.settings.cats2026 && !LOCKED.includes(c.name) && c.kind !== 'tr' && C26_DEFAULTS.some(d => d[0] === c.name))) db.categories.push({ ...c });
     for (const c of db.categories) if (!c.group) { const d = DEFAULT_GROUPS.find(g => g[2] === c.kind && g[3].includes(c.name)); c.group = d ? d[0] : otherGroup(c.kind); }
     if (old < 4) for (const t of Object.values(db.tx)) if (t.by === 'rule' && !t.manual) t.ok = true; // dawniej „zastosuj do podobnych” = Twoja decyzja
     db.fixed = db.fixed || {}; db.budgets = db.budgets || {}; db.meters = db.meters || {}; db.loans = db.loans || {};
@@ -641,6 +641,43 @@
     return retarget(db, name, target);
   }
 
+  const C26_MOVES = [['Czynsz mieszkaniowy', 'Czynsz i media'], ['Media', 'Czynsz i media'], ['Internet', 'Czynsz i media'], ['Utrzymanie domu', 'Utrzymanie i remonty'],
+    ['Jedzenie i zakupy', 'Zakupy spożywcze'], ['Odzież', 'Zakupy osobiste'], ['Zdrowie', 'Zdrowie i sport'], ['Sport', 'Zdrowie i sport'], ['Pies', 'Zwierzęta'],
+    ['Transport', 'Komunikacja i inne przejazdy'], ['Firma księgowość', 'Firma: księgowość'], ['Firma podatek PIT', 'Firma: PIT'], ['Firma podatek VAT', 'Firma: VAT']];
+  // domyślne nazwy, które po nowym podziale mają swoje odpowiedniki (dokładane przy starcie / z reguł domyślnych i Splitwise)
+  const C26_DEFAULTS = [['Jedzenie', 'Zakupy spożywcze']];
+  // Naprawa po nowym podziale: stare kategorie wróciły (synchronizacja z urządzeniem sprzed zmiany albo domyślne kategorie dokładane przy starcie).
+  // Przenosi ich transakcje i reguły jak migracja i oznacza zmiany czasem, żeby wygrały przy kolejnym scaleniu. Zwraca { 'stara': liczba } albo null.
+  function catsRepair(db) {
+    if (!db || !db.settings || !db.settings.cats2026) return null;
+    const now = Date.now(), has = n => !!catOf(db, n), out = {}, live = Object.values(db.tx || {}).filter(t => !t.deleted);
+    db.catAlias = db.catAlias || {}; const at = db.aliasAt = db.aliasAt || {};
+    const targets = new Set([...C26_MOVES, ...C26_DEFAULTS].map(x => x[1]));
+    // nowe nazwy nie mogą przekierowywać gdzie indziej (pętle w mapie zmian nazw)
+    for (const n of targets) if (db.catAlias[n] && has(n)) { delete db.catAlias[n]; at[n] = now; db.aliasUpd = now; out['przekierowanie: ' + n] = 0; }
+    const food = new Set(), trans = new Set();
+    for (const [a, b] of [...C26_MOVES, ...C26_DEFAULTS]) {
+      const ids = live.filter(t => t.cat === a);
+      if (!has(b) || a === b || (!has(a) && !ids.length)) continue;
+      if (a === 'Jedzenie i zakupy' || a === 'Jedzenie') ids.forEach(t => food.add(t.id));
+      if (a === 'Transport' || a === 'Transport i auto') ids.forEach(t => trans.add(t.id));
+      if (has(a)) deleteCat(db, a, b); else retarget(db, a, b); // kategoria wróciła albo zostały same transakcje ze starą nazwą
+      at[a] = now;
+      for (const t of ids) t.fu = { ...(t.fu || {}), cat: now };
+      out[a] = ids.length;
+    }
+    if (!Object.keys(out).length) return null;
+    const set = (t, cat) => { if (t.cat !== cat && has(cat)) { t.cat = cat; t.upd = now; t.fu = { ...(t.fu || {}), cat: now }; } };
+    for (const t of live) {
+      if (t.xfer || t.amount >= 0 || !(food.has(t.id) || trans.has(t.id))) continue;
+      const x = txText(t);
+      if (food.has(t.id)) { if (NC_RE.remont.test(x)) set(t, 'Utrzymanie i remonty'); else if (NC_RE.osob.test(x)) set(t, 'Zakupy osobiste'); else if (NC_RE.dom.test(x)) set(t, 'Zakupy do domu'); }
+      else if (NC_RE.park.test(x)) set(t, 'Parking'); else if (NC_RE.taxi.test(x)) set(t, 'Taksówki'); else if (NC_RE.fuel.test(x)) set(t, 'Paliwo'); else if (NC_RE.car.test(x)) set(t, 'Utrzymanie samochodu');
+    }
+    for (const c of db.categories) if (targets.has(c.name)) c.upd = now;
+    db.aliasUpd = now;
+    return out;
+  }
   // ---------- nowy podział kategorii (jednorazowo, Domowe Finanse, grudzień 2026) ----------
   // Działa na kopii do podglądu albo na pełnej bazie. Zwraca podsumowanie przeniesień i przykłady.
   function cats2026(db) {
@@ -650,9 +687,7 @@
     const move = (from, to) => { if (!has(from) || from === to) return; if (has(to)) deleteCat(db, from, to); else renameCat(db, from, to); };
     const food = has('Jedzenie i zakupy') ? 'Jedzenie i zakupy' : null, trans = has('Transport') ? 'Transport' : null;
     const foodIds = new Set(live.filter(t => food && t.cat === food).map(t => t.id)), transIds = new Set(live.filter(t => trans && t.cat === trans).map(t => t.id));
-    [['Czynsz mieszkaniowy', 'Czynsz i media'], ['Media', 'Czynsz i media'], ['Internet', 'Czynsz i media'], ['Utrzymanie domu', 'Utrzymanie i remonty'],
-     ['Jedzenie i zakupy', 'Zakupy spożywcze'], ['Odzież', 'Zakupy osobiste'], ['Zdrowie', 'Zdrowie i sport'], ['Sport', 'Zdrowie i sport'], ['Pies', 'Zwierzęta'],
-     ['Transport', 'Komunikacja i inne przejazdy'], ['Firma księgowość', 'Firma: księgowość'], ['Firma podatek PIT', 'Firma: PIT'], ['Firma podatek VAT', 'Firma: VAT']].forEach(([a, b]) => move(a, b));
+    C26_MOVES.forEach(([a, b]) => move(a, b));
     const grp = (id, name) => { let g = db.groups.find(x => x.id === id); if (!g) db.groups.push(g = { id, name, kind: 'exp', upd: now }); else Object.assign(g, { name, deleted: false, upd: now }); return id; };
     const plan = [[grp('g-exp-dom', 'Mieszkanie'), ['Czynsz i media', 'Utrzymanie i remonty', 'Zakupy do domu']],
       [grp('g-exp-tra', 'Samochód i dojazdy'), ['Paliwo', 'Utrzymanie samochodu', 'Parking', 'Taksówki', 'Komunikacja i inne przejazdy']],
@@ -664,6 +699,7 @@
     }
     const firm = n => (catOf(db, n) || {}).scope === 'firma' || /^Firma/.test(n || '');
     const set = (t, cat) => { if (t.cat !== cat && has(cat)) { t.cat = cat; t.upd = now; } };
+    for (const t of live) if (t.cat !== orig[t.id]) t.fu = { ...(t.fu || {}), cat: now };
     for (const t of live) {
       if (t.xfer || t.amount >= 0) continue;
       const x = txText(t);
@@ -685,6 +721,8 @@
     // puste rodzaje wydatków znikają
     for (const g of db.groups) if (g.kind === 'exp' && !g.deleted && g.id !== otherGroup('exp') && !db.categories.some(c => c.group === g.id)) { g.deleted = true; g.upd = now; }
     if (has('Podróże')) db.settings.fxCat = 'Podróże';
+    for (const t of live) if (t.cat !== orig[t.id]) t.fu = { ...(t.fu || {}), cat: now }; // zmiany z migracji wygrywają przy scalaniu
+    for (const k in db.catAlias) db.aliasAt = Object.assign(db.aliasAt || {}, { [k]: now });
     db.settings.cats2026 = now; db.settings.upd = now;
     // podsumowanie: dokąd i skąd trafiły transakcje
     const moved = {}, samples = {};
@@ -1753,7 +1791,7 @@
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
