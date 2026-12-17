@@ -917,7 +917,7 @@ async function flush() {
     else if (mode === 'drive') {
       await Drive.save(blob, async remote => {
         const r = await DF.decrypt(remote, pw, keyCache);
-        markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase(); render();
+        markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase(); render();
         return DF.encrypt(ROOT, key, salt, keyIt);
       });
       syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
@@ -948,7 +948,7 @@ async function startWith(text, newDb) {
   }
   // ewentualne zmiany zrobione offline na tym urządzeniu
   const cached = store.get('df-cache');
-  if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); adopt(DF.merge(syncRoot(), c.db)); } catch (e) {} }
+  if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), c.db))); } catch (e) {} }
   DF.migrate(db); rebase();
 }
 
@@ -1055,7 +1055,7 @@ async function connectDrive(silent) {
       let r;
       try { r = await DF.decrypt(remote, pw, keyCache); }
       catch (e) { await Trust.clear(); toast('Hasło zostało zmienione na innym urządzeniu – zaloguj się ponownie'); setTimeout(() => location.reload(), 2500); return; }
-      markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase();
+      markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase();
     }
     $('#reauth').classList.add('hidden'); Drive.learnHint(); render(); await flush(); await scanDrive(true); if (window.scanHouse) scanHouse(true);
   } catch (e) { syncState(e.message, true); $('#reauth').classList.remove('hidden'); }
@@ -1671,7 +1671,8 @@ function applySimilar(similar, set) {
   const q = DF.norm(($('#simTxt') || {}).value || '');
   const boxes = new Map([...$$('#dlgB .sim input')].map(i => [i.dataset.id, i]));
   let n = 0;
-  for (const x of similar) {
+  for (const x0 of similar) {
+    const x = (db.tx && db.tx[x0.id]) || x0; // zawsze aktualny obiekt (dane mogły się w międzyczasie zsynchronizować)
     if (q && !txNorm(x).includes(q)) continue;                       // nie spełnia warunku – bez zmian
     const b = boxes.get(x.id);
     if (b ? !b.checked : refundMode) { if (b && !refundMode && !q) { x.manual = true; x.by = 'manual'; x.ok = true; x.upd = Date.now(); } continue; } // świadomie inne
@@ -3189,7 +3190,7 @@ $('#backup').onclick = async () => {
 };
 $('#restore').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const r = await DF.decrypt(await f.text(), pw); markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase(); persist(); render(); toast('Wczytano i scalono kopię'); }
+  try { const r = await DF.decrypt(await f.text(), pw); markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase(); persist(); render(); toast('Wczytano i scalono kopię'); }
   catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); }
 };
 $('#chPw').onclick = async () => {

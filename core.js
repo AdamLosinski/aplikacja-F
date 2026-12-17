@@ -887,6 +887,23 @@
   const PCOLL = ['tx', 'accounts', 'own', 'loans'];
   const personOf = (db, t) => t.person || (((db.accounts || {})[t.acc]) || {}).person || 'me';
   const pairOn = db => !!(db.people && db.people.p && db.people.p.on);
+  // Po scaleniu z Dyskiem zachowuję te same obiekty (transakcje, konta, reguły…) i tylko aktualizuję ich pola –
+  // otwarte okna (np. „Zastosuj do zaznaczonych”) trzymają odwołania i ich zmiany nie mogą trafić w próżnię.
+  function keepIds(oldR, newR) {
+    if (!oldR || !newR || oldR === newR) return newR;
+    const fill = (o, n) => { if (o === n) return o; for (const k of Object.keys(o)) if (!(k in n)) delete o[k]; return Object.assign(o, n); };
+    const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+    for (const k of Object.keys(newR)) {
+      const n = newR[k], o = oldR[k];
+      if (Array.isArray(n) && Array.isArray(o)) {
+        const byId = new Map(o.filter(x => isObj(x) && x.id != null).map(x => [x.id, x]));
+        newR[k] = n.map(x => isObj(x) && x.id != null && byId.has(x.id) ? fill(byId.get(x.id), x) : x);
+      } else if (isObj(n) && isObj(o) && k !== 'settings') {
+        for (const id of Object.keys(n)) if (isObj(n[id]) && isObj(o[id])) n[id] = fill(o[id], n[id]);
+      }
+    }
+    return newR;
+  }
   function personView(root, who) {
     if (!pairOn(root) || who === 'all' || !who) return who === 'all' && pairOn(root) ? Object.assign({}, root, { __who: 'all' }) : root;
     const isP = who === 'p', v = Object.assign({}, root, { __who: who });
@@ -1736,7 +1753,7 @@
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
