@@ -760,7 +760,18 @@ const saveConf = () => store.set('df-conf', JSON.stringify(conf));
 let ROOT = null, who = 'me';
 function adopt(root) { if (LITE && root && root.settings && !root.settings.taxDates) root.settings.taxDates = { on: false, vat: false };
   if (LITE && root && root.settings && !root.settings.liteCats) DF.liteCats(root);
-  ROOT = root; if (!DF.pairOn(ROOT)) who = 'me'; db = DF.personView(ROOT, who); const m0 = ui.month; ui.month = m0 === today() ? curMonth() : (applyCycle(), m0); return db; }
+  ROOT = root; if (!DF.pairOn(ROOT)) who = 'me'; db = DF.personView(ROOT, who); clearTimeout(repT); repN = 0; repT = setTimeout(repairCats, 800); const m0 = ui.month; ui.month = m0 === today() ? curMonth() : (applyCycle(), m0); return db; }
+// Po nowym podziale kategorii stare nazwy mogą wrócić z innego urządzenia – porządkuję je po każdym wczytaniu/scaleniu
+let repT = null, repN = 0;
+function repairCats() {
+  if (!key) { if (repN++ < 20) repT = setTimeout(repairCats, 1000); return; }
+  const R = syncRoot(); if (!R) return;
+  const r = DF.catsRepair(R); if (!r) return;
+  if (db !== R) db = DF.personView(R, who);
+  persist(); render();
+  const s = Object.entries(r).filter(([, n]) => n).map(([k, n]) => `„${k}” (${n})`).join(', ');
+  toast('Uporządkowano kategorie po nowym podziale' + (s ? ' – przeniesiono: ' + s : ''), 9000);
+}
 function syncRoot() { if (ROOT && db && db !== ROOT) DF.syncView(ROOT, db); return ROOT || db; }
 function setWho(w) { syncRoot(); who = w; db = DF.personView(ROOT, who); if (who === 'all') ui.mode = 'cash'; render(); renderWho(); }
 const pLabel = () => ((ROOT && ROOT.people && ROOT.people.p) || {}).name || 'Partnerka';
