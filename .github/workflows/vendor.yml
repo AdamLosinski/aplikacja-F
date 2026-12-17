@@ -1,0 +1,39 @@
+# Pobiera biblioteki do odczytu PDF i skanów (moduł „Mieszkanie”) i zapisuje ich kopię w vendor/.
+# npm pack sprawdza sumy kontrolne paczek z rejestru npm; model języka polskiego sprawdzam sumą gita z repozytorium tesseract-ocr.
+# Uruchamia się po zmianie tego pliku albo ręcznie (Actions → Biblioteki → Run workflow).
+name: Biblioteki
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vendor.yml']
+permissions:
+  contents: write
+jobs:
+  vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pobierz i sprawdź
+        run: |
+          set -euo pipefail
+          T=$(mktemp -d); cd "$T"
+          npm pack pdfjs-dist@4.10.38 tesseract.js@5.1.1 tesseract.js-core@5.1.1 >/dev/null
+          for f in *.tgz; do mkdir "${f%.tgz}"; tar xzf "$f" -C "${f%.tgz}"; done
+          cd "$GITHUB_WORKSPACE"
+          rm -rf vendor; mkdir -p vendor/pdfjs vendor/tesseract/core vendor/tesseract/lang
+          cp "$T"/pdfjs-dist-4.10.38/package/build/pdf.min.mjs "$T"/pdfjs-dist-4.10.38/package/build/pdf.worker.min.mjs vendor/pdfjs/
+          cp "$T"/tesseract.js-5.1.1/package/dist/tesseract.min.js "$T"/tesseract.js-5.1.1/package/dist/worker.min.js vendor/tesseract/
+          cp "$T"/tesseract.js-core-5.1.1/package/tesseract-core-simd-lstm.wasm.js "$T"/tesseract.js-core-5.1.1/package/tesseract-core-lstm.wasm.js vendor/tesseract/core/
+          curl -fsSL -o vendor/tesseract/lang/pol.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/pol.traineddata
+          want=$(curl -fsSL https://api.github.com/repos/tesseract-ocr/tessdata_fast/contents/pol.traineddata?ref=4.1.0 | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha"])')
+          got=$(git hash-object vendor/tesseract/lang/pol.traineddata)
+          [ "$want" = "$got" ] || { echo "Suma modelu się nie zgadza: $got vs $want"; exit 1; }
+          (cd vendor && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
+          cat vendor/SHA256SUMS
+      - name: Zapisz w repozytorium
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add vendor
+          git diff --cached --quiet && echo "Bez zmian" || { git commit -m "Biblioteki: pdf.js 4.10.38, Tesseract.js 5.1.1, model pol (tessdata_fast 4.1.0)"; git push; }
