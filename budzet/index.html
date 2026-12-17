@@ -565,8 +565,8 @@ ol li{margin-bottom:6px}
       </div>
       <div class="drop" id="drop">
         <h3>Wczytaj plik z tego urządzenia</h3>
-        <p class="mute small">Przeciągnij pliki CSV tutaj albo wybierz je z dysku.</p>
-        <input type="file" id="file" accept=".csv,text/csv" multiple style="max-width:320px;margin:0 auto">
+        <p class="mute small">Przeciągnij pliki CSV (albo ZIP z kilkoma wyciągami) tutaj lub wybierz je z dysku.</p>
+        <input type="file" id="file" accept=".csv,text/csv,.zip,application/zip" multiple style="max-width:320px;margin:0 auto">
       </div>
       <div id="impResult" style="margin-top:14px" aria-live="polite"></div>
     </div>
@@ -1110,6 +1110,16 @@ async function importBuffer(buf, name) {
     return { sw: true, ...DF.swImportCsv(db, p, name), me: p.me, friend: p.friend };
   }
 }
+// Plik albo ZIP z wieloma wyciągami: każdy plik z archiwum importuję osobno
+async function importAny(buf, name) {
+  if (!DF.isZip(buf)) return [{ file: name, ...(await importBuffer(buf, name)) }];
+  const out = [];
+  for (const f of await DF.unzip(buf)) {
+    try { out.push({ file: name + ' › ' + f.name, ...(await importBuffer(f.buf, f.name)) }); }
+    catch (e) { out.push({ file: name + ' › ' + f.name, error: name + ' › ' + f.name + ': ' + e.message }); }
+  }
+  return out;
+}
 // Splitwise działa przez klucz API albo przez wczytany eksport CSV
 const swOn = () => { const s = db.settings.sw || {}; return !!((s.key && s.friendId) || s.mode === 'csv'); };
 function showResults(res) {
@@ -1126,9 +1136,9 @@ async function scanDrive(silent) {
     const files = await Drive.inbox(); const res = [];
     for (const f of files) {
       try {
-        const r = await importBuffer(await Drive.readFile(f), f.name);
-        db.importedFiles[f.id] = f.name; res.push({ file: f.name, ...r });
-        await Drive.done(f);
+        const rs = await importAny(await Drive.readFile(f), f.name);
+        db.importedFiles[f.id] = f.name; res.push(...rs);
+        if (rs.every(r => !r.error)) await Drive.done(f); // ZIP z błędem zostaje w folderze – poprawione pliki można dograć
       } catch (e) { res.push({ file: f.name, error: f.name + ': ' + e.message }); }
     }
     if (res.length) { showResults(res); const n = res.reduce((a, r) => a + (r.added || 0), 0); toast(`Zaimportowano ${n} nowych transakcji z ${res.length} plików`); render(); persist(); }
@@ -1138,7 +1148,7 @@ async function scanDrive(silent) {
 $('#scan').onclick = () => scanDrive(false);
 async function importFiles(list) {
   const res = [];
-  for (const f of list) { try { res.push({ file: f.name, ...(await importBuffer(await f.arrayBuffer(), f.name)) }); } catch (e) { res.push({ error: e.message }); } }
+  for (const f of list) { try { res.push(...(await importAny(await f.arrayBuffer(), f.name))); } catch (e) { res.push({ error: f.name + ': ' + e.message }); } }
   showResults(res); render(); persist();
 }
 $('#file').onchange = e => importFiles([...e.target.files]);
@@ -1155,8 +1165,8 @@ async function takeShared() {
       const u = new URL(k.url), ts = +(u.pathname.split('/').pop().split('-')[0]) || 0, r = await c.match(k), b = await r.blob(), nm = decodeURIComponent(u.searchParams.get('name') || 'wyciag.csv');
       if (Date.now() - ts > 864e5 || b.size > 5e6 || files.length >= 5) continue; // stare, za duże albo za dużo – odrzucamy
       const f = new File([b], nm); let d = '';
-      try { const tx = DF.decode(await b.arrayBuffer()); if (DF.isSplitwise(DF.parseCSV(tx))) throw Object.assign(new Error(), { sw: true }); const p = DF.parseFile(tx, nm), ds = p.tx.map(t => t.date).sort(); d = `${p.bank === 'erste' ? 'Erste' : 'Revolut'} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
-      catch (e) { d = e.sw ? 'eksport ze Splitwise' : 'nierozpoznany format'; }
+      try { const ab = await b.arrayBuffer(); if (DF.isZip(ab)) { const zl = await DF.unzip(ab); throw Object.assign(new Error(), { zip: zl.length }); } const tx = DF.decode(ab); if (DF.isSplitwise(DF.parseCSV(tx))) throw Object.assign(new Error(), { sw: true }); const p = DF.parseFile(tx, nm), ds = p.tx.map(t => t.date).sort(); d = `${p.bank === 'erste' ? 'Erste' : 'Revolut'} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
+      catch (e) { d = e.zip ? `ZIP · ${e.zip} ${e.zip === 1 ? 'plik' : e.zip < 5 ? 'pliki' : 'plików'}` : e.sw ? 'eksport ze Splitwise' : 'nierozpoznany format'; }
       files.push(f); info.push(`<li><b>${esc(nm)}</b> <span class="small mute">(${Math.round(b.size / 1024)} kB) · ${esc(d)}</span></li>`);
     } catch (e) {}
   }
