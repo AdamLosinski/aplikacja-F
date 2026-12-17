@@ -43,6 +43,36 @@
     row.push(f); if (row.some(x => x !== '')) rows.push(row);
     return rows;
   }
+  // ZIP (np. kilka wyciągów naraz z banku): rozpakowanie bez bibliotek – katalog centralny + deflate z przeglądarki.
+  // Limity chronią przed „bombą zip”: maks. 50 plików i 60 MB po rozpakowaniu.
+  const isZip = buf => { const u = new Uint8Array(buf, 0, Math.min(4, buf.byteLength)); return u.length === 4 && u[0] === 0x50 && u[1] === 0x4b && u[2] === 3 && u[3] === 4; };
+  async function unzip(buf, opt = {}) {
+    const v = new DataView(buf), u8 = new Uint8Array(buf), maxN = opt.maxFiles || 50, maxB = opt.maxBytes || 60e6;
+    let e = -1; for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error('Uszkodzony plik ZIP.');
+    const n = v.getUint16(e + 10, true); let p = v.getUint32(e + 16, true), total = 0; const out = [];
+    for (let k = 0; k < n; k++) {
+      if (v.getUint32(p, true) !== 0x02014b50) throw new Error('Uszkodzony plik ZIP.');
+      const flag = v.getUint16(p + 8, true), meth = v.getUint16(p + 10, true), csz = v.getUint32(p + 20, true), usz = v.getUint32(p + 24, true);
+      const nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), off = v.getUint32(p + 42, true);
+      const raw = u8.subarray(p + 46, p + 46 + nl), name = (flag & 0x800) ? new TextDecoder().decode(raw) : Array.from(raw, c => String.fromCharCode(c)).join('');
+      p += 46 + nl + xl + cl;
+      const base = name.split('/').pop();
+      if (!base || name.startsWith('__MACOSX/') || base.startsWith('.')) continue; // foldery i pliki systemowe
+      if (flag & 1) throw new Error('ZIP jest zabezpieczony hasłem – rozpakuj go i wczytaj pliki CSV.');
+      if (out.length >= maxN) throw new Error('ZIP ma za dużo plików (maks. ' + maxN + ').');
+      if ((total += usz) > maxB) throw new Error('ZIP jest za duży po rozpakowaniu.');
+      const d = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true), data = u8.slice(d, d + csz);
+      let res;
+      if (meth === 0) res = data.buffer;
+      else if (meth === 8) res = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+      else throw new Error('Nieobsługiwany sposób kompresji w pliku ' + base + '.');
+      if (res.byteLength > usz + 16) throw new Error('ZIP jest za duży po rozpakowaniu.');
+      out.push({ name: base, buf: res });
+    }
+    if (!out.length) throw new Error('ZIP jest pusty.');
+    return out;
+  }
   function decode(buf) {
     try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
     catch (e) { return new TextDecoder('windows-1250').decode(buf); }
@@ -208,13 +238,19 @@
     const all = Object.values(parsed.items), range = all.map(x => x.date).sort();
     return { n: all.length, from: range[0], to: range[range.length - 1], removed: Object.keys(items).length - all.length };
   }
+  // Kilka identycznych operacji jednego dnia (np. 7 zwrotów po 199,90 zł) to osobne wiersze wyciągu – bez tego import uznałby je za duplikaty.
+  // Pierwsza zachowuje dotychczasowy identyfikator (nic się nie dubluje), kolejne dostają ~2, ~3…; ten sam plik daje zawsze te same identyfikatory.
+  function uniqIds(tx) {
+    const n = {};
+    for (const t of tx || []) { const k = t.id; n[k] = (n[k] || 0) + 1; if (n[k] > 1) t.id = k + '~' + n[k]; }
+    return tx;
+  }
   function parseFile(text, name) {
     const rows = parseCSV(text);
     if (isSplitwise(rows)) { const e = new Error('splitwise'); e.splitwise = true; throw e; }
     const bank = detect(rows);
-    if (bank === 'erste') return { bank, ...parseErste(rows) };
-    if (bank === 'revolut') return { bank, ...parseRevolut(rows) };
-    if (bank === 'mbank') return { bank, ...parseMbank(rows) };
+    const P = bank === 'erste' ? parseErste(rows) : bank === 'revolut' ? parseRevolut(rows) : bank === 'mbank' ? parseMbank(rows) : null;
+    if (P) return { bank, ...P, tx: uniqIds(P.tx) };
     throw new Error('Nie rozpoznano formatu pliku „' + (name || '') + '”. Obsługiwane: CSV z Erste, Revoluta i mBanku.');
   }
 
@@ -1700,7 +1736,7 @@
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
