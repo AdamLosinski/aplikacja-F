@@ -779,8 +779,8 @@ const Trust = {
   open() { return new Promise((res, rej) => { const r = indexedDB.open(NS + 'df-trust', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   async get() { try { const d = await this.open(); return await new Promise(res => { const q = d.transaction('kv').objectStore('kv').get('trust'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; } },
   async put(v) { try { const d = await this.open(); await new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, 'trust'); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch (e) { return false; } },
-  async clear() { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
-  async save(days) { return this.put({ key, saltBytes: salt, salt: b64(salt), it: keyIt, days, exp: Date.now() + days * 864e5, mode }); }
+  async clear() { try { Drive.keepOn(false); } catch (e) {} try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
+  async save(days) { try { Drive.keepOn(true); } catch (e) {} return this.put({ key, saltBytes: salt, salt: b64(salt), it: keyIt, days, exp: Date.now() + days * 864e5, mode }); }
 };
 const ui = { view: 'dash', group: 'home', month: today(), per: 'month', from: '', to: '', scope: 'all', mode: 'cash', limit: 150, cats: new Set(), todo: false, picked: new Set(), openGrp: new Set() };
 
@@ -806,17 +806,28 @@ const Drive = (() => {
     client = google.accounts.oauth2.initTokenClient({ client_id: conf.clientId, scope: conf.scope === 'wide' ? 'https://www.googleapis.com/auth/drive' : 'https://www.googleapis.com/auth/drive.file', include_granted_scopes: false, callback: () => {} });
     return true;
   }
+  // Dostęp od Google ważny ok. godziny – zapamiętuję go na tym urządzeniu do wygaśnięcia, żeby odświeżenie strony nie wymagało ponownego łączenia.
+  // Nie daje dostępu do danych (te są zaszyfrowane hasłem), tylko do plików aplikacji na Dysku. Czyszczony przy „Zablokuj” i po wygaśnięciu.
+  const TK = NS + 'df-gtok', scopeNow = () => conf.scope === 'wide' ? 'wide' : 'file';
+  let canKeep = false, tokExp = 0; // tylko na zaufanym urządzeniu
+  function keepOn(on) { canKeep = on; if (on && token) keep(); else if (!on) { try { localStorage.removeItem(TK); } catch (e) {} } }
+  function keep(sec) { if (sec) tokExp = Date.now() + Math.max(0, +sec - 120) * 1000; if (!canKeep || !token) return; try { localStorage.setItem(TK, JSON.stringify({ t: token, exp: tokExp || Date.now() + 3e6, s: scopeNow() })); } catch (e) {} }
+  function forget() { token = null; try { localStorage.removeItem(TK); } catch (e) {} }
+  function restore() {
+    try { const r = JSON.parse(localStorage.getItem(TK) || 'null'); if (r && r.t && r.exp > Date.now() && r.s === scopeNow()) { token = r.t; tokExp = r.exp; return true; } } catch (e) {}
+    forget(); return false;
+  }
   function getToken(prompt) { // wywołać bezpośrednio z kliknięcia
     return new Promise((res, rej) => {
       if (!client) return rej(new Error('Najpierw wpisz Client ID w „Połączenie z Google”.'));
-      client.callback = r => { if (r.error) rej(new Error('Google: ' + (r.error_description || r.error))); else { token = r.access_token; res(); } };
+      client.callback = r => { if (r.error) rej(new Error('Google: ' + (r.error_description || r.error))); else { token = r.access_token; keep(r.expires_in); res(); } };
       client.error_callback = e => rej(new Error(e.type === 'popup_closed' ? 'Zamknięto okno logowania Google.' : 'Logowanie Google nie powiodło się (' + e.type + ').'));
       client.requestAccessToken({ prompt: prompt ?? '' });
     });
   }
   async function g(url, opt = {}, as = 'json') {
     const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } });
-    if (r.status === 401) { token = null; $('#reauth').classList.remove('hidden'); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
+    if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
     if (!r.ok) throw new Error('Dysk Google: błąd ' + r.status + ' ' + (await r.text()).slice(0, 160));
     return as === 'json' ? r.json() : as === 'buf' ? r.arrayBuffer() : r.text();
   }
@@ -878,7 +889,7 @@ const Drive = (() => {
     return find(`'${ids.house}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`, 'files(id,name,mimeType,size,webViewLink)');
   }
   async function houseDone(f) { return g(API + '/files/' + f.id + '?fields=id&addParents=' + ids.houseDone + '&removeParents=' + ids.house, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
-  return { init, getToken, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token };
+  return { init, getToken, restore, forget, keepOn, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token };
 })();
 
 // ================= ZAPIS =================
@@ -1024,12 +1035,13 @@ async function autoUnlock() {
     DF.migrate(r.db); adopt(r.db); rebase(); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
-    if (mode === 'drive') { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); }
+    Drive.keepOn(true);
+    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); } }
   } catch (e) { await Trust.clear(); $('#lockErr').textContent = 'Zapamiętanie wygasło – wpisz hasło.'; }
 }
 // Jedno kliknięcie: logowanie Google (zwykle tylko mignie okienko), pobranie zmian, import wyciągów
-async function connectDrive() {
-  const tp = Drive.getToken('');
+async function connectDrive(silent) {
+  const tp = silent === true ? Promise.resolve() : Drive.getToken('');
   try {
     await tp; syncState('Łączę z Dyskiem…');
     const remote = await Drive.open();
@@ -1048,8 +1060,8 @@ function needConfirm() {
   if ($('#pw2').value !== pw) { $('#lockErr').textContent = 'Hasła się różnią.'; return false; }
   return true;
 }
-$('#reauth').onclick = connectDrive;
-$('#lockBtn').onclick = async () => { try { clearTimeout(saveTimer); if (key) await flush(); } catch (e) {} await Trust.clear(); location.reload(); };
+$('#reauth').onclick = () => connectDrive();
+$('#lockBtn').onclick = async () => { try { clearTimeout(saveTimer); if (key) await flush(); } catch (e) {} Drive.forget(); await Trust.clear(); location.reload(); };
 
 // ================= IMPORT =================
 // czyj to wyciąg? znane konto → jego właściciel; imię z wyciągu → osoba; inaczej pytam
