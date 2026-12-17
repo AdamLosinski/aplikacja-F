@@ -890,9 +890,62 @@
     return p;
   }
 
+  // ---------- spójność między urządzeniami ----------
+  // Przed zapisem porównuję dane z ostatnio zapisanym/pobranym stanem i oznaczam czasem to, co zmieniono na tym urządzeniu:
+  // pola transakcji (fu), ustawienia (settings.su), zmiany nazw kategorii (aliasAt), a reszcie obiektów podbijam upd.
+  // merge() używa tych znaczników, więc zmiana z jednego urządzenia nie ginie przez inną, późniejszą zmianę z drugiego.
+  const TX_UNIT = { by: 'cat', manual: 'cat', scope: 'cat', payer: 'split', swSplit: 'split', swMulti: 'split', xfer: 'xfer', xferOff: 'xfer', swCorr: 'sw', swAuto: 'sw', swHers: 'sw', swCat: 'sw' };
+  const txUnit = f => TX_UNIT[f] || f, NOSTAMP = new Set(['upd', 'fu']);
+  const H_COLL = ['hnot', 'hwat', 'hheat', 'hled', 'hpow', 'hrate', 'hdoc']; // moduł „Mieszkanie” (home.js)
+  const S_COLL = ['accounts', 'own', 'fixed', 'budgets', 'meters', 'loans', ...H_COLL], S_ARR = { rules: 'id', groups: 'id', categories: 'name' };
+  const js = x => JSON.stringify(x === undefined ? null : x);
+  function snapshot(db) {
+    const s = { tx: {}, c: {}, a: {}, set: {}, al: { ...(db.catAlias || {}) }, people: js(db.people) };
+    for (const id in db.tx || {}) s.tx[id] = JSON.stringify(db.tx[id]);
+    for (const k of S_COLL) { s.c[k] = {}; for (const id in db[k] || {}) s.c[k][id] = js(db[k][id]); }
+    for (const k in S_ARR) { s.a[k] = {}; for (const x of db[k] || []) s.a[k][x[S_ARR[k]]] = js(x); }
+    for (const k in db.settings || {}) if (k !== 'upd' && k !== 'su') s.set[k] = js(db.settings[k]);
+    return s;
+  }
+  function stamp(db, s, now) {
+    if (!s || !db) return 0; now = now || Date.now(); let n = 0;
+    for (const id in db.tx || {}) {
+      const t = db.tx[id], o = s.tx[id]; if (!o || o === JSON.stringify(t)) continue;
+      const p = JSON.parse(o), fu = { ...(t.fu || {}) }, ch = new Set();
+      for (const f of new Set([...Object.keys(p), ...Object.keys(t)])) if (!NOSTAMP.has(f) && js(p[f]) !== js(t[f])) ch.add(txUnit(f));
+      // automatyczne przeliczenia (kategoria bez ręcznej decyzji, wykryty przelew) nie dostają znacznika – nie wygrają z decyzją z innego urządzenia
+      if (ch.has('cat') && !t.manual && !p.manual) ch.delete('cat');
+      if (ch.has('xfer') && js(p.xferOff) === js(t.xferOff)) ch.delete('xfer');
+      for (const u of ch) fu[u] = now;
+      if (ch.size) t.fu = fu;
+      if ((t.upd || 0) < now) t.upd = now; n++;
+    }
+    for (const k of S_COLL) for (const id in db[k] || {}) { const x = db[k][id]; if (x && typeof x === 'object' && s.c[k] && s.c[k][id] !== js(x) && (x.upd || 0) < now) { x.upd = now; n++; } }
+    for (const k in S_ARR) for (const x of db[k] || []) if (s.a[k] && s.a[k][x[S_ARR[k]]] !== js(x) && (x.upd || 0) < now) { x.upd = now; n++; }
+    const st = db.settings || {}, su = { ...(st.su || {}) }; let sc = false;
+    for (const k of new Set([...Object.keys(st), ...Object.keys(s.set)])) if (k !== 'upd' && k !== 'su' && (k in st ? js(st[k]) : undefined) !== s.set[k]) { su[k] = now; sc = true; }
+    if (sc) { st.su = su; st.upd = Math.max(st.upd || 0, now); n++; }
+    const al = db.catAlias || {}, at = { ...(db.aliasAt || {}) }; let ac = false;
+    for (const k of new Set([...Object.keys(al), ...Object.keys(s.al)])) if ((al[k] || null) !== (s.al[k] || null)) { at[k] = now; ac = true; }
+    if (ac) { db.aliasAt = at; db.aliasUpd = Math.max(db.aliasUpd || 0, now); n++; }
+    if (db.people && js(db.people) !== s.people && (db.people.upd || 0) < now) { db.people.upd = now; n++; }
+    return n;
+  }
+
   function merge(a, b) { // wynik: a uzupełnione o b; nowszy wpis wygrywa
     const out = migrate(JSON.parse(JSON.stringify(a))); b = migrate(JSON.parse(JSON.stringify(b)));
-    for (const id in b.tx) if (!out.tx[id] || (b.tx[id].upd || 0) > (out.tx[id].upd || 0)) out.tx[id] = b.tx[id];
+    // transakcje: nowsza wersja wygrywa, ale każda zmiana z własnym znacznikiem (kategoria, notatka, „bez faktury”, podział…)
+    // przechodzi z tej strony, gdzie zrobiono ją później – zmiany z dwóch urządzeń w różnych polach się sumują
+    for (const id in b.tx) {
+      const x = out.tx[id], y = b.tx[id]; if (!x) { out.tx[id] = y; continue; }
+      const w = (y.upd || 0) > (x.upd || 0) ? y : x, o = w === x ? y : x, fw = w.fu || {}, fo = o.fu || {}, fu = { ...fo, ...fw };
+      for (const u in fo) if ((fo[u] || 0) > (fw[u] || 0)) {
+        fu[u] = fo[u];
+        for (const f of new Set([...Object.keys(o), ...Object.keys(w)])) if (!NOSTAMP.has(f) && txUnit(f) === u) { if (f in o) w[f] = o[f]; else delete w[f]; }
+      }
+      if (Object.keys(fu).length) w.fu = fu;
+      out.tx[id] = w;
+    }
     for (const id in b.accounts) if (!out.accounts[id] || (b.accounts[id].upd || 0) > (out.accounts[id].upd || 0)) out.accounts[id] = b.accounts[id];
     const rules = {}; for (const r of [...(b.rules || []), ...(out.rules || [])]) if (!rules[r.id] || (r.upd || 0) > (rules[r.id].upd || 0)) rules[r.id] = r;
     out.rules = Object.values(rules).sort((x, y) => (y.upd || 0) - (x.upd || 0));
@@ -901,15 +954,26 @@
     const gs = {}; for (const g of [...(out.groups || []), ...(b.groups || [])]) if (!gs[g.id] || (g.upd || 0) > (gs[g.id].upd || 0)) gs[g.id] = g;
     out.groups = Object.values(gs);
     // mapa zmian nazw/usunięć zawsze w całości z nowszej strony – sumowanie przywracało usunięte wpisy
+    const A0 = { ...(out.catAlias || {}) }, B0 = { ...(b.catAlias || {}) }, ta = out.aliasAt || {}, tb = b.aliasAt || {};
     if ((b.aliasUpd || 0) > (out.aliasUpd || 0)) { out.catAlias = { ...b.catAlias }; out.aliasUpd = b.aliasUpd; }
+    // pojedyncze zmiany nazw z obu urządzeń (ze znacznikiem czasu) – każda wygrywa osobno, łącznie z usunięciami
+    const at = { ...ta }; for (const k in tb) at[k] = Math.max(at[k] || 0, tb[k]);
+    for (const k in at) { const src = (tb[k] || 0) > (ta[k] || 0) ? B0 : A0; if (k in src) out.catAlias[k] = src[k]; else delete out.catAlias[k]; }
+    if (Object.keys(at).length) out.aliasAt = at;
     for (const k in out.catAlias) if (out.catAlias[k] === k) delete out.catAlias[k];
     const cats = {}; for (const c of [...(b.categories || []), ...out.categories]) if (!cats[c.name] || (c.upd || 0) >= (cats[c.name].upd || 0)) cats[c.name] = c;
     out.categories = Object.values(cats).filter(c => !out.catAlias[c.name]);
     out.importedFiles = { ...(b.importedFiles || {}), ...(out.importedFiles || {}) };
     if (b.infakt && (!out.infakt || (b.infakt.fetched || 0) > (out.infakt.fetched || 0))) out.infakt = b.infakt;
     if (b.sw && (!out.sw || (b.sw.fetched || 0) > (out.sw.fetched || 0))) out.sw = b.sw;
-    for (const k of ['fixed', 'budgets', 'meters', 'loans']) { out[k] = out[k] || {}; for (const id in (b[k] || {})) if (!out[k][id] || (b[k][id].upd || 0) > (out[k][id].upd || 0)) out[k][id] = b[k][id]; }
-    if ((b.settings && b.settings.upd || 0) > (out.settings.upd || 0)) out.settings = b.settings;
+    for (const k of ['fixed', 'budgets', 'meters', 'loans', ...H_COLL]) { out[k] = out[k] || {}; for (const id in (b[k] || {})) if (!out[k][id] || (b[k][id].upd || 0) > (out[k][id].upd || 0)) out[k][id] = b[k][id]; }
+    { // ustawienia: każde pole osobno – zmiana jednego ustawienia na telefonie nie kasuje innej zmiany z komputera
+      const sa = out.settings || {}, sb = b.settings || {}, nw = (sb.upd || 0) > (sa.upd || 0) ? sb : sa, ol = nw === sb ? sa : sb, S = { ...nw }, su = { ...(ol.su || {}) };
+      for (const k in nw.su || {}) su[k] = Math.max(su[k] || 0, nw.su[k]);
+      for (const k in ol.su || {}) if ((ol.su[k] || 0) > ((nw.su || {})[k] || 0)) { if (k in ol) S[k] = ol[k]; else delete S[k]; }
+      if (Object.keys(su).length) S.su = su;
+      out.settings = S;
+    }
     if (b.people && (!out.people || (b.people.upd || 0) > (out.people.upd || 0))) out.people = b.people;
     return out;
   }
@@ -1637,7 +1701,7 @@
   }
 
   const DF = { norm, normIban, amt, hash, parseCSV, decode, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
-    label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
+    label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;

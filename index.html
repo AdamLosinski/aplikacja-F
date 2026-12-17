@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://*.workers.dev https://api.infakt.pl https://secure.splitwise.com; frame-src https://accounts.google.com/gsi/; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://*.workers.dev https://api.infakt.pl https://secure.splitwise.com; frame-src https://accounts.google.com/gsi/; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <style>
 /* VOICE: rzeczowy, spokojny – jak dobrze prowadzona księga domowa
@@ -25,7 +25,7 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
 button,input,select{font:inherit;color:inherit}
-button{cursor:pointer;border:1px solid var(--ink);background:var(--panel);border-radius:8px;padding:10px 16px;min-height:44px}
+button,label.btn{cursor:pointer;border:1px solid var(--ink);background:var(--panel);border-radius:8px;padding:10px 16px;min-height:44px}label.btn{display:inline-flex;align-items:center;color:var(--ink);font-size:inherit;box-sizing:border-box}
 button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}
 button.link{border:0;background:none;padding:6px 4px;min-height:0;text-decoration:underline;color:var(--mute)}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -511,6 +511,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
     <p class="note">Wydatki z zakresu „firma”, do których nie znalazłem dokumentu w kosztach inFaktu (po kwocie i dacie, nazwie sprzedawcy albo numerze konta). Dodaj fakturę w inFakcie albo oznacz, że jej nie potrzeba. Płatności podatków i ZUS pomijam.</p>
     <div class="list2" id="ifkMiss"></div>
     <div style="text-align:center;margin-top:12px"><button id="ifkMissMore" class="hidden">Pokaż więcej</button></div>
+      <p class="small" id="ifkNoInv" style="margin-top:8px"></p>
   </div>
 </section>
 
@@ -706,6 +707,8 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
 <div id="toast" class="hidden" role="status"></div>
 
 <script src="core.js"></script>
+<script src="home.js"></script>
+<script src="home-ui.js"></script>
 <script>
 {
 'use strict';
@@ -868,23 +871,36 @@ const Drive = (() => {
     if (conf.after === 'trash') return g(API + '/files/' + f.id + '?fields=id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
     return g(API + '/files/' + f.id + '?fields=id&addParents=' + ids.done + '&removeParents=' + ids.inbox, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   }
-  return { init, getToken, open, save, inbox, readFile, done, connected: () => !!token };
+  // folder „Mieszkanie” (dokumenty czynszu, rozliczeń, rachunków) i jego „Archiwum”
+  async function house() {
+    if (!ids.root) ids.root = await folder(conf.folder || 'Finanse', 'root');
+    ids.house = ids.house || await folder('Mieszkanie', ids.root); ids.houseDone = ids.houseDone || await folder('Archiwum', ids.house);
+    return find(`'${ids.house}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`, 'files(id,name,mimeType,size,webViewLink)');
+  }
+  async function houseDone(f) { return g(API + '/files/' + f.id + '?fields=id&addParents=' + ids.houseDone + '&removeParents=' + ids.house, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
+  return { init, getToken, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token };
 })();
 
 // ================= ZAPIS =================
 let saveTimer = null, saving = false, again = false;
+// spójność między urządzeniami: stan z ostatniego zapisu/pobrania; przed zapisem i scaleniem oznaczam czasem zmiany z tego urządzenia
+let syncBase = null;
+const markLocal = () => { const R = syncRoot(); if (R && syncBase) DF.stamp(R, syncBase); };
+const rebase = () => { const R = syncRoot(); syncBase = R ? DF.snapshot(R) : null; };
 function persist() { clearTimeout(saveTimer); syncState('Zapisywanie…'); saveTimer = setTimeout(flush, 1000); }
 async function flush() {
+  saveTimer = null;
   if (saving) { again = true; return; }
   saving = true;
   try {
+    markLocal(); rebase();
     const blob = await DF.encrypt(syncRoot(), key, salt, keyIt);
     store.set('df-cache', blob);
     if (mode === 'drive' && !Drive.connected()) { syncState('Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); }
     else if (mode === 'drive') {
       await Drive.save(blob, async remote => {
         const r = await DF.decrypt(remote, pw, keyCache);
-        adopt(DF.merge(syncRoot(), r.db)); render();
+        markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase(); render();
         return DF.encrypt(ROOT, key, salt, keyIt);
       });
       syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
@@ -916,7 +932,7 @@ async function startWith(text, newDb) {
   // ewentualne zmiany zrobione offline na tym urządzeniu
   const cached = store.get('df-cache');
   if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); adopt(DF.merge(syncRoot(), c.db)); } catch (e) {} }
-  DF.migrate(db);
+  DF.migrate(db); rebase();
 }
 
 $('#lockForm').onsubmit = async e => { e.preventDefault(); await unlock('drive'); };
@@ -959,7 +975,9 @@ async function idleLock() {
   db = null; ROOT = null; who = 'me'; key = null; keyCache = null; pw = ''; $('#app').classList.add('hidden');
   location.reload();
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') idleLock(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') idleLock(); else if (saveTimer && key) { clearTimeout(saveTimer); saveTimer = null; flush(); } });
+// zamknięcie karty/aplikacji: nie czekam sekundy na zapis
+addEventListener('pagehide', () => { if (saveTimer && key) { clearTimeout(saveTimer); saveTimer = null; flush(); } });
 function openApp() {
   clearInterval(idleT); lastAct = Date.now(); idleT = setInterval(idleLock, 30e3);
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
@@ -1003,7 +1021,7 @@ async function autoUnlock() {
   if (rec.exp < Date.now() || !cached) { await Trust.clear(); return; }
   try {
     const r = await DF.decrypt(cached, '', { key: rec.key, salt: rec.salt });
-    DF.migrate(r.db); adopt(r.db); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
+    DF.migrate(r.db); adopt(r.db); rebase(); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
     if (mode === 'drive') { syncState('Dane z tego urządzenia – kliknij „Synchronizuj”', true); $('#reauth').classList.remove('hidden'); }
@@ -1019,9 +1037,9 @@ async function connectDrive() {
       let r;
       try { r = await DF.decrypt(remote, pw, keyCache); }
       catch (e) { await Trust.clear(); toast('Hasło zostało zmienione na innym urządzeniu – zaloguj się ponownie'); setTimeout(() => location.reload(), 2500); return; }
-      adopt(DF.merge(syncRoot(), r.db));
+      markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase();
     }
-    $('#reauth').classList.add('hidden'); render(); await flush(); scanDrive(true);
+    $('#reauth').classList.add('hidden'); render(); await flush(); await scanDrive(true); if (window.scanHouse) scanHouse(true);
   } catch (e) { syncState(e.message, true); $('#reauth').classList.remove('hidden'); }
 }
 function needConfirm() {
@@ -1031,7 +1049,7 @@ function needConfirm() {
   return true;
 }
 $('#reauth').onclick = connectDrive;
-$('#lockBtn').onclick = async () => { await Trust.clear(); location.reload(); };
+$('#lockBtn').onclick = async () => { try { clearTimeout(saveTimer); if (key) await flush(); } catch (e) {} await Trust.clear(); location.reload(); };
 
 // ================= IMPORT =================
 // czyj to wyciąg? znane konto → jego właściciel; imię z wyciągu → osoba; inaczej pytam
@@ -1137,14 +1155,14 @@ const GROUPS = LITE ? {
 } : {
   home: [['dash', 'Start'], ['yr', 'Rok i porównania']],
   txg: [['tx', 'Wszystkie'], ['rev', 'Do przejrzenia'], ['sh', 'Wspólne'], ['imp', 'Import']],
-  plan: [['fc', 'Prognoza i budżety'], ['fix', 'Płatności i media']],
+  plan: [['fc', 'Prognoza i budżety'], ['fix', 'Płatności i media'], ['mies', 'Mieszkanie']],
   ws: [['sav', 'Konta i oszczędności'], ['loan', 'Kredyt']],
   firmg: [['firm', 'Firma']],
   set: [['set:kat', 'Kategorie i reguły'], ['set:konta', 'Konta i waluty'], ['set:para', 'Wspólne i Splitwise'], ['set:bez', 'Konto i bezpieczeństwo']]
 };
 const SUB2G = {}; for (const g in GROUPS) for (const [v] of GROUPS[g]) SUB2G[v] = g;
 SUB2G.set = 'set';
-const SECS = ['dash', 'yr', 'tx', 'fc', 'sh', 'fix', 'firm', 'sav', 'loan', 'imp', 'set'];
+const SECS = ['dash', 'yr', 'tx', 'fc', 'sh', 'fix', 'mies', 'firm', 'sav', 'loan', 'imp', 'set'];
 ui.lastSub = {}; ui.setPage = 'kat';
 function show(v, fromHistory) {
   if (GROUPS[v]) v = ui.lastSub[v] || GROUPS[v][0][0];
@@ -1156,7 +1174,7 @@ function show(v, fromHistory) {
   ui.group = g; ui.lastSub[g] = v; ui.view = sec;
   for (const b of $$('nav.tabs button[data-v]')) b.setAttribute('aria-current', b.dataset.v === g ? 'page' : 'false');
   $('#gearBtn').setAttribute('aria-current', g === 'set' ? 'page' : 'false');
-  for (const s of SECS) $('#v-' + s).classList.toggle('hidden', s !== sec);
+  for (const s of SECS) { const el = $('#v-' + s); if (el) el.classList.toggle('hidden', s !== sec); }
   renderSubnav();
   render(); window.scrollTo(0, fromHistory && navScroll[v] ? navScroll[v] : 0);
   if (!fromHistory) navPush(v);
@@ -1256,7 +1274,7 @@ function render() {
   syncPer();
   renderSubnav(); renderBadge(); renderWho();
   $('header.top .per').classList.toggle('hidden', ui.view === 'yr');
-  if (ui.view === 'dash') { renderHome(); renderDash(); } else if (ui.view === 'tx') renderTx(); else if (ui.view === 'fc') renderFc(); else if (ui.view === 'sh') renderShared(); else if (ui.view === 'fix') renderFix(); else if (ui.view === 'firm') renderFirmTab(); else if (ui.view === 'sav') { renderAccs(); renderFlows(); renderSav(); } else if (ui.view === 'loan') renderLoan(); else if (ui.view === 'yr') renderYear(); else if (ui.view === 'imp') renderImp(); else renderSet();
+  if (ui.view === 'dash') { renderHome(); renderDash(); } else if (ui.view === 'tx') renderTx(); else if (ui.view === 'fc') renderFc(); else if (ui.view === 'sh') renderShared(); else if (ui.view === 'fix') renderFix(); else if (ui.view === 'mies') { if (window.renderHouse) renderHouse(); } else if (ui.view === 'firm') renderFirmTab(); else if (ui.view === 'sav') { renderAccs(); renderFlows(); renderSav(); } else if (ui.view === 'loan') renderLoan(); else if (ui.view === 'yr') renderYear(); else if (ui.view === 'imp') renderImp(); else renderSet();
 }
 
 // ---------- okno dialogowe ----------
@@ -2273,6 +2291,12 @@ function renderFirmTab() {
   $$('#ifkMiss [data-id]').forEach(el => { const t = db.tx[el.dataset.id];
     el.querySelector('[data-open]').onclick = () => txDialog(t);
     el.querySelector('[data-no]').onclick = () => { t.noInv = true; t.upd = Date.now(); persist(); renderFirmTab(); toast('Oznaczono: bez faktury', 2500); }; });
+  // oznaczone „nie wymaga faktury” – podgląd i cofnięcie
+  const noInv = allTx().filter(t => !t.deleted && t.noInv && t.scope === 'firma').sort((a, b) => b.date.localeCompare(a.date));
+  $('#ifkNoInv').innerHTML = noInv.length ? `<button class="link" id="ifkNoInvBtn">Oznaczone jako „nie wymaga faktury”: ${noInv.length}</button>` : '';
+  if (noInv.length) $('#ifkNoInvBtn').onclick = () => dialog('Nie wymagają faktury', `<p class="small mute">Te wydatki nie pojawiają się na liście braków. Cofnij, jeśli faktura jednak jest potrzebna.</p>` +
+    noInv.map(t => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--rule)"><span>${esc(fmtD(t.date))} · ${esc(DF.label(t))}<br><small class="mute">${zl2.format(-DF.pln(db, t))}</small></span><button class="link" data-u="${esc(t.id)}">cofnij</button></div>`).join(''),
+    [{ label: 'Zamknij', primary: true }], () => $$('#dlgB [data-u]').forEach(b => b.onclick = () => { const t = db.tx[b.dataset.u] || (ROOT || db).tx[b.dataset.u]; if (t) { t.noInv = false; t.upd = Date.now(); persist(); } closeDlg(); renderFirmTab(); toast('Przywrócono na listę braków'); }));
 }
 
 // ---------- OSZCZĘDNOŚCI ----------
@@ -2483,6 +2507,8 @@ function homeTodo() {
   const asOf = todayIso(), out = [], L = partnerLabel();
   const rev = allTx().filter(isTodo).length;
   if (rev) out.push({ p: 2, dot: 'hi', t: `${rev} ${rev === 1 ? 'transakcja czeka' : 'transakcji czeka'} na zatwierdzenie kategorii`, s: matchMedia('(pointer:coarse)').matches ? 'Przesuń w prawo, aby zatwierdzić, w lewo – aby zmienić' : 'Najpierw odbiorcy z największą liczbą transakcji – jedna decyzja porządkuje najwięcej', b: 'Przejrzyj', go: () => show('rev') });
+  const hp = window.housePending ? housePending() : 0;
+  if (hp) out.push({ p: 2, dot: 'hi', t: `Dokumenty mieszkania do sprawdzenia: ${hp}`, s: 'Odczytane ze skanów lub PDF – zatwierdź liczby, zanim trafią do statystyk', b: 'Sprawdź', go: () => show('mies') });
   const sr = ui.swRes;
   if (sr && sr.unmatched.length) { const n = sr.unmatched.length; out.push({ p: 2, dot: 'hi', t: `${n} ${n === 1 ? 'wydatek' : 'wydatków'} ze Splitwise bez pary w banku`, s: 'Wskaż transakcję z wyciągu albo zapisz jako gotówkę', b: 'Połącz', go: () => swUnmatchedDialog() }); }
   const cq = swReviewList().length;
@@ -3127,7 +3153,7 @@ $('#backup').onclick = async () => {
 };
 $('#restore').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const r = await DF.decrypt(await f.text(), pw); adopt(DF.merge(syncRoot(), r.db)); persist(); render(); toast('Wczytano i scalono kopię'); }
+  try { const r = await DF.decrypt(await f.text(), pw); markLocal(); adopt(DF.merge(syncRoot(), r.db)); rebase(); persist(); render(); toast('Wczytano i scalono kopię'); }
   catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); }
 };
 $('#chPw').onclick = async () => {
@@ -3142,6 +3168,10 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 if (LITE) { const h = $('#tyH'); if (h) h.textContent = 'Ty';
   $('#helpBtn').onclick = () => show('set:pomoc');
   if (conf.contact) $('#helpContact').textContent = ' (' + conf.contact + ')'; }
+
+// moduł „Mieszkanie” (home-ui.js) dostaje tylko te funkcje i odczyt bieżących danych – reszta zostaje zamknięta w tym bloku
+if (window.HomeUI) HomeUI({ LITE, $, $$, esc, zl0, zl2, fmtD, todayIso, MONTHS, dialog, closeDlg, toast, persist, render, syncState, Drive,
+  get db() { return db; }, get ui() { return ui; }, get conf() { return conf; }, get mode() { return mode; } });
 }
 </script>
 </body>
