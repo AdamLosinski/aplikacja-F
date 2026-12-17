@@ -193,7 +193,7 @@
 
   // ---------- faktura ENEA (PDF z tekstem) ----------
   const POWER_RATES = [
-    ['energia', /^energia elektryczna czynna/i, 'zł/kWh', 'Energia czynna'],
+    ['energia', /^energia (elektryczna )?czynna/i, 'zł/kWh', 'Energia czynna'],
     ['handlowa', /^op[lł]ata handlowa/i, 'zł/mc', 'Opłata handlowa'],
     ['stala', /^op[lł]ata sta[lł]a sieciowa/i, 'zł/mc', 'Opłata stała sieciowa'],
     ['zmienna', /^op[lł]ata zmienna sieciowa/i, 'zł/kWh', 'Opłata zmienna sieciowa'],
@@ -222,15 +222,18 @@
     if (/KOREKTA/.test(T.slice(0, 2000))) { r.kind = 'powerCorr'; r.reason = ((T.match(/Korekta (?:zmniejszaj|zwiększaj)\w+\s+([^\n]+)/) || [])[1] || '').trim(); r.ofNr = ((T.match(/DO FAKTURY[^\n]*?(P\/[\d/]+)/i) || T.match(/dotyczy[^\n]*?(P\/[\d/]+)/i) || [])[1]) || null; }
     // odczyty: „całodobowa 22/01/2024 23.732 23.541,6 1 190 Fizyczny 0 190”
     for (const l of L) { const x = l.match(/^ca[lł]odobowa\s+(\d{2}[./]\d{2}[./]\d{4})\s+([\d.,]+)\s+([\d.,]+)\s+1\s+(\d+)\s*(Fizyczny|Zdalny|Szacowany)?/i); if (x) r.readings.push({ date: dmy(x[1]), cur: x[2], prev: x[3], kwh: +x[4], how: x[5] || '' }); }
-    // stawki: etykieta w jednej linii, wiersze z ceną w kolejnych; ostatnia cena = obowiązująca na koniec okresu
-    let cur = null;
+    // pozycje faktury: etykieta, a pod nią wiersze „[strefa] jedn. [data końca okresu] ilość cena należność VAT”
+    // (data bywa też w tej samej linii co etykieta). Zapisuję każdą pozycję: z nich liczę koszt składników i historię stawek.
+    r.lines = {}; r.parts = {}; let cur = null;
+    const LN = /(?:(\d{2}[\/.]\d{2}[\/.]\d{4})\s+)?(\d+(?:,\d+)?)\s+(?:0,0000\s+)?(\d+,\d{2,5})\s+(-?[\d ]*\d,\d{2})\s+23$/; // „0,0000” = kolumna współczynnika w starszych fakturach
     for (const l of L) {
-      const lab = POWER_RATES.find(x => x[1].test(l)); if (lab) { cur = lab[0]; const inl = l.match(/(?:kWh|zł\/mc)\s+\d+(?:,\d+)?\s+(\d+,\d{2,5})\s+[\d ]+,\d{2}\s+23$/); if (inl) r.rates[cur] = num(inl[1]); continue; }
+      const lab = POWER_RATES.find(x => x[1].test(l)); if (lab) cur = lab[0];
       if (!cur) continue;
-      if (/^(ROZLICZENIE|Og[oó][lł]em|Od \d+ kWh|Zu[zż]ycie:)/i.test(l)) { cur = null; continue; }
-      const nums = (l.match(/\d+,\d{2,5}/g) || []).map(num);
-      // [ilość?] cena należność VAT – cena to przedostatnia kwota przed „23”
-      if (/\b23$/.test(l) && nums.length >= 2) r.rates[cur] = nums[nums.length - 2];
+      if (!lab && /^(ROZLICZENIE|Og[oó][lł]em|Od \d+ kWh|Zu[zż]ycie:|Warto[sś][cć]|PODSUMOWANIE|Razem)/i.test(l)) { cur = null; continue; }
+      const m2 = l.match(LN); if (!m2) continue;
+      const it = { to: m2[1] ? dmy(m2[1].replace(/\./g, '/')) : null, qty: num(m2[2]), price: num(m2[3]), amount: amt(m2[4].replace(/\s/g, '')) };
+      if (!it.qty) continue; // pozycja z ilością 0 (np. opłata handlowa bez e-faktury) – nie jest stawką, którą płacisz
+      (r.lines[cur] = r.lines[cur] || []).push(it); r.parts[cur] = r2((r.parts[cur] || 0) + it.amount); r.rates[cur] = it.price;
     }
     if (r.kind === 'power') for (const [k, n] of [['from', 'okres'], ['kwh', 'zużycie'], ['gross', 'kwota brutto']]) if (r[k] == null) warn.push(`Brak: ${n}.`);
     if (r.kind === 'power' && r.readings.length && r.kwh != null && r.readings.reduce((a, x) => a + x.kwh, 0) !== r.kwh) warn.push('Suma odczytów nie zgadza się z zużyciem.');
@@ -272,10 +275,15 @@
       for (const r of p.rows) db.hled[r.month] = { id: r.month, month: r.month, charge: r.charge, paid: r.paid, saldo: r.saldo, est: !!r.est, ...src, upd: now };
     }
     else if (p.kind === 'power' || p.kind === 'powerCorr') {
-      const id = p.nr || ('p-' + p.from); db.hpow[id] = { id, ...pick(p, ['kind', 'nr', 'issued', 'from', 'to', 'kwh', 'gross', 'energyNet', 'distNet', 'toPay', 'refund', 'readings', 'rates', 'reason', 'ofNr', 'tariff']), ...src, upd: now };
-      if (p.kind === 'power') for (const k in p.rates || {}) addRate(db, k, p.from, p.rates[k]);
+      const id = p.nr || ('p-' + p.from); db.hpow[id] = { id, ...pick(p, ['kind', 'nr', 'issued', 'from', 'to', 'kwh', 'gross', 'energyNet', 'distNet', 'toPay', 'refund', 'readings', 'rates', 'lines', 'parts', 'reason', 'ofNr', 'tariff']), ...src, upd: now };
+      if (p.kind === 'power') rateHistory(db, p);
     }
     if (docId && db.hdoc[docId]) { db.hdoc[docId].status = 'done'; db.hdoc[docId].kind = p.kind; db.hdoc[docId].upd = now; }
+  }
+  // historia stawek z pozycji faktury: każdy wiersz obowiązuje od dnia po poprzednim wierszu (albo od początku okresu)
+  function rateHistory(db, p) {
+    for (const k in p.lines || {}) { let start = p.from; for (const it of p.lines[k]) { addRate(db, k, start, it.price); if (it.to) { const d = new Date(it.to + 'T12:00'); d.setDate(d.getDate() + 1); start = d.toISOString().slice(0, 10); } } }
+    if (!p.lines) for (const k in p.rates || {}) addRate(db, k, p.from, p.rates[k]);
   }
   // to samo rozliczenie zapisane wcześniej z inną datą początku (np. 31.07 zamiast 01.08) – zastępuję je
   const dropSame = (coll, id, to) => { if (!to) return; for (const x of Object.values(coll)) if (x.id !== id && !x.deleted && x.to === to) { x.deleted = true; x.upd = Date.now(); } };
@@ -297,10 +305,12 @@
       for (const r of j.kartoteka.miesiace || []) { db.hled[r.miesiac] = { id: r.miesiac, month: r.miesiac, charge: r.naliczenie, paid: r.wplata, saldo: r.saldo, upd: now }; n++; }
     }
     if (j.prad) {
-      for (const f of j.prad.faktury || []) { const id = f.nr; db.hpow[id] = { id, kind: 'power', nr: f.nr, issued: dmy(f.wystawiono), from: f.od, to: f.do, kwh: f.kwh, gross: f.brutto, energyNet: f.energia_netto, distNet: f.dystrybucja_netto, upd: now }; n++; }
+      for (const f of j.prad.faktury || []) { const id = f.nr; db.hpow[id] = { id, kind: 'power', nr: f.nr, issued: dmy(f.wystawiono), from: f.od, to: f.do, kwh: f.kwh, gross: f.brutto, energyNet: f.energia_netto, distNet: f.dystrybucja_netto, ...(f.pozycje ? { lines: f.pozycje, parts: Object.fromEntries(Object.entries(f.pozycje).map(([k, v]) => [k, r2(v.reduce((a, x) => a + x.amount, 0))])) } : {}), upd: now }; n++; }
+      const withLines = (j.prad.faktury || []).filter(f => f.pozycje);
       for (const k of j.prad.korekty || []) { db.hpow[k.nr] = { id: k.nr, kind: 'powerCorr', nr: k.nr, issued: dmy(k.wystawiono), ofNr: k.dotyczy, reason: k.opis, refund: k.do_zwrotu, upd: now }; n++; }
       const map = { 'energia czynna': 'energia', 'opłata handlowa': 'handlowa', 'opłata stała sieciowa (1-faz.)': 'stala', 'opłata zmienna sieciowa': 'zmienna', 'opłata jakościowa': 'jakosciowa', 'opłata OZE': 'oze', 'opłata kogeneracyjna': 'kogeneracyjna', 'opłata mocowa': 'mocowa', 'opłata przejściowa': 'przejsciowa', 'opłata abonamentowa': 'abonament' };
-      for (const s of j.prad.stawki_netto || []) { const k = map[s.skladnik]; if (!k) continue; db.hrate[k] = { id: k, name: POWER_NAME[k], unit: s.jm, ch: s.zmiany.map(x => [x[0], x[1]]), note: s.uwaga || '', upd: now }; }
+      if (withLines.length) { for (const k of Object.keys(db.hrate)) delete db.hrate[k]; for (const f of withLines.sort((a, b) => a.od.localeCompare(b.od))) rateHistory(db, { from: f.od, lines: f.pozycje }); }
+      else for (const s of j.prad.stawki_netto || []) { const k = map[s.skladnik]; if (!k) continue; db.hrate[k] = { id: k, name: POWER_NAME[k], unit: s.jm, ch: s.zmiany.map(x => [x[0], x[1]]), note: s.uwaga || '', upd: now }; }
     }
     return n;
   }
@@ -347,8 +357,27 @@
     for (const p of inv) { const a = new Date(p.from + 'T12:00'), b = new Date(p.to + 'T12:00'); for (let d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) { const y = years[d.getFullYear()] = years[d.getFullYear()] || { year: d.getFullYear(), kwh: 0, gross: 0, days: 0 }; y.kwh += (p.kwh || 0) / p.days; y.gross += (p.gross || 0) / p.days; y.days++; } }
     const ys = Object.values(years).map(y => ({ year: y.year, kwh: Math.round(y.kwh), gross: r2(y.gross), days: y.days, perDay: r2(y.kwh / y.days), perMonth: r2(y.gross / y.days * 30.4), perKwh: y.kwh ? Math.round(y.gross / y.kwh * 1000) / 1000 : null }));
     const corr = live(db.hpow).filter(p => p.kind === 'powerCorr');
+    // koszt każdego składnika (stawka × Twoje zużycie dzień po dniu, opłaty miesięczne proporcjonalnie do dni, z VAT 23%)
+    const R0 = live(db.hrate).map(r => ({ id: r.id, name: r.name || POWER_NAME[r.id] || r.id, unit: r.unit || POWER_UNIT[r.id] || '', ch: (r.ch || []).slice().sort((a, b) => a[0].localeCompare(b[0])) })).filter(r => r.ch.length);
+    const rateAt = (r, m) => { let v = r.ch[0][1]; for (const [mm, p] of r.ch) if (mm <= m) v = p; return v; };
+    const VAT = 1.23, by = {}, first = {}; for (const r of R0) first[r.id] = r.ch[0][1];
+    for (const p of inv) {
+      // z pozycji faktury (dokładnie), a gdy ich nie ma – ze stawek × zużycie
+      let comp = {}, atFirst = 0;
+      if (p.parts) { for (const k in p.parts) comp[k] = p.parts[k] * VAT; for (const k in p.lines || {}) for (const it of p.lines[k]) atFirst += it.qty * (first[k] ?? it.price) * VAT; }
+      else { for (const r of R0) { const v = /kWh/.test(r.unit) ? rateAt(r, p.from.slice(0, 7)) * p.kwh : rateAt(r, p.from.slice(0, 7)) * p.days / 30.4; comp[r.id] = v * VAT; atFirst += (/kWh/.test(r.unit) ? first[r.id] * p.kwh : first[r.id] * p.days / 30.4) * VAT; } }
+      const a = new Date(p.from + 'T12:00'), b = new Date(p.to + 'T12:00'), perDay = (p.kwh || 0) / p.days;
+      for (let d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) {
+        const y = d.getFullYear(), Y = by[y] = by[y] || { year: y, days: 0, kwh: 0, comp: {}, firstRates: 0, gross: 0 };
+        Y.days++; Y.kwh += perDay; Y.gross += (p.gross || 0) / p.days; Y.firstRates += atFirst / p.days;
+        for (const k in comp) Y.comp[k] = (Y.comp[k] || 0) + comp[k] / p.days;
+      }
+      p.calc = r2(Object.values(comp).reduce((x, v) => x + v, 0));
+    }
+    const bk = Object.values(by).sort((a, b) => a.year - b.year).map(Y => ({ year: Y.year, days: Y.days, kwh: Math.round(Y.kwh), gross: r2(Y.gross), comp: Object.fromEntries(Object.entries(Y.comp).map(([k, v]) => [k, r2(v)])), total: r2(Object.values(Y.comp).reduce((x, v) => x + v, 0)), atFirst: r2(Y.firstRates) }));
+    const comps = R0.map(r => ({ id: r.id, name: r.name, unit: r.unit }));
     const rates = live(db.hrate).map(r => ({ ...r, ch: (r.ch || []).slice().sort((a, b) => a[0].localeCompare(b[0])) }));
-    return { inv, years: ys.sort((a, b) => a.year - b.year), corr, rates };
+    return { inv, years: ys.sort((a, b) => a.year - b.year), corr, rates, breakdown: { years: bk, comps } };
   }
   // procentowa zmiana od pierwszej do ostatniej wartości
   const pct = (a, b) => a ? Math.round((b - a) / a * 100) : null;
