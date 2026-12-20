@@ -63,6 +63,8 @@ h2{font-size:22px;margin-bottom:12px}h3{font-size:17px;margin-bottom:8px}
 .cards tr.gh.open td b::before{content:"▾ "}
 }
 .smL{display:none}
+.recG{border-top:1px solid var(--rule);padding:6px 0}.recG>summary{display:flex;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}.recG>summary::-webkit-details-marker{display:none}
+@media (max-width:560px){.sctab th,.sctab td{padding:6px 6px;font-size:13px}.sctab th:first-child,.sctab td:first-child{max-width:118px}}
 </style>
 </head>
 <body>
@@ -448,6 +450,19 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
     <div class="fcfig" id="fcFig"><svg id="fcSvg" role="img" aria-label="Prognoza wpływów i wydatków na najbliższe miesiące"></svg></div>
     <details style="margin-top:8px"><summary class="small mute" style="cursor:pointer">Tabela</summary><div id="fcTable" class="scroll"></div></details>
     <p class="note">Bieżący miesiąc to prognoza końca miesiąca. Kolejne miesiące: mediana ostatnich 6 miesięcy (albo budżet) + stałe płatności w tym miesiącu (także te co 2, 3, 6 czy 12 miesięcy).</p>
+  </div>
+  <div class="panel" style="margin-top:18px" id="scPanel">
+    <h2 style="margin-top:0">Na dłużej – oszczędności i kredyt</h2>
+    <p class="note" style="margin-top:0">Ile odłożysz i kiedy spłacisz kredyt przy danych wpływach i wydatkach. Startowe wartości to średnia z ostatnich 12 miesięcy (widok prywatny) – każdą możesz zmienić. Wydatki są bez rat kredytu: raty liczę osobno z zakładki Kredyt.</p>
+    <div id="scIn"></div>
+    <div id="scSum" style="margin-top:14px"></div>
+    <div class="legend" style="margin-top:12px"><span><i style="background:var(--inc)"></i>Oszczędności A</span><span><i style="background:none;border-top:2px dashed var(--inc);height:0"></i>Oszczędności B</span><span id="scLegD"><i style="background:var(--exp)"></i>Kredyt A</span><span id="scLegD2"><i style="background:none;border-top:2px dashed var(--exp);height:0"></i>Kredyt B</span></div>
+    <div class="fcfig" id="scFig"><svg id="scSvg" role="img" aria-label="Oszczędności i saldo kredytu w kolejnych latach"></svg></div>
+    <details style="margin-top:8px"><summary class="small mute" style="cursor:pointer">Rok po roku</summary><div id="scTable" class="scroll"></div></details>
+    <h3 style="margin-top:18px">Jednorazowe zdarzenia</h3>
+    <p class="small mute" style="margin-top:0">Np. zakup auta (−60 000), wesele, premia (+20 000). Kwota trafia do oszczędności w danym miesiącu.</p>
+    <div id="scEv"></div>
+    <p class="note">Szacunek: wpływy i wydatki rosną o podany procent rocznie, oszczędności procentują co miesiąc (bez podatku Belki), nadpłata trafia najpierw do najwyżej oprocentowanego kredytu i skraca okres – rata zostaje ta sama. Ujemna nadwyżka zmniejsza oszczędności.</p>
   </div>
 </section>
 
@@ -1858,6 +1873,85 @@ ui.fcScope = 'all'; ui.fcH = 6;
 $$('#fcScope button').forEach(b => b.onclick = () => { ui.fcScope = b.dataset.s; $$('#fcScope button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderFc(); });
 $$('#fcHor button').forEach(b => b.onclick = () => { ui.fcH = +b.dataset.h; $$('#fcHor button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderFc(); });
 $('#fcAllCats').onchange = () => renderFc();
+// ---------- Na dłużej: oszczędności i kredyt (scenariusze A/B) ----------
+function scCfg() { const S = db.settings.scen = db.settings.scen || {}; if (!Array.isArray(S.events)) S.events = []; return S; }
+function scSave() { db.settings.upd = Date.now(); persist(); }
+function renderSc() {
+  if (!$('#scIn')) return;
+  const S = scCfg(), B = DF.scenarioBase(db, todayIso(), 12), has = B.loans.length > 0;
+  const val = (k, d) => S[k] != null && S[k] !== '' ? +S[k] : d;
+  const P = { inc: val('inc', Math.round(B.inc)), exp: val('exp', Math.round(B.exp)), sav0: val('sav0', B.savStart), savRate: val('savRate', 4), infl: val('infl', 0), grow: val('grow', 0), years: val('years', 10), a: val('shareA', 30), b: val('shareB', 0) };
+  const inst0 = B.loans.reduce((a, l) => a + l.inst, 0), surplus0 = P.inc - P.exp - inst0;
+  const num = (id, k, v, label, hint, step) => `<div><label for="${id}">${label}</label><input type="number" id="${id}" data-k="${k}" step="${step || 100}" value="${Math.round(v * 100) / 100}">${hint ? `<div class="small mute">${hint}</div>` : ''}</div>`;
+  const auto = (k, v) => S[k] != null && S[k] !== '' ? `<button class="link small" data-reset="${k}">przywróć średnią (${zl0.format(v)})</button>` : `średnia ${B.months} mies.`;
+  const amt = sh => Math.max(0, surplus0) * sh / 100;
+  $('#scIn').innerHTML = `<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 16px">
+      ${num('scInc', 'inc', P.inc, 'Wpływy / mies.', auto('inc', B.inc))}
+      ${num('scExp', 'exp', P.exp, 'Wydatki / mies. (bez rat)', auto('exp', B.exp))}
+      ${num('scSav', 'sav0', P.sav0, 'Oszczędności na start', S.sav0 != null && S.sav0 !== '' ? `<button class="link small" data-reset="sav0">przywróć salda (${zl0.format(B.savStart)})</button>` : 'konta oszczędnościowe, inwestycje, cele')}
+      ${num('scRate', 'savRate', P.savRate, 'Oprocentowanie oszczędności (%/rok)', '', 0.1)}
+      ${num('scInfl', 'infl', P.infl, 'Wzrost cen – wydatki (%/rok)', '', 0.1)}
+      ${num('scGrow', 'grow', P.grow, 'Wzrost dochodów (%/rok)', '', 0.1)}
+      <div><label for="scYears">Horyzont</label><select id="scYears" data-k="years">${[1, 2, 3, 5, 10, 15, 20, 25, 30].map(y => `<option value="${y}"${y === P.years ? ' selected' : ''}>${y} ${y === 1 ? 'rok' : y < 5 ? 'lata' : 'lat'}</option>`).join('')}</select></div>
+    </div>
+    ${has ? `<p class="small" style="margin:12px 0 4px">Kredyty: ${B.loans.map(l => `${esc(l.name)} – saldo ${zl0.format(l.bal)}, rata ${zl0.format(l.inst)}, ${String(l.rate).replace('.', ',')}%`).join(' · ')} <span class="mute">(zmiana w zakładce Kredyt)</span></p>
+    <p class="small" style="margin:0 0 8px">Miesięczna nadwyżka na start: <b>${zl0.format(surplus0)}</b> (wpływy − wydatki − raty ${zl0.format(inst0)})</p>
+    ${[['a', 'shareA', 'A'], ['b', 'shareB', 'B']].map(([v, k, L]) => `<div class="row" style="align-items:center;gap:12px;margin:6px 0"><b style="white-space:nowrap">Wariant ${L}</b><input type="range" min="0" max="100" step="5" data-k="${k}" id="scSh${L}" value="${P[v]}" style="flex:1;min-width:140px" aria-label="Wariant ${L}: część nadwyżki na nadpłatę kredytu"><span class="small" id="scShT${L}" style="min-width:250px">${P[v]}% na nadpłatę = <b>${zl0.format(amt(P[v]))}</b>/mies., ${zl0.format(Math.max(0, surplus0) - amt(P[v]))} na oszczędności</span></div>`).join('')}`
+    : `<p class="small mute" style="margin:12px 0">Brak kredytu do spłaty w zakładce Kredyt – cała nadwyżka (${zl0.format(surplus0)}/mies.) idzie na oszczędności. Dodaj kredyt, żeby porównać nadpłacanie z oszczędzaniem.</p>`}`;
+  for (const id of ['#scLegD', '#scLegD2']) $(id).classList.toggle('hidden', !has);
+  const start = prevM(todayIso().slice(0, 7), -1), months = P.years * 12;
+  const run = share => DF.scenarioRun({ start, months, inc: P.inc, exp: P.exp, sav0: P.sav0, savRate: P.savRate, infl: P.infl, grow: P.grow, share: share / 100, loans: B.loans, events: S.events });
+  const A = run(P.a), Bv = run(has ? P.b : P.a);
+  const mlab = m => m ? MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4) : 'po ' + (+start.slice(0, 4) + P.years - 1);
+  const rows = [['Kredyt spłacony', A.payoff ? mlab(A.payoff) : 'po horyzoncie', Bv.payoff ? mlab(Bv.payoff) : 'po horyzoncie'],
+    ['Nadpłaty łącznie', zl0.format(A.over), zl0.format(Bv.over)], ['Odsetki w tym czasie', zl0.format(A.interest), zl0.format(Bv.interest)],
+    ['Oszczędności na koniec', zl0.format(A.sav), zl0.format(Bv.sav)], ['Kredyt na koniec', zl0.format(A.debt), zl0.format(Bv.debt)],
+    ['Majątek netto (oszczędności − kredyt)', `<b>${zl0.format(A.net)}</b>`, `<b>${zl0.format(Bv.net)}</b>`]];
+  const dn = A.net - Bv.net;
+  $('#scSum').innerHTML = has ? `<div class="scroll"><table class="sctab"><thead><tr><th>Po ${P.years} ${P.years === 1 ? 'roku' : 'latach'} (do ${esc(mlab(A.rows[A.rows.length - 1].m))})</th><th class="num">Wariant A · ${P.a}%</th><th class="num">Wariant B · ${P.b}%</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="num">${r[1]}</td><td class="num">${r[2]}</td></tr>`).join('')}</tbody></table></div>
+      <p class="verdict" style="margin-top:10px">${Math.abs(dn) < 500 ? 'Oba warianty dają podobny majątek na koniec.' : `Wariant ${dn > 0 ? 'A' : 'B'} daje o <b>${zl0.format(Math.abs(dn))}</b> więcej majątku netto po ${P.years} ${P.years === 1 ? 'roku' : 'latach'}.`} ${A.payoff && Bv.payoff && A.payoff !== Bv.payoff ? `Kredyt kończy się ${A.payoff < Bv.payoff ? 'wcześniej w A' : 'wcześniej w B'} (${mlab(A.payoff)} vs ${mlab(Bv.payoff)}).` : ''} ${Math.min(A.minSav, Bv.minSav) < 0 ? '<br><b>Uwaga:</b> w którymś miesiącu oszczędności spadają poniżej zera – wydatki lub zdarzenia przewyższają wpływy.' : ''}</p>`
+    : `<p class="verdict">Po ${P.years} ${P.years === 1 ? 'roku' : 'latach'} oszczędności: <b>${zl0.format(A.sav)}</b>${A.minSav < 0 ? ' · uwaga: w którymś miesiącu spadają poniżej zera' : ''}.</p>`;
+  const yr = A.rows.filter((r, i) => i % 12 === 11 || i === A.rows.length - 1);
+  $('#scTable').innerHTML = `<table><thead><tr><th>Koniec</th><th class="num">Wpływy/mies.</th><th class="num">Wydatki/mies.</th><th class="num">Oszczędności A</th><th class="num">Kredyt A</th>${has ? '<th class="num">Oszczędności B</th><th class="num">Kredyt B</th>' : ''}</tr></thead><tbody>${yr.map(r => { const b = Bv.rows[A.rows.indexOf(r)]; return `<tr><td>${esc(mlab(r.m))}</td><td class="num">${zl0.format(r.inc)}</td><td class="num">${zl0.format(r.exp)}</td><td class="num">${zl0.format(r.sav)}</td><td class="num">${zl0.format(r.debt)}</td>${has ? `<td class="num">${zl0.format(b.sav)}</td><td class="num">${zl0.format(b.debt)}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
+  drawSc.d = { A, B: Bv, has }; drawSc();
+  // zdarzenia
+  $('#scEv').innerHTML = S.events.map((e, i) => `<div class="row" style="gap:8px;align-items:center;margin:4px 0"><input type="month" data-ev="${i}" data-f="m" value="${esc(e.m || '')}" style="max-width:160px"><input data-ev="${i}" data-f="name" value="${esc(e.name || '')}" placeholder="opis" style="flex:1;min-width:120px"><input type="number" data-ev="${i}" data-f="amt" step="100" value="${e.amt ?? ''}" placeholder="kwota (− wydatek)" style="max-width:170px"><button class="link" data-evdel="${i}">usuń</button></div>`).join('') + '<button class="btn" id="scEvAdd" style="margin-top:6px">+ Dodaj zdarzenie</button>';
+  // zdarzenia: zapis bez przerysowania pól
+  $$('#scIn [data-k]').forEach(el => {
+    if (el.type === 'range') {
+      el.oninput = () => { const L = el.id.slice(-1), v = +el.value; $('#scShT' + L).innerHTML = `${v}% na nadpłatę = <b>${zl0.format(amt(v))}</b>/mies., ${zl0.format(Math.max(0, surplus0) - amt(v))} na oszczędności`; };
+      el.onchange = () => { S[el.dataset.k] = +el.value; scSave(); renderSc(); };
+    } else el.onchange = () => { S[el.dataset.k] = el.value === '' ? null : +el.value; scSave(); renderSc(); };
+  });
+  $$('#scIn [data-reset]').forEach(b => b.onclick = () => { S[b.dataset.reset] = null; scSave(); renderSc(); });
+  $$('#scEv [data-ev]').forEach(el => el.onchange = () => { const e = S.events[+el.dataset.ev]; e[el.dataset.f] = el.dataset.f === 'amt' ? (el.value === '' ? null : +el.value) : el.value; scSave(); renderSc(); });
+  $$('#scEv [data-evdel]').forEach(b => b.onclick = () => { S.events.splice(+b.dataset.evdel, 1); scSave(); renderSc(); });
+  $('#scEvAdd').onclick = () => { S.events.push({ m: prevM(todayIso().slice(0, 7), -6), name: '', amt: null }); scSave(); renderSc(); };
+}
+function drawSc() {
+  const svg = $('#scSvg'), D = drawSc.d; if (!svg || !D || !svg.clientWidth) return;
+  const { A, B, has } = D, W = svg.clientWidth, H = svg.clientHeight, L = 64, Bm = 26, T = 10, R = 8, n = A.rows.length;
+  const vals = [...A.rows.map(r => r.sav), ...B.rows.map(r => r.sav), ...(has ? [...A.rows.map(r => r.debt), ...B.rows.map(r => r.debt)] : [])];
+  const mx = Math.max(1, ...vals), mn = Math.min(0, ...vals), step = Math.pow(10, Math.floor(Math.log10(Math.max(mx, -mn)))), top = Math.ceil(mx / step) * step, bot = Math.floor(mn / step) * step;
+  const x = i => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0.5), y = v => T + (H - T - Bm) * (top - v) / (top - bot || 1);
+  let s = '';
+  for (let k = 0; k <= 4; k++) { const v = bot + (top - bot) * k / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' mln' : (Math.round(v / 1000) ? Math.round(v / 1000) + ' tys.' : '0')}</text>`; }
+  const yrs = Math.ceil(n / 12), every = yrs > 12 ? 5 : yrs > 6 ? 2 : 1;
+  for (let i = 0; i < n; i++) if (A.rows[i].m.endsWith('-01') && (+A.rows[i].m.slice(0, 4)) % every === 0) s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${A.rows[i].m.slice(0, 4)}</text>`;
+  const line = (rows, k, col, dash) => `<polyline points="${rows.map((r, i) => x(i).toFixed(1) + ',' + y(r[k]).toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width="2"${dash ? ' stroke-dasharray="6 4"' : ''}/>`;
+  s += line(B.rows, 'sav', 'var(--inc)', 1) + line(A.rows, 'sav', 'var(--inc)');
+  if (has) s += line(B.rows, 'debt', 'var(--exp)', 1) + line(A.rows, 'debt', 'var(--exp)');
+  s += `<line id="scCur" x1="0" x2="0" y1="${T}" y2="${H - Bm}" stroke="var(--ink)" stroke-width="1" class="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - Bm}" fill="transparent" id="scHit"/>`;
+  svg.innerHTML = s;
+  const fig = $('#scFig'); let tip = fig.querySelector('.tip'); if (!tip) { tip = document.createElement('div'); tip.className = 'tip hidden'; fig.appendChild(tip); }
+  const hit = svg.querySelector('#scHit'), cur = svg.querySelector('#scCur');
+  const at = ev => { const r = svg.getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left, i = Math.max(0, Math.min(n - 1, Math.round((cx - L) / ((W - L - R) / Math.max(1, n - 1))))), a = A.rows[i], b = B.rows[i];
+    cur.setAttribute('x1', x(i)); cur.setAttribute('x2', x(i)); cur.classList.remove('hidden');
+    tip.textContent = `${MONTHS[+a.m.slice(5) - 1]} ${a.m.slice(0, 4)}: oszczędności A ${zl0.format(a.sav)}${has ? `, kredyt A ${zl0.format(a.debt)} · B: ${zl0.format(b.sav)} / ${zl0.format(b.debt)}` : ''}`;
+    tip.style.left = Math.min(W - 150, Math.max(150, x(i))) + 'px'; tip.style.top = (T + 10) + 'px'; tip.classList.remove('hidden'); };
+  hit.onmousemove = hit.ontouchstart = hit.ontouchmove = at; hit.onmouseleave = () => { tip.classList.add('hidden'); cur.classList.add('hidden'); };
+}
+new ResizeObserver(() => drawSc()).observe($('#scFig') || document.body);
 function renderFc() {
   const asOf = todayIso(), m = per().to.slice(0, 7), v = ui.fcScope, curM = asOf.slice(0, 7);
   const f = DF.forecastMonth(db, m, asOf, v), st = m < curM ? 'past' : m > curM ? 'future' : 'cur';
@@ -1902,6 +1996,7 @@ function renderFc() {
   $('#fcInc').innerHTML = inS.length ? head + inS.map(row).join('') : '<p class="mute">Brak danych o wpływach.</p>';
   $$('#v-fc .fcrow[data-c] [data-b]').forEach(b => b.onclick = () => budgetDialog(b.closest('.fcrow').dataset.c, f.rows.find(r => r.cat === b.closest('.fcrow').dataset.c)));
   drawFc.ser = DF.forecastRange(db, asOf, ui.fcH, v); drawFc();
+  try { renderSc(); } catch (e) { console.error(e); }
   $('#fcTable').innerHTML = `<table><thead><tr><th>Miesiąc</th><th class="num">Wpływy</th><th class="num">Wydatki</th><th class="num">Zostaje</th></tr></thead><tbody>${drawFc.ser.map(s => `<tr><td>${mLabel(s.m)}${s.cur ? ' (bieżący)' : ''}</td><td class="num">${zl0.format(s.inc)}</td><td class="num">${zl0.format(s.exp)}</td><td class="num">${zl0.format(s.left)}</td></tr>`).join('')}</tbody></table>`;
 }
 function budgetDialog(cat, r) {
@@ -2921,6 +3016,31 @@ function yrPeriods(dF, dT) {
   const C = ui.cmp === 'prev' || !ui.cmp ? Y - 1 : +ui.cmp, B = { from: C + '-01-01', to: C + A.to.slice(4) };
   return { A, B, partial: A.to < endY };
 }
+// „Skąd ta kwota?” – uzgodnienie „Zostało” ze zmianą sald kont bieżących; każda grupa różnicy z listą transakcji
+function recDialog(A, LA, inView, mode) {
+  const R = DF.reconcile(db, inView, allTx(), A.from, A.to, mode, ui.scope), byId = {}; for (const t of allTx()) byId[t.id] = t;
+  const accN = id => { const a = (db.accounts || {})[id]; return a ? a.name : ''; };
+  const rowsAcc = R.accs.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.start == null ? '?' : zl2.format(r.start)}</td><td class="num">${r.end == null ? '?' : zl2.format(r.end)}</td><td class="num">${r.start == null || r.end == null ? '?' : zl2.format(r.end - r.start)}</td></tr>`).join('');
+  const gHtml = R.groups.map(g => {
+    const ts = g.ids.map(id => byId[id]).filter(Boolean).sort((a, b) => a.date < b.date ? 1 : -1);
+    return `<details class="recG"><summary><span>${esc(g.label)} <span class="mute small">(${ts.length})</span></span><b class="num ${g.sum < 0 ? 'neg' : 'pos'}">${g.sum > 0 ? '+' : ''}${zl0.format(g.sum)}</b></summary>
+      ${g.hint ? `<p class="small mute" style="margin:4px 0 6px">${esc(g.hint)}</p>` : ''}
+      <div class="scroll" style="max-height:260px"><table class="small"><tbody>${ts.slice(0, 200).map(t => `<tr data-id="${esc(t.id)}" style="cursor:pointer"><td>${fmtD(t.date)}</td><td>${esc((t.cp || t.title || '').slice(0, 60))}<div class="mute">${esc(accN(t.acc))} · ${esc(t.cat || '')}</div></td><td class="num">${zl2.format(DF.pln(db, t))}</td></tr>`).join('')}</tbody></table></div></details>`;
+  }).join('');
+  const diff = R.dBal - R.left;
+  dialog('Skąd ta kwota? – ' + LA, `
+    <table class="small"><tbody>
+      <tr><td>„Zostało” według aplikacji</td><td class="num"><b>${zl0.format(R.left)}</b></td></tr>
+      <tr><td>Zmiana sald Twoich kont bieżących${R.known ? '' : ' <span class="mute">(nie wszystkie salda znane)</span>'}</td><td class="num"><b>${zl0.format(R.dBal)}</b></td></tr>
+      <tr><td>Różnica do wyjaśnienia</td><td class="num"><b class="${Math.abs(diff) < 1 ? '' : 'neg'}">${zl0.format(diff)}</b></td></tr></tbody></table>
+    <details style="margin:6px 0 10px"><summary class="small mute" style="cursor:pointer">Salda kont bieżących</summary><div class="scroll"><table class="small"><thead><tr><th>Konto</th><th class="num">Początek</th><th class="num">Koniec</th><th class="num">Zmiana</th></tr></thead><tbody>${rowsAcc || '<tr><td colspan="4" class="mute">Brak kont z wyciągami oznaczonych jako bieżące.</td></tr>'}</tbody></table></div></details>
+    <p class="small" style="margin:0 0 6px">Skąd się bierze różnica (minus = pieniądze wyszły z kont bieżących, a w „Zostało” ich nie odjęto):</p>
+    ${gHtml || '<p class="mute small">Wszystko się zgadza.</p>'}
+    ${Math.abs(R.rest) >= 1 ? `<p class="small mute">Pozostałe ${zl0.format(R.rest)} – brakujące dni w wyciągach albo saldo z innego dnia niż ostatnia transakcja.</p>` : ''}
+    <p class="small mute">Kliknij transakcję, żeby zmienić kategorię albo oznaczyć przelew. Typ rachunku (oszczędnościowy, inwestycyjny, firmowy) ustawisz w Majątek → zarządzaj kontami.</p>`,
+    [{ label: 'Zamknij', primary: true }],
+    b => { b.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => { const t = byId[tr.dataset.id]; if (t) { closeDlg(); txDialog(t); } }); });
+}
 function renderYear() {
   const all = allTx().filter(inScope), mode = ui.mode, box = $('#yrBox');
   for (const b of $$('#yrScope button')) b.setAttribute('aria-pressed', b.dataset.s === ui.scope);
@@ -2988,6 +3108,7 @@ function renderYear() {
       ['Wpływy', a.inc, dd(a.inc, b.inc, 'up')], ['Wydatki' + (mode === 'share' ? ' (Twój udział)' : ''), a.exp, dd(a.exp, b.exp, 'down')],
       ['Odłożone i zainwestowane', a.sav, dd(a.sav, b.sav, 'up')], ['Zostało', a.left, dd(a.left, b.left, 'up'), 'hero']
     ].map(([l, v, d, c]) => `<div class="kpi ${c || ''}"><div class="l">${esc(l)}</div><div class="v">${zl0.format(v)}</div><div class="d">${d}</div></div>`).join('')}</div>
+    ${ui.scope !== 'firma' ? '<p class="small" style="margin:6px 0 0"><button class="link" id="yrRec">Skąd ta kwota? Porównaj „Zostało” ze zmianą sald kont</button></p>' : ''}
     <p class="verdict">${esc(verdict)}</p>
     <p class="small mute">Średnio na miesiąc: wpływy ${zl0.format(a.inc / nA)}, wydatki ${zl0.format(a.exp / nA)}${rate(a) !== null ? ` · stopa oszczędzania ${rate(a)}%` : ''}${best && worst && withData.length > 1 ? ` · najlepszy miesiąc ${mLabel(best.m)} (${zl0.format(best.left)}), najsłabszy ${mLabel(worst.m)} (${zl0.format(worst.left)})` : ''}.
       ${partial && !custom ? `Rok ${ui.yr} jeszcze trwa – porównuję z tym samym okresem (${esc(LB)}).` : ''}
@@ -3004,6 +3125,7 @@ function renderYear() {
     <div class="panel" style="margin-top:18px"><h2>Wszystkie lata</h2><p class="small mute" style="margin-top:0">Kliknij rok, żeby go otworzyć.${yRows.some(r => r.part) ? ' Lata oznaczone * są niepełne (początek danych albo bieżący rok) – porównuj średnie miesięczne.' : ''}</p>
       <div class="scroll"><table class="yt" id="yrAllT"><thead><tr><th>Rok</th><th class="num">Wpływy</th><th class="num">Wydatki</th><th class="num">Odłożone</th><th class="num">Zostało</th><th class="num">Stopa</th><th class="num">Wydatki śr./mies.</th></tr></thead><tbody>${yRows.map(r => `<tr data-y="${r.y}" class="${r.y === ui.yr && !custom ? 'sel' : ''}"><td>${r.y}${r.part ? '*' : ''}</td><td class="num">${zl0.format(r.s.inc)}</td><td class="num">${zl0.format(r.s.exp)}<span class="ybar" style="width:${Math.round(r.s.exp / maxE * 60)}px"></span></td><td class="num">${zl0.format(r.s.sav)}</td><td class="num">${zl0.format(r.s.left)}</td><td class="num">${rate(r.s) !== null ? rate(r.s) + '%' : '—'}</td><td class="num">${r.n ? zl0.format(r.s.exp / r.n) : '—'}</td></tr>`).join('')}</tbody></table></div></div>`;
   drawYr.d = { serA, serB: bNoData ? [] : serB, LB }; drawYr();
+  { const rb = $('#yrRec'); if (rb) rb.onclick = () => recDialog(A, LA, all, mode); }
   $$('#yrBox [data-all]').forEach(x => x.onclick = () => { ui.yrAll = ui.yrAll === x.dataset.all ? '' : x.dataset.all; renderYear(); });
   $$('#yrAllT tbody tr').forEach(tr => tr.onclick = () => { ui.yr = tr.dataset.y; if (ui.cmp === 'custom' || ui.cmp === ui.yr) ui.cmp = 'prev'; renderYear(); window.scrollTo(0, 0); });
   $$('#yrBox table.yt[data-k] tbody tr').forEach(tr => tr.onclick = () => yrCatDialog(tr.dataset.cat, A, B, LA, LB, all, bNoData));
@@ -3061,7 +3183,7 @@ $$('#yrQuick [data-q]').forEach(b => b.onclick = () => {
   renderYear(); });
 
 function renderLoan() {
-  const box = $('#loanBox'), loans = Object.values(db.loans || {}).filter(l => !l.deleted);
+  const box = $('#loanBox'), loans = Object.values(db.loans || {}).filter(l => !l.deleted).sort((a, b) => (a.paidOff ? 1 : 0) - (b.paidOff ? 1 : 0));
   if (!loans.length) {
     const fx = DF.fixedList(db).filter(f => f.kind === 'exp');
     const g = loanGuess();
@@ -3072,6 +3194,16 @@ function renderLoan() {
   const asOf = todayIso(), ml = m => m ? MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4) : '—';
   box.innerHTML = loans.map(l => { const r = DF.loanSim(db, l, asOf), pctPaid = r.principal ? r.paid / r.principal : 0;
     const yrs = n => n === Infinity || n == null ? '—' : (n >= 12 ? Math.floor(n / 12) + ' l. ' : '') + (n % 12 ? n % 12 + ' mies.' : '');
+    if (r.paidOff) { const cost = r.paidTotal - r.principal;
+      return `<div class="panel loan" data-id="${esc(l.id)}" style="margin-bottom:18px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(l.name || 'Kredyt')} <span class="chip">spłacony</span></h2><button class="link" data-a="edit">Edytuj</button></div>
+        <div class="bigs"><div><div class="l">Pożyczone</div><div class="v">${zl0.format(r.principal)}</div></div>
+          <div><div class="l">Wpłacono łącznie</div><div class="v">${zl0.format(r.paidTotal)}</div></div>
+          <div><div class="l">Koszt kredytu</div><div class="v">${zl0.format(cost)}</div></div>
+          <div><div class="l">Spłacony</div><div class="v">${ml(r.paidOff)}</div></div>
+          <div><div class="l">Krócej niż w umowie o</div><div class="v">${r.monthsSaved != null ? yrs(r.monthsSaved) || '0 mies.' : '—'}</div></div>
+          <div><div class="l">Odsetki zaoszczędzone</div><div class="v" style="color:var(--ok)">${r.baseInt > cost ? zl0.format(r.baseInt - Math.max(0, cost)) : '—'}</div></div></div>
+        <p class="verdict">Od ${esc(ml(r.start))} do ${esc(ml(r.paidOff))} wpłaciłeś ${zl0.format(r.paidTotal)} (w tym nadpłaty ok. ${zl0.format(r.paidExtra)}), czyli <b>${zl0.format(cost)}</b> więcej niż pożyczone – to faktyczny koszt: odsetki i opłaty. Według umowy (${esc(String(l.total))} rat) spłacałbyś do ${esc(ml(r.baseEnd))} i oddał ok. ${zl0.format(r.baseInt)} odsetek.</p>
+        <p class="note">Koszt liczony z wyciągów (wpłaty na rachunek kredytu minus kwota kredytu). Spłaty liczą się w wydatkach jako „Kredyty”, a wypłata kredytu nie jest przychodem.</p></div>`; }
     const from = r.full ? 'uruchomienia (' + ml(r.start) + ')' : fmtD(l.balDate);
     const rateTxt = (l.rates && l.rates.length > 1) ? `oprocentowanie ${l.rates.map(x => String(x.rate).replace('.', ',') + '% od ' + ml(x.from)).join(', ')}` : `stałe oprocentowanie ${String(r.rateNow).replace('.', ',')}%`;
     return `<div class="panel loan" data-id="${esc(l.id)}" style="margin-bottom:18px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(l.name || 'Kredyt')}</h2><button class="link" data-a="edit">Edytuj</button></div>
@@ -3093,12 +3225,13 @@ function renderLoan() {
 }
 function loanDialog(l, guess) {
   const fx = DF.fixedList(db).filter(f => f.kind === 'exp'), isNew = !l;
+  const cands = DF.loanCandidates(db).filter(c => !fx.some(f => f.key === c.key));
   l = l || { name: guess ? guess.name : 'Kredyt hipoteczny', key: guess ? guess.key : '', bal: '', balDate: todayIso(), rate: '', months: '' };
   const rates = (l.rates && l.rates.length ? l.rates : (l.rate !== '' && l.rate != null ? [{ from: (l.start || '').slice(0, 7), rate: l.rate }] : [{ from: '', rate: '' }]));
   const rRow = (x, i) => `<div class="row lnRate" style="align-items:flex-end"><div style="flex:1;min-width:140px"><label>${i === 0 ? 'Oprocentowanie na start (%)' : 'Nowe oprocentowanie (%)'}</label><input type="number" min="0" step="0.01" inputmode="decimal" data-r value="${esc(x.rate)}" placeholder="np. 7,45"></div>
     <div style="flex:1;min-width:140px"><label>${i === 0 ? 'od miesiąca (opcjonalnie)' : 'od miesiąca'}</label><input type="month" data-f value="${esc(x.from || '')}"></div>${i ? '<button type="button" class="link" data-del>usuń</button>' : ''}</div>`;
   dialog(isNew ? 'Nowy kredyt' : l.name, `<label for="lnN">Nazwa</label><input id="lnN" value="${esc(l.name)}">
-    <label for="lnK">Płatność z wyciągów (rata i nadpłaty)</label><select id="lnK"><option value="">— wybierz —</option>${fx.map(f => `<option value="${esc(f.key)}"${f.key === l.key ? ' selected' : ''}>${esc(f.name)} · ${zl2.format(f.amount)}${f.extraAvg ? ' + nadpłaty' : ''}</option>`).join('')}</select>
+    <label for="lnK">Płatność z wyciągów (rata i nadpłaty)</label><select id="lnK"><option value="">— wybierz —</option><optgroup label="Stałe płatności teraz">${fx.map(f => `<option value="${esc(f.key)}"${f.key === l.key ? ' selected' : ''}>${esc(f.name)} · ${zl2.format(f.amount)}${f.extraAvg ? ' + nadpłaty' : ''}</option>`).join('')}</optgroup>${cands.length ? `<optgroup label="Inne, także zakończone (np. spłacony kredyt)">${cands.map(c => `<option value="${esc(c.key)}"${c.key === l.key ? ' selected' : ''}>${esc((c.name || '').slice(0, 40))} · ${c.n}× · razem ${zl0.format(c.sum)} · ${fmtD(c.first)}–${fmtD(c.last)}</option>`).join('')}</optgroup>` : ''}</select>
     ${DF.pairOn(ROOT) ? `<label for="lnP">Czyj kredyt</label><select id="lnP"><option value="me"${(l.person || (who === 'p' ? 'p' : 'me')) === 'me' ? ' selected' : ''}>Mój</option><option value="p"${(l.person || (who === 'p' ? 'p' : '')) === 'p' ? ' selected' : ''}>${esc(pLabel())}</option><option value="both"${l.person === 'both' ? ' selected' : ''}>Wspólny (pokazuj u obojga)</option></select>` : ''}
     <h3 style="margin:16px 0 4px">Dane z umowy</h3>
     <p class="small mute" style="margin:0">Z umowy albo pierwszego harmonogramu – wtedy policzę wszystko od początku.</p>
@@ -3112,7 +3245,9 @@ function loanDialog(l, guess) {
     <p class="small mute" style="margin:0">Saldo z aplikacji banku poprawia dokładność – wyliczenie zostanie do niego dopasowane. Bez danych z umowy jest wymagane.</p>
     <div class="row"><div style="flex:1;min-width:150px"><label for="lnB">Saldo kapitału (zł)</label><input id="lnB" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.bal || '')}"></div>
     <div style="flex:1;min-width:140px"><label for="lnD">na dzień</label><input id="lnD" type="date" value="${esc(l.balDate || '')}"></div>
-    <div style="flex:1;min-width:120px"><label for="lnI">Rata (zł, opcjonalnie)</label><input id="lnI" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.inst || '')}" placeholder="z wyciągów"></div></div>`,
+    <div style="flex:1;min-width:120px"><label for="lnI">Rata (zł, opcjonalnie)</label><input id="lnI" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.inst || '')}" placeholder="z wyciągów"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:16px"><input type="checkbox" id="lnPOc" style="width:auto;min-height:0"${l.paidOff ? ' checked' : ''}> Kredyt jest już spłacony</label>
+    <div id="lnPOw" class="${l.paidOff ? '' : 'hidden'}"><label for="lnPO">Miesiąc spłaty</label><input id="lnPO" type="month" value="${esc(l.paidOff || '')}" style="max-width:200px"><p class="small mute" style="margin:4px 0 0">Podsumuję koszt kredytu i ile zaoszczędziłeś nadpłatami. Potrzebne dane z umowy (kwota, data uruchomienia, liczba rat).</p></div>`,
     [{ label: 'Zapisz', primary: true, onClick: () => {
       const num = id => parseFloat(String($(id).value).replace(',', '.')), k = $('#lnK').value, A = num('#lnA'), T = parseInt($('#lnT').value), S = $('#lnS').value, B = num('#lnB'), D = $('#lnD').value;
       const rs = $$('#lnRates .lnRate').map(el => ({ rate: parseFloat(String(el.querySelector('[data-r]').value).replace(',', '.')), from: el.querySelector('[data-f]').value })).filter(x => x.rate >= 0);
@@ -3121,17 +3256,22 @@ function loanDialog(l, guess) {
       const full = A > 0 && S && T > 0;
       if (!full && !(B > 0 && D)) { toast('Podaj dane z umowy (kwota, data, liczba rat) albo obecne saldo z datą'); return false; }
       if (rs.slice(1).some(x => !x.from)) { toast('Przy zmianie oprocentowania podaj miesiąc'); return false; }
+      const po = $('#lnPOc').checked ? $('#lnPO').value : '';
+      if ($('#lnPOc').checked && !po) { toast('Podaj miesiąc spłaty'); return false; }
+      if (po && !full) { toast('Dla spłaconego kredytu podaj dane z umowy: kwotę, datę uruchomienia i liczbę rat'); return false; }
       if (full && !rs[0].from) rs[0].from = S.slice(0, 7);
       rs.sort((a, b) => (a.from || '').localeCompare(b.from || ''));
       const id = l.id || 'ln' + Date.now().toString(36);
       db.loans[id] = { id, name: $('#lnN').value.trim() || 'Kredyt', key: k, amount: full ? A : 0, start: full ? S : '', total: full ? T : 0, rates: rs, rate: rs[rs.length - 1].rate,
-        bal: B > 0 ? B : 0, balDate: B > 0 ? (D || todayIso()) : '', inst: num('#lnI') > 0 ? num('#lnI') : 0, months: l.months || 0, upd: Date.now() };
+        bal: B > 0 ? B : 0, balDate: B > 0 ? (D || todayIso()) : '', inst: num('#lnI') > 0 ? num('#lnI') : 0, months: l.months || 0, paidOff: po || undefined, upd: Date.now() };
       if ($('#lnP')) { const pp = $('#lnP').value; db.loans[id].person = pp === 'me' ? undefined : pp; syncRoot(); if (ROOT.loans[id]) ROOT.loans[id].person = db.loans[id].person; db = DF.personView(ROOT, who); }
+      DF.recategorize(db); // spłaty → „Kredyty”, wypłata kredytu → przelew neutralny
       persist(); render(); toast('Zapisano kredyt');
     } }, ...(isNew ? [] : [{ label: 'Usuń', onClick: () => { db.loans[l.id] = { ...l, deleted: true, upd: Date.now() }; persist(); render(); } }]), { label: 'Anuluj' }]);
   const bindDel = () => $$('#lnRates [data-del]').forEach(b => b.onclick = () => { b.closest('.lnRate').remove(); });
   $('#lnAddR').onclick = () => { $('#lnRates').insertAdjacentHTML('beforeend', rRow({ from: '', rate: '' }, $$('#lnRates .lnRate').length)); bindDel(); };
   bindDel();
+  $('#lnPOc').onchange = () => $('#lnPOw').classList.toggle('hidden', !$('#lnPOc').checked);
 }
 
 // ================= przesuwanie wierszy w „Do przejrzenia” =================

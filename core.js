@@ -361,6 +361,7 @@
   // Rozpoznanie przelewów między Twoimi kontami po opisie (gdy brak numeru rachunku w rejestrze)
   const RE_GOAL = /na cel\b|z celu\b|na cel-|wplata automatyczna na cel|wyplata z celu|wplata koncowek|wplata procent od wplywow/;
   const RE_REVOLUT = /revolut\*|\btopup\b|top-up|\bexchange\b|exchanged (to|from)|transfer to revolut|to pocket|from pocket/;
+  const RE_CARDPAY = /splata naleznosci|splata karty kredytowej|splata karty\b/; // wpływ na rachunku karty kredytowej = przelew z Twojego konta
   const RE_SAVINGS = /erste zrownowazony|wplata do zlecenia|inwestycj|\bbm\b|biuro maklerskie|\bvfs\b|lokat|oszczednos/;
   const RE_OWN = /przelew wlasny|^wlasny\b|miedzy twoimi kontami|zamkniecie rachunku|przelew na rachunek bankowy|srodkow wlasnych/;
 
@@ -400,8 +401,23 @@
   function revolutOwn(db) { return ownList(db).find(o => o.bank === 'Revolut' || /revolut/i.test(o.name)); }
 
   // Czy transakcja to przelew między Twoimi kontami? Zwraca {key, type, name, review}
+  // kredyt z zakładki Kredyt, do którego należy transakcja (po kluczu płatności; dla rachunku kredytu także wpływ z niego)
+  function loanOfTx(db, t) {
+    const L = Object.values(db.loans || {}).filter(l => !l.deleted); if (!L.length) return null;
+    const k = fixedKey(t), b = k.slice(0, -1);
+    for (const l of L) for (const key of [l.key, ...(l.extraKeys || [])]) if (key && (key === k || (key.startsWith('acc:') && key.slice(0, -1) === b))) return l;
+    return null;
+  }
+  // stałe odbiorcy przelewów wychodzących z całej historii (także przelewy na rachunki na Twoje nazwisko) – do wyboru spłat kredytu, również spłaconego
+  function loanCandidates(db) {
+    const g = {};
+    for (const t of Object.values(db.tx)) { if (t.deleted || t.amount >= 0) continue; const k = fixedKey(t); const x = g[k] = g[k] || { key: k, n: 0, sum: 0, last: '', first: '9', names: {}, amts: {} }; x.n++; x.sum -= t.amount; if (t.date > x.last) x.last = t.date; const nm = (t.cp || t.title || '').trim(); if (nm) x.names[nm] = (x.names[nm] || 0) + 1; if (t.date < x.first) x.first = t.date; const a = Math.round(-t.amount * 100) / 100; x.amts[a] = (x.amts[a] || 0) + 1; }
+    return Object.values(g).filter(x => x.n >= 3 && x.sum >= 3000).map(x => ({ key: x.key, name: (Object.entries(x.names).sort((a, b) => b[1] - a[1])[0] || [x.key.startsWith('acc:') ? 'Rachunek …' + x.key.slice(-7, -1) : x.key.slice(4, -1)])[0] + (x.key.startsWith('acc:') ? ' (…' + x.key.slice(-5, -1) + ')' : ''), n: x.n, sum: x.sum, first: x.first, last: x.last, amount: +Object.entries(x.amts).sort((a, b) => b[1] - a[1])[0][0] })).sort((a, b) => b.sum - a.sum).slice(0, 40);
+  }
   function detectXfer(t, db) {
     if (t.xferOff || t.deleted) return null;
+    const ln = loanOfTx(db, t); // spłata kredytu to wydatek, a wypłata kredytu nie jest przychodem – nawet gdy rachunek kredytu jest na Twoje nazwisko
+    if (ln) return t.amount > 0 ? { key: 'loan:' + ln.id, type: 'loan', name: (ln.name || 'Kredyt') + ' – wypłata kredytu' } : null;
     const text = txText(t), mine = ownOfAcc(db, t.acc);
     if (t.cpAcc) {
       const o = ibanIndex(db)[t.cpAcc];
@@ -413,6 +429,7 @@
     if (RE_GOAL.test(text)) return { key: 'goal', type: 'goal', name: 'Cele w Erste' };
     if (t.src !== 'revolut' && RE_REVOLUT.test(text)) { const r = revolutOwn(db); return { key: r ? r.id : 'revolut', type: 'personal', name: r ? r.name : 'Revolut' }; }
     if (RE_SAVINGS.test(text)) return { key: t.cpAcc ? 'iban:' + t.cpAcc : 'sav:' + label(t), type: 'savings', name: label(t), review: true };
+    if (t.amount > 0 && RE_CARDPAY.test(text)) return { key: 'cardpay', type: 'personal', name: 'Spłata karty z Twojego konta' };
     if (RE_OWN.test(text)) return { key: t.cpAcc ? 'iban:' + t.cpAcc : 'own:' + label(t), type: 'unknown', name: label(t), review: true };
     if (t.cp && t.cpAcc && ownerMatch(t.cp, (db.settings || {}).owners) && !/wynagrodzenie|pensja/.test(text)) {
       const merchant = DEFAULT_RULES.some(r => r.sign !== 1 && r.re.test(text));
@@ -491,6 +508,7 @@
     // wydatki w obcej walucie → wybrana kategoria (np. Podróże); bez subskrypcji i kosztów firmowych
     const fx = (db.settings || {}).fxCat;
     if (fx && t.amount < 0 && isForeign(t) && catOf(db, fx) && kindOf(db, r.cat) === 'exp' && r.cat !== resolve(db, 'Subskrypcje') && !((catOf(db, r.cat) || {}).scope === 'firma') && accType(db, t.acc) !== 'business') { r.cat = fx; r.by = 'fx'; }
+    if (t.amount < 0 && catOf(db, resolve(db, 'Kredyty')) && loanOfTx(db, t)) { r.cat = resolve(db, 'Kredyty'); r.by = 'loan'; }
     const c = catOf(db, r.cat);
     t.cat = r.cat; t.by = r.by;
     if (r.split != null) t.split = r.split;
@@ -579,7 +597,7 @@
     }
     // nowe konto mogło zmienić ocenę starszych przelewów (np. wczytano wyciąg firmowy)
     for (const t of Object.values(db.tx)) if (!t.deleted) { const b = JSON.stringify(t.xfer || null); t.xfer = detectXfer(t, db) || undefined; if (b !== JSON.stringify(t.xfer || null)) { applyCategory(t, db); t.upd = now; } }
-    propagate(db);
+    propagate(db); pairXfers(db);
     const acc = p.accounts.map(a => a.name).join(', ');
     db.log.unshift({ at: new Date().toISOString(), file: fileName || '', bank: p.bank, acc, added, dup });
     db.log = db.log.slice(0, 50);
@@ -587,6 +605,26 @@
   }
 
   // Transakcje bez rozpoznanej kategorii dziedziczą ją po innych przelewach na ten sam rachunek
+  // Para przelewu między Twoimi importowanymi kontami: wypływ rozpoznany po numerze rachunku po jednej stronie,
+  // a po drugiej wpływ bez numeru (np. spłata karty kredytowej) – ta sama kwota, do 4 dni różnicy. Bez pary wpływ liczył się jak przychód.
+  function pairXfers(db) {
+    const own = ownList(db).filter(o => o.accId); if (own.length < 2) return 0;
+    const byAcc = {}; for (const o of own) byAcc[o.accId] = o;
+    const live = Object.values(db.tx).filter(t => !t.deleted), idx = {}, day = d => Date.parse(d) / 864e5;
+    for (const u of live) if (u.xfer && u.xfer.key && byAcc[u.acc] && !u.xfer.pair) { const k = u.xfer.key + '|' + Math.round(-u.amount * 100); (idx[k] = idx[k] || []).push(u); }
+    let n = 0;
+    for (const t of live.sort((a, b) => a.date < b.date ? -1 : 1)) {
+      if (t.xferOff || !byAcc[t.acc] || (t.xfer && t.xfer.key !== 'cardpay')) continue;
+      const c = idx[byAcc[t.acc].id + '|' + Math.round(t.amount * 100)]; if (!c) continue;
+      const i = c.findIndex(u => u.acc !== t.acc && Math.abs(day(u.date) - day(t.date)) <= 4); if (i < 0) continue;
+      const u = c.splice(i, 1)[0], src = byAcc[u.acc];
+      t.xfer = { key: src.id, type: src.type, name: src.name, pair: u.id };
+      if (!t.manual || !catOf(db, t.cat)) { t.cat = XFER; t.by = 'xfer'; }
+      t.scope = accType(db, t.acc) === 'business' ? 'firma' : 'prywatne';
+      n++;
+    }
+    return n;
+  }
   function propagate(db) {
     const votes = {};
     for (const t of Object.values(db.tx)) if (!t.deleted && !t.xfer && t.cpAcc && (t.manual || (t.by && t.by !== 'fallback' && t.by !== 'similar'))) {
@@ -605,7 +643,7 @@
     for (const t of Object.values(db.tx)) before[t.id] = sig(t);
     buildLearn(db);
     for (const t of Object.values(db.tx)) if (!t.deleted) applyCategory(t, db);
-    propagate(db);
+    propagate(db); pairXfers(db);
     let n = 0;
     for (const t of Object.values(db.tx)) if (before[t.id] !== sig(t)) { t.upd = Date.now(); n++; }
     return n;
@@ -784,6 +822,59 @@
     return s;
   }
 
+  // Wkład jednej transakcji do „zostało” (dokładnie jak summary: wpływy − wydatki − odłożone)
+  function contrib(db, t, mode, view) {
+    if (t.deleted) return 0;
+    const v = pln(db, t) * factor(t, mode || 'cash'); if (!v) return 0;
+    view = view || 'all';
+    if (t.xfer) {
+      const own = accType(db, t.acc), other = t.xfer.type;
+      if (own === 'savings' || own === 'invest' || own === 'goal') return 0;
+      if (other === 'savings' || other === 'invest') return view !== 'firma' || own === 'business' ? v : 0;
+      if (own === 'personal' && other === 'business' && (view === 'prywatne' || (view === 'all' && !((db.own || {})[t.xfer.key] || {}).accId))) return v;
+      return 0;
+    }
+    return kindOf(db, t.cat) === 'tr' ? 0 : v;
+  }
+  // Uzgodnienie „zostało” ze zmianą sald kont bieżących: każda złotówka różnicy ma przyczynę (grupy z listą transakcji).
+  // inView – transakcje z bieżącego widoku (zakres), all – wszystkie (do wykrycia pominiętych w widoku)
+  function reconcile(db, inView, all, from, to, mode, view) {
+    view = view || 'all';
+    const types = view === 'firma' ? ['business'] : view === 'all' ? ['personal', 'business'] : ['personal'];
+    const accs = ownList(db).filter(o => o.accId && types.includes(o.type)), accIds = new Set(accs.map(o => o.accId));
+    const d0 = new Date(Date.parse(from) - 864e5).toISOString().slice(0, 10);
+    const b0 = {}, b1 = {}; for (const x of accBalances(db, d0)) b0[x.o.id] = x.pl; for (const x of accBalances(db, to)) b1[x.o.id] = x.pl;
+    // saldo otwarcia: konto z pierwszą transakcją w okresie – saldo sprzed pierwszej operacji pierwszego dnia (nie po niej)
+    const opening = o => {
+      const ts = Object.values(db.tx).filter(t => t.acc === o.accId && !t.deleted && t.bal != null); if (!ts.length) return null;
+      const d = ts.reduce((m, t) => t.date < m ? t.date : m, ts[0].date); if (d <= d0) return undefined;
+      const day = ts.filter(t => t.date === d), bals = new Set(day.map(t => Math.round(t.bal * 100)));
+      const f = day.find(t => !bals.has(Math.round((t.bal - t.amount) * 100))) || day[day.length - 1];
+      return Math.round((f.bal - f.amount) * 100) / 100;
+    };
+    const rows = accs.map(o => { const op = opening(o); return { id: o.id, name: o.name, start: op != null ? op : b0[o.id] ?? (o.opened && o.opened > d0 ? 0 : null), end: b1[o.id] ?? null }; });
+    const known = rows.every(r => r.start != null && r.end != null), dBal = rows.reduce((s, r) => s + ((r.end || 0) - (r.start || 0)), 0);
+    const inR = t => !t.deleted && t.date >= from && t.date <= to, G = {};
+    const add = (key, label, hint, v, t) => { const g = G[key] = G[key] || { key, label, hint, sum: 0, ids: [] }; g.sum += v; g.ids.push(t.id); };
+    const tracked = id => { const o = (db.own || {})[id]; return !!(o && o.accId && accIds.has(o.accId)); };
+    let left = 0; const seen = new Set();
+    for (const t of inView) {
+      if (!inR(t)) continue; seen.add(t.id);
+      const c = contrib(db, t, mode, view); left += c;
+      if (!accIds.has(t.acc)) { if (Math.abs(c) > 0.004) add('other', 'Policzone z innych kont', 'wpływy/wydatki z kont oszczędnościowych, firmowych albo bez wyciągu – nie zmieniają sald kont bieżących', -c, t); continue; }
+      const r = pln(db, t) - c; if (Math.abs(r) < 0.005) continue;
+      if (t.xfer) {
+        if (tracked(t.xfer.key)) add('int', 'Przelewy między kontami bez pary', 'przelew widoczny tylko na jednym z Twoich kont – druga strona liczy się jako wpływ lub wydatek albo brakuje jej w wyciągu', r, t);
+        else if (['savings', 'invest', 'goal'].includes(t.xfer.type)) add('sav', 'Oszczędności poza tym widokiem', '', r, t);
+        else add('x:' + (t.xfer.name || t.xfer.key), 'Przelewy na Twój rachunek: ' + (t.xfer.name || t.xfer.key), (t.xfer.type === 'unknown' ? 'typ rachunku nieustawiony – ' : '') + 'pieniądze wyszły z kont bieżących, ale nie są ani wydatkiem, ani oszczędnością. Jeśli to oszczędności albo inwestycje – ustaw typ rachunku; jeśli konto bez wyciągu, wydatki z niego nie są liczone', r, t);
+      } else if (kindOf(db, t.cat) === 'tr') add('tr', 'Kategorie neutralne', 'transakcje w kategoriach typu „przelew” – nie liczą się nigdzie', r, t);
+      else add('share', 'Część partnera / udział', 'w trybie „Mój udział” albo gdy płaci partner liczona jest tylko część kwoty', r, t);
+    }
+    for (const t of all) if (inR(t) && !seen.has(t.id) && accIds.has(t.acc)) add('scope', view === 'prywatne' ? 'Transakcje firmowe z konta prywatnego' : 'Pominięte w tym widoku', 'nie liczą się w tym widoku, a zmieniają saldo', pln(db, t), t);
+    const groups = Object.values(G).filter(g => Math.abs(g.sum) >= 0.5).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+    const rest = dBal - left - groups.reduce((s, g) => s + g.sum, 0);
+    return { left, dBal, known, accs: rows, groups, rest };
+  }
   // Porównanie dwóch okresów: sumy i kategorie (zmiana w zł i %), posortowane od największej zmiany
   function comparePeriods(db, txs, mode, view, A, B) {
     const inR = r => t => t.date >= r.from && t.date <= r.to;
@@ -1322,6 +1413,48 @@
     return out;
   }
 
+  // ---------- prognoza długoterminowa: oszczędności i kredyt ----------
+  // Punkt startowy z ostatnich 12 pełnych miesięcy (widok prywatny): średnie wpływy i wydatki BEZ rat kredytów
+  // (raty liczone osobno z zakładki Kredyt), oszczędności = salda kont oszczędnościowych, inwestycji i celów.
+  function scenarioBase(db, asOf, n) {
+    asOf = asOf || new Date().toISOString().slice(0, 10); n = n || 12;
+    const m0 = asOf.slice(0, 7), from = addM(m0, -n) + '-01', to = m0 + '-01';
+    const txs = Object.values(db.tx).filter(t => !t.deleted && t.date >= from && t.date < to && (t.scope === 'prywatne' || t.xfer));
+    const months = Math.min(n, monthsWithData(db, from, to));
+    const loans = Object.values(db.loans || {}).filter(l => !l.deleted);
+    const keys = new Set(loans.flatMap(l => [l.key, ...(l.extraKeys || [])]).filter(Boolean));
+    const s = summary(db, txs, 'cash', 'prywatne');
+    let loanPaid = 0; for (const t of txs) if (!t.xfer && keys.has(fixedKey(t)) && kindOf(db, t.cat) === 'exp') loanPaid -= contrib(db, t, 'cash', 'prywatne');
+    const L = loans.map(l => { const r = loanSim(db, l, asOf); return { id: l.id, name: l.name || 'Kredyt', bal: Math.max(0, r.bal || 0), inst: r.inst || 0, rate: r.rateNow != null ? +r.rateNow : +l.rate || 0, endM: r.endM }; }).filter(l => l.bal > 0);
+    const savStart = accBalances(db, asOf).filter(x => ['savings', 'invest', 'goal'].includes(x.o.type)).reduce((a, x) => a + (x.pl || 0), 0);
+    return { months, from, to, inc: s.inc / months, exp: Math.max(0, (s.exp - loanPaid) / months), loanAvg: loanPaid / months, savAvg: s.sav / months, savStart: Math.round(savStart), loans: L };
+  }
+  // Symulacja miesiąc po miesiącu. share – część nadwyżki (wpływy − wydatki − raty) na nadpłatę kredytów (najpierw najwyżej oprocentowany);
+  // nadpłata skraca okres (rata bez zmian), po spłacie kredytu cała nadwyżka idzie na oszczędności. events: [{ m:'2027-06', amt:-40000 }]
+  function scenarioRun(p) {
+    const loans = (p.loans || []).map(l => ({ ...l, bal: +l.bal || 0 })), out = [], ev = {};
+    for (const e of p.events || []) if (e && e.m && +e.amt) ev[e.m] = (ev[e.m] || 0) + +e.amt;
+    let sav = +p.sav0 || 0, payoff = null, intTot = 0, overTot = 0;
+    const share = Math.min(1, Math.max(0, +p.share || 0)), months = Math.max(1, +p.months || 12);
+    if (!loans.some(l => l.bal > 0.5)) payoff = p.start;
+    for (let i = 0; i < months; i++) {
+      const m = addM(p.start, i), inc = (+p.inc || 0) * Math.pow(1 + (+p.grow || 0) / 100, i / 12), exp = (+p.exp || 0) * Math.pow(1 + (+p.infl || 0) / 100, i / 12);
+      let inst = 0, interest = 0;
+      for (const l of loans) { if (l.bal <= 0.005) continue; const it = l.bal * (+l.rate || 0) / 1200, pay = Math.min(+l.inst || 0, l.bal + it); l.bal = l.bal + it - pay; inst += pay; interest += it; }
+      const surplus = inc - exp - inst;
+      let over = 0;
+      // przy ujemnych oszczędnościach nadwyżka najpierw je odbudowuje
+      if (surplus > 0 && share > 0 && sav >= 0) { let rest = surplus * share; for (const l of loans.filter(x => x.bal > 0.005).sort((a, b) => (+b.rate || 0) - (+a.rate || 0))) { const x = Math.min(rest, l.bal); l.bal -= x; rest -= x; over += x; } }
+      sav = sav * (1 + (+p.savRate || 0) / 1200) + surplus - over + (ev[m] || 0);
+      const debt = loans.reduce((a, l) => a + Math.max(0, l.bal), 0);
+      if (payoff == null && debt <= 0.5) payoff = m;
+      intTot += interest; overTot += over;
+      out.push({ m, inc, exp, inst, interest, surplus, over, ev: ev[m] || 0, sav, debt, net: sav - debt });
+    }
+    const last = out[out.length - 1];
+    return { rows: out, payoff, interest: intTot, over: overTot, sav: last.sav, debt: last.debt, net: last.net, minSav: Math.min(...out.map(r => r.sav)) };
+  }
+
   // ---------- liczniki mediów ----------
   // odczyty → zużycie w miesiącach (liniowo między odczytami)
   function meterMonthly(meter) {
@@ -1679,7 +1812,8 @@
   //  B) tylko saldo na dzień – liczę od tej daty.
   function loanSim(db, loan, asOf) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
-    const keys = [loan.key, ...(loan.extraKeys || [])].filter(Boolean), aM = asOf.slice(0, 7);
+    const done = !!(loan.paidOff && loan.paidOff <= asOf.slice(0, 7)); // kredyt spłacony – liczę do miesiąca spłaty
+    const keys = [loan.key, ...(loan.extraKeys || [])].filter(Boolean), aM = done ? loan.paidOff : asOf.slice(0, 7);
     const pays = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0 && t.date <= asOf && keys.includes(fixedKey(t))).sort((a, b) => a.date.localeCompare(b.date));
     const byM = {}; for (const t of pays) (byM[month(t)] = byM[month(t)] || []).push(-pln(db, t));
     const dataFrom = Object.values(db.tx).filter(t => !t.deleted && !t.manual && !t.xfer).map(t => t.date).sort()[0]?.slice(0, 7) || aM;
@@ -1706,10 +1840,10 @@
       if (full && loan.bal > 0 && loan.balDate && m === loan.balDate.slice(0, 7)) { calib = { diff: +loan.bal - bal, date: loan.balDate }; bal = +loan.bal; }
       hist.push({ m, bal: Math.max(0, bal), inst: i, extra: ex, int, est, rate: r * 1200 });
     }
-    bal = Math.max(0, bal);
+    bal = done ? 0 : Math.max(0, bal);
     const rNow = rateAt(aM);
     if (!inst) inst = annu(bal, rNow, full ? Math.max(1, +loan.total - k) : (+loan.months || 300));
-    const fut = proj(bal, inst, rNow), endM = fut.n === Infinity ? null : addM(aM, fut.n);
+    const fut = done ? { n: 0, int: 0 } : proj(bal, inst, rNow), endM = done ? loan.paidOff : fut.n === Infinity ? null : addM(aM, fut.n);
     // plan bez nadpłat: harmonogram z umowy (rata przeliczana przy zmianie oprocentowania)
     let base;
     if (full) {
@@ -1722,7 +1856,8 @@
     const monthsSaved = endM && base.end ? Math.max(0, mDiff(base.end, endM)) : null;
     const principal = full ? +loan.amount : +loan.bal || 0;
     return { full, start: S, bal, inst, rateNow: rNow * 1200, interest, paidInst, paidExtra, hist, left: fut.n, futInt: fut.int, endM, baseEnd: base.end, baseInt: base.int, basePay: base.pay,
-      saved, monthsSaved, passed: hist.length, assumed, dataFrom, calib, principal, paid: Math.max(0, principal - bal) };
+      saved, monthsSaved, passed: hist.length, assumed, dataFrom, calib, principal, paid: Math.max(0, principal - bal),
+      paidOff: done ? loan.paidOff : null, paidTotal: Object.values(byM).flat().reduce((a, v) => a + v, 0) };
   }
 
   // ---------- wolne środki i „ile mogę wypłacić” ----------
@@ -1791,7 +1926,7 @@
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
