@@ -2,26 +2,41 @@
    „budzet” = Budżet domowy (folder budzet/), brak = Domowe Finanse. Pięć głównych ekranów rysuje ekrany.js. */
 {
   const NAZWA = document.documentElement.dataset.wersja === 'budzet' ? 'Budżet domowy' : 'Domowe Finanse';
+  const BUDZET = NAZWA === 'Budżet domowy';
+  // jak pobrać wyciąg: Budżet domowy pokazuje to na stronie wczytywania i w powitaniu (aplikacja.js)
+  window.BANKI = {
+    erste: ['Erste', '<li>Zaloguj się na stronie banku, najlepiej na komputerze. Aplikacja mobilna Erste nie zapisuje plików CSV.</li><li>Historia → wybierz rachunek i okres.</li><li><b>Pobierz → CSV</b>.</li>'],
+    mbank: ['mBank', '<li>Zaloguj się na stronie mBanku i otwórz <b>Historię</b>.</li><li>Wybierz rachunek i okres.</li><li>Na dole listy: <b>Pobierz / Eksportuj</b> → format <b>CSV</b>.</li>'],
+    revolut: ['Revolut', '<li>W aplikacji Revolut: konto → <b>…</b> → Wyciąg.</li><li>Wybierz format <b>Excel/CSV</b> i okres.</li><li>Zapisz plik. Na Androidzie możesz też wybrać „Udostępnij” → <b>Budżet</b>, jeśli masz tę aplikację na ekranie głównym.</li>']
+  };
   document.getElementById('szkielet').outerHTML = `<section id="lock">
   <div class="panel">
     <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#2142d6"/><path d="M14 46h36M14 38h36M14 30h36" stroke="#6f86ee" stroke-width="3"/><rect x="16" y="20" width="7" height="26" fill="#ffffff"/><rect x="28.5" y="12" width="7" height="34" fill="#a9b8f8"/><rect x="41" y="26" width="7" height="20" fill="#ffffff"/></svg>
     <h1>${NAZWA}</h1>
     <p class="mute" id="lockInfo">Twoje dane są zaszyfrowane hasłem. Bez hasła nikt ich nie odczyta, także Google.</p>
+    <div id="witaj" class="hidden">
+      <p>Pokazuję, na co idą Twoje pieniądze, jakie rachunki Cię czekają i ile zostało do końca miesiąca.</p>
+      <p><b>Potrzebny jest wyciąg CSV</b> z Erste, mBanku albo Revoluta. Wyciągów z innych banków jeszcze nie czytam.</p>
+      <p>Dane szyfruję Twoim hasłem. Nikt inny ich nie odczyta, także osoba, od której masz tę aplikację.</p>
+      <div class="stos"><button class="primary" id="wNowe" type="button">Zaczynam pierwszy raz</button><button id="wMam" type="button">Mam już dane na Dysku Google</button></div>
+    </div>
     <form id="lockForm" autocomplete="off">
-      <label for="pw">Hasło do danych</label>
+      <label for="pw" id="pwL">Hasło do danych</label>
       <input id="pw" type="password" autocomplete="current-password" required>
       <div id="pw2Wrap" class="hidden">
-        <label for="pw2">Powtórz hasło (tworzysz nową bazę – zapisz je, nie da się go odzyskać)</label>
+        <label for="pw2" id="pw2L">Powtórz hasło (tworzysz nową bazę – zapisz je, nie da się go odzyskać)</label>
         <input id="pw2" type="password" autocomplete="new-password">
       </div>
+      <p id="pwUwaga" class="uwaga hidden"><b>Zapisz to hasło w bezpiecznym miejscu.</b> Nie da się go odzyskać, a bez niego nie otworzysz swoich danych.</p>
       <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--ink);margin-top:14px"><input type="checkbox" id="trustChk" style="width:auto;min-height:0"> Zapamiętaj to urządzenie na
         <select id="trustDays" style="width:auto;min-height:36px;padding:4px 8px"><option value="1">1 dzień</option><option value="7">7 dni</option><option value="14" selected>14 dni</option><option value="30">30 dni</option></select></label>
       <p class="small mute" style="margin:4px 0 0">Na zaufanym urządzeniu aplikacja otworzy się bez hasła. Nie zaznaczaj na cudzym ani wspólnym komputerze.</p>
-      <div class="row" style="margin-top:16px">
-        <button class="primary" id="btnDrive" type="submit">Otwórz z Dysku Google</button>
-        <button id="btnLocal" type="button">Tryb lokalny</button>
-      </div>
       <div class="err" id="lockErr" role="alert"></div>
+      <div class="row" id="lockBtns" style="margin-top:16px">
+        <button class="primary" id="btnDrive" type="submit">Otwórz z Dysku Google</button><small id="btnDriveO" class="mute hidden">Dane masz też na innych urządzeniach i nie znikną razem z telefonem. Google zapyta o zgodę; widzę tylko pliki, które sam utworzę.</small>
+        <button id="btnLocal" type="button">Tryb lokalny</button><small id="btnLocalO" class="mute hidden">Bez konta Google. Dane są tylko w tej przeglądarce i znikną, gdy wyczyścisz jej dane. Na Dysk możesz przejść później.</small>
+      </div>
+      <button class="link hidden" id="lockWroc" type="button">Wróć</button>
     </form>
     <details id="cfgBox" style="margin-top:8px">
       <summary class="small mute" style="cursor:pointer;padding:8px 0">Połączenie z Google (jednorazowa konfiguracja)</summary>
@@ -30,6 +45,7 @@
       <p class="small mute">Adres tej aplikacji do wpisania w Google Cloud („Authorized JavaScript origins”):<br><code id="originTxt"></code></p>
       <button id="cfgSave" type="button">Zapisz</button>
     </details>
+    <p class="pryw"><a href="${BUDZET ? '../' : ''}prywatnosc.html" target="_blank" rel="noopener">Polityka prywatności</a></p>
   </div>
 </section>
 
@@ -39,6 +55,7 @@
     <button data-v="wyd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span>Wydatki</span></button>
     <button data-v="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M9 3v4M15 3v4"/></svg><span>Plan</span></button>
     <button data-v="maj"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Majątek</span></button>
+    ${BUDZET ? '' : '<button data-v="mies"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V4h12v16M3 20h18M10 20v-4h4v4M10 8h.01M14 8h.01M10 12h.01M14 12h.01"/></svg><span>Dom</span></button>'}
     <button data-v="firma"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v11H3zM9 8V5h6v3M3 13h18"/></svg><span>Firma</span></button></nav>
   <div class="tresc">
 <header class="top">
@@ -128,12 +145,16 @@
       </div>
       <div class="drop" id="drop">
         <h3>Wczytaj plik z tego urządzenia</h3>
-        <p class="mute small">Przeciągnij pliki CSV (albo ZIP z kilkoma wyciągami) tutaj lub wybierz je z dysku.</p>
-        <input type="file" id="file" accept=".csv,text/csv,.zip,application/zip" multiple style="max-width:320px;margin:0 auto">
+        <p class="mute small">Plik CSV z Erste, mBanku albo Revoluta. Może być też ZIP z kilkoma wyciągami.<span class="z-mysza"> Możesz go tu przeciągnąć.</span></p>
+        <label class="btn glowny"><input type="file" id="file" class="ukryte" accept=".csv,text/csv,.zip,application/zip" multiple>Wybierz plik</label>
       </div>
       <div id="impResult" style="margin-top:14px" aria-live="polite"></div>
     </div>
-    <div class="panel">
+    ${BUDZET ? `<div class="panel">
+      <h2>Jak pobrać wyciąg</h2>
+      ${Object.values(BANKI).map(([n, k]) => `<h3>${n}</h3><ol class="small">${k}</ol>`).join('')}
+      <p class="small mute">Najlepiej od razu kilka miesięcy wstecz. Ten sam okres możesz wczytać kilka razy, powtórki pomijam.</p>
+    </div>` : `<div class="panel">
       <h2>Jak pobrać wyciąg</h2>
       <h3>Erste</h3>
       <ol class="small"><li>Zaloguj się do bankowości internetowej (w aplikacji mobilnej eksport CSV nie jest dostępny).</li><li>Historia → wybierz okres → <b>Pobierz → CSV</b>.</li><li>Zapisz plik w folderze <b>Wyciagi</b> na Dysku.</li></ol>
@@ -144,7 +165,7 @@
       <h3 class="nolite">Splitwise</h3>
       <ol class="small nolite"><li>W Splitwise (strona albo aplikacja) otwórz znajomego, z którym się rozliczasz.</li><li>Ustawienia (koło zębate) → <b>Eksportuj jako arkusz</b> – powstanie plik CSV.</li><li>Wczytaj go tutaj, udostępnij do Finanse albo wrzuć do folderu <b>Wyciagi</b>. Każdy nowy eksport zastępuje poprzedni.</li></ol>
       <p class="small mute">Ten sam okres możesz wczytać kilka razy – duplikaty są pomijane.</p>
-    </div>
+    </div>`}
   </div>
   <div class="panel" style="margin-top:18px"><h2>Historia importów</h2><div class="scroll cards" id="impLog"></div></div>
 </section>
@@ -210,9 +231,9 @@
       <div class="row" style="margin-top:10px"><input id="newGrpName" placeholder="Nowy rodzaj, np. Dzieci" style="flex:2;min-width:180px"><select id="newGrpKind" style="flex:1;min-width:140px"><option value="exp">wydatki</option><option value="inc">wpływy</option><option value="sav">oszczędności</option><option value="tr">pomijane</option></select><button id="addGrp">Dodaj rodzaj</button></div>
     </div>
     <div class="panel wide" id="ownPanel" data-sp="konta">
-      <p class="small mute">Przelewy między tymi kontami nie są wydatkami ani wpływami. Typ decyduje, jak się liczą: <b>oszczędnościowe / inwestycyjne</b> – „Odłożone” i ekran Majątek; <b>firmowe</b> – widać je tylko na ekranie Firma, a przelew na Twoje konto to „Wypłata z firmy”; <b>bieżące prywatne</b> i <b>cele w banku</b> – neutralne. Konta z wczytanych wyciągów dodają się same.</p>
+      <p class="small mute">Przelewy między tymi kontami nie są wydatkami ani wpływami. Typ decyduje, jak się liczą: <b>oszczędnościowe / inwestycyjne</b> – „Odłożone” i ekran Majątek; ${BUDZET ? '' : '<b>firmowe</b> – widać je tylko na ekranie Firma, a przelew na Twoje konto to „Wypłata z firmy”; '}<b>bieżące prywatne</b> i <b>cele w banku</b> – neutralne. Konta z wczytanych wyciągów dodają się same.</p>
       <div class="scroll cards" id="ownTbl"></div>
-      <div class="row" style="margin-top:12px"><input id="ownNewNm" placeholder="Nazwa, np. VFS" style="flex:2;min-width:160px"><input id="ownNewIb" placeholder="Numer rachunku (opcjonalnie)" style="flex:2;min-width:200px" spellcheck="false"><select id="ownNewTp" style="flex:1;min-width:150px"></select><button id="ownAdd">Dodaj konto</button></div>
+      <div class="row" style="margin-top:12px"><input id="ownNewNm" placeholder="Nazwa, np. Fundusz" style="flex:2;min-width:160px"><input id="ownNewIb" placeholder="Numer rachunku (opcjonalnie)" style="flex:2;min-width:200px" spellcheck="false"><select id="ownNewTp" style="flex:1;min-width:150px"></select><button id="ownAdd">Dodaj konto</button></div>
       <h3 style="margin-top:18px">Nazwy typów kont</h3>
       <p class="small mute">Własne nazwy, które aplikacja pokazuje zamiast domyślnych. Puste pole = nazwa domyślna. Sposób liczenia typu się nie zmienia.</p>
       <div class="row" id="typeNames"></div>
@@ -249,7 +270,8 @@
     
     <div class="panel" data-sp="konta"><h2>Kursy walut</h2><div id="rates" class="row"></div>
       <p class="small mute">Kurs EUR uzupełnia się sam z wymian walut w wyciągu z Revoluta. Możesz wpisać własny.</p></div>
-    <div class="panel" data-sp="dysk"><h2>Dysk Google</h2>
+    <div class="panel${BUDZET ? '' : ' hidden'}"${BUDZET ? ' data-sp="dysk"' : ''}><div id="dyskStan"></div></div>
+    <div class="panel${BUDZET ? ' hidden' : ''}"${BUDZET ? '' : ' data-sp="dysk"'}><h2>Dysk Google</h2>
       <label for="setClient">Client ID</label><input id="setClient" spellcheck="false">
       <label for="setFolder">Folder główny</label><input id="setFolder">
       <label for="setScope" class="nolite">Dostęp do Dysku</label><select id="setScope" class="nolite"><option value="file">Tylko pliki aplikacji (zalecane)</option><option value="wide">Cały Dysk – automatyczny import z folderu Wyciagi</option></select>
@@ -258,7 +280,7 @@
       <p class="small mute">Adres aplikacji (dla Google Cloud): <code id="originTxt2"></code></p>
       <button id="saveDrive">Zapisz</button></div>
     <div class="panel wide help" data-sp="pomoc">
-      <p style="margin-top:0">Aplikacja czyta wyciągi z Twojego banku, przypisuje wydatki do kategorii i pokazuje, co masz do zrobienia i ile możesz wydać. Dane są zaszyfrowane Twoim hasłem i zapisane na Twoim Dysku Google.</p>
+      <p style="margin-top:0">Aplikacja czyta wyciągi z Twojego banku, przypisuje wydatki do kategorii i pokazuje, co masz do zrobienia i ile możesz wydać. Dane są zaszyfrowane Twoim hasłem i zapisane na tym urządzeniu, a jeśli chcesz, także na Twoim Dysku Google.</p>
       <h3>Pierwsze kroki</h3>
       <ol>
         <li><b>Dodaj aplikację do ekranu głównego telefonu</b> (Chrome: menu ⋮ → „Dodaj do ekranu głównego”; Safari: Udostępnij → „Do ekranu początkowego”).</li>
@@ -272,10 +294,13 @@
         <li><b>Wydatki</b>: na co poszły pieniądze. Wybierz miesiąc na wykresie, a potem kategorię. Tu dodasz wyciąg albo wydatek gotówką.</li>
         <li><b>Plan</b>: rachunki, budżety i prognoza.</li>
         <li><b>Majątek</b>: konta, oszczędności, inwestycje i kredyt.</li>
+        <li class="nolite"><b>Dom</b>: czynsz, media i liczniki.</li>
         <li class="tylko-firma"><b>Firma</b>: ile możesz wypłacić, podatki i faktury. Pieniędzy firmy nie ma na innych ekranach.</li>
       </ul>
       <h3>„Opłacone”</h3>
       <p>Oznaczenie rachunku tylko zdejmuje go z listy. Aplikacja niczego nie płaci. Kwotę odejmuję od wolnych środków, dopóki przelewu nie ma na wyciągu.</p>
+      <h3>Prywatność</h3>
+      <p>Danych nie dostaje nikt poza Tobą. Szczegóły są w <a href="${BUDZET ? '../' : ''}prywatnosc.html" target="_blank" rel="noopener">polityce prywatności</a>.</p>
     </div>
     <div class="panel wide" id="ifkConn" data-sp="ifk"></div>
     <div class="panel wide" data-sp="ifk"><h2>Terminy podatków</h2>
@@ -296,6 +321,6 @@
 </div>
 
 <!-- okno dialogowe -->
-<div id="dlg" class="hidden" role="dialog" aria-modal="true" aria-labelledby="dlgT"><div class="panel"><h3 id="dlgT"></h3><div id="dlgB"></div><div class="btns" id="dlgBtns"></div></div></div>
+<div id="dlg" class="hidden" role="dialog" aria-modal="true" aria-labelledby="dlgT"><div class="panel" tabindex="-1"><h3 id="dlgT"></h3><div id="dlgB"></div><div class="btns" id="dlgBtns"></div></div></div>
 <div id="toast" class="hidden" role="status"></div>`;
 }

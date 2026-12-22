@@ -171,7 +171,7 @@
         for (const w of [360, 720, 1280]) {
           f.style.width = w + 'px'; await czekaj(50);
           for (const v of lite ? ['start', 'wyd', 'plan', 'maj'] : ['start', 'wyd', 'plan', 'maj', 'firma']) { ek(v); prawda(tekst('#v-' + v).length > 40, 'pusty ekran ' + v); szer(v, w); }
-          ek('wyd'); q('#wFil').click(); szer('filtry', w); ek('plan'); q('#plStale').click(); szer('stałe', w); ek('plan'); q('#plMies').click(); szer('liczniki', w); ek('wyd'); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100); szer('wczytywanie', w);
+          ek('wyd'); q('#wFil').click(); szer('filtry', w); ek('plan'); q('#plStale').click(); szer('stałe', w); if (lite) { ek('plan'); q('#plMies').click(); } else ek('mies'); szer('liczniki', w); ek('wyd'); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100); szer('wczytywanie', w);
           for (const v of ['kat', 'reg', 'konta', 'ty', 'dysk', 'has', 'pomoc', ...(lite ? [] : ['para', 'ifk', 'sw'])]) { q('#gearBtn').click(); q(`#v-ust [data-v="set:${v}"]`).click(); prawda(!q(`#v-set [data-sp=${v}]`).classList.contains('hidden'), 'brak strony ' + v); szer('ustawienia ' + v, w); }
         }
         f.style.width = ''; rowne(bledy, [], 'błędy');
@@ -207,11 +207,53 @@
       if (!lite) await test(nazwa + ': pieniądze firmy są tylko na ekranie Firma, a wyłączniki chowają części bez utraty danych', async () => {
         ek('firma'); prawda(/DOSTAWCA TESTOWY|KLIENT|Wynik od początku roku/.test(tekst('#v-firma')), 'brak danych firmy'); for (const v of ['wyd', 'plan', 'maj']) { ek(v); if (v === 'wyd') q('#wWsz').click(); prawda(!/DOSTAWCA TESTOWY|KLIENT TESTOWY/.test(tekst('#v-' + v)), 'firma na ekranie ' + v); }
         const ile = Object.keys((await dane()).tx).length; q('#gearBtn').click(); for (const k of ['firma', 'kredyt', 'wspolne']) q(`[data-mod=${k}]`).click(); await zapisane();
-        prawda(W().getComputedStyle(q('nav.tabs [data-v=firma]')).display === 'none', 'Firma nadal w menu'); ek('start'); prawda(!q('#kFirma'), 'wypłata z firmy na Starcie'); ek('maj'); prawda(!q('[data-z=kredyt]'), 'kredyt'); ek('wyd'); prawda(!q('#wWsp'), 'wspólne'); rowne(Object.keys((await dane()).tx).length, ile, 'transakcje');
+        prawda(W().getComputedStyle(q('nav.tabs [data-v=firma]')).display === 'none', 'Firma nadal w menu'); ek('start'); prawda(!q('#kFirma'), 'wypłata z firmy na Starcie'); ek('maj'); prawda(!q('#v-maj .kr') && !q('#mjKr'), 'kredyt'); ek('wyd'); prawda(!q('#wWsp'), 'wspólne'); rowne(Object.keys((await dane()).tx).length, ile, 'transakcje');
         q('#gearBtn').click(); for (const k of ['firma', 'kredyt', 'wspolne']) q(`[data-mod=${k}]`).click(); prawda(W().getComputedStyle(q('nav.tabs [data-v=firma]')).display !== 'none', 'Firma nie wróciła'); rowne(bledy, [], 'błędy');
       });
     } finally { await sprzataj(); }
   }
+
+  // ---------- pierwsze uruchomienie ----------
+  await test('Kategorie: pytam o nierozpoznane, a rozpoznaną proponuję jako główny przycisk', async () => {
+    let f; try {
+      const db = DF.emptyDb(), tx = (id, title, cat, by, amount) => { db.tx[id] = { id, date: DF.todayIso ? DF.todayIso() : new Date().toISOString().slice(0, 10), title, cp: title, amount, cur: 'PLN', acc: 'a', cat, by, scope: 'prywatne', upd: 1 }; };
+      db.accounts.a = { id: 'a', name: 'Konto', bank: 'mbank', scope: 'prywatne', upd: 1 }; tx('t1', 'NIEZNANY PODMIOT', 'Inne wydatki', 'fallback', -40); tx('t2', 'ORLEN STACJA', DF.resolve(db, 'Transport'), 'default', -90); db.settings.wizard = 1;
+      const s = crypto.getRandomValues(new Uint8Array(16)); await idb('bd-df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
+      f = await otworz('../budzet/index.html'); const q = x => f.contentDocument.querySelector(x); await az(() => !q('#lockForm').classList.contains('hidden') && q('#witaj').classList.contains('hidden'), 'formularz hasła'); q('#pw').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie');
+      prawda(/Jaka to kategoria/.test(q('#sprawa').innerText) && /NIEZNANY/.test(q('#sprawa').innerText), 'pierwsza karta: ' + q('#sprawa').innerText); prawda(!q('#sprawa [data-kat].primary'), 'nierozpoznana ma główny przycisk');
+      q('#sprawa [data-pozniej]').click(); prawda(/Czy to dobra kategoria/.test(q('#sprawa').innerText) && /ORLEN/.test(q('#sprawa').innerText), 'druga karta: ' + q('#sprawa').innerText); rowne(q('#sprawa [data-kat].primary').dataset.kat, DF.resolve(db, 'Transport'), 'propozycja');
+    } finally { await sprzataj(); }
+  });
+  await test('Budżet domowy: powitanie, za krótkie hasło, różne hasła, wybór banku i zły plik', async () => {
+    let f; try {
+      f = await otworz('../budzet/index.html'); const q = x => f.contentDocument.querySelector(x), jest = x => !!q(x) && q(x).offsetParent !== null, err = () => q('#lockErr').textContent, guzik = t => [...f.contentDocument.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t);
+      await az(() => jest('#witaj'), 'powitanie'); prawda(!jest('#pw') && /mBanku/.test(q('#witaj').innerText), 'hasło przed listą banków');
+      q('#wMam').click(); prawda(jest('#pw') && !jest('#pw2') && !jest('#btnLocal'), 'widok „mam dane”'); q('#lockWroc').click(); prawda(jest('#witaj'), 'powrót');
+      q('#wNowe').click(); prawda(jest('#pw2') && jest('#pwUwaga') && jest('#btnLocalO'), 'widok „zaczynam”');
+      q('#pw').value = q('#pw2').value = 'a'; q('#btnLocal').click(); prawda(/za krótkie/.test(err()), 'krótkie: ' + err()); q('#pw').value = HASLO; q('#btnLocal').click(); prawda(/różnią/.test(err()), 'różne: ' + err());
+      q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => guzik('Dalej'), 'kreator'); guzik('Dalej').click(); await az(() => q('#wzB'), 'wybór banku');
+      for (const [b, w] of [['mbank', /Eksportuj/], ['revolut', /Excel/], ['erste', /Pobierz/], ['', /innych banków/]]) { q(`#wzB [data-b="${b}"]`).click(); prawda(w.test(q('#wzI').innerText), 'instrukcja ' + b); } guzik('Później').click(); await czekaj(100);
+      q('nav.tabs [data-v=wyd]').click(); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100); prawda(!/Wyciagi|Finanse|Splitwise/.test(q('#v-imp').innerText), 'instrukcja z drugiej wersji');
+      for (const [n, w] of [['wyciag.pdf', /PDF/], ['inny.csv', /ręcznie/]]) { const dt = new f.contentWindow.DataTransfer(); dt.items.add(new f.contentWindow.File(['abc,def'], n)); q('#file').files = dt.files; q('#file').dispatchEvent(new f.contentWindow.Event('change')); await az(() => q('#impResult').innerText.includes(n) && w.test(q('#impResult').innerText), 'podpowiedź ' + n); }
+      q('#gearBtn').click(); q('#v-ust [data-v="set:dysk"]').click(); prawda(jest('#dyskBtn') && !jest('#setClient') && /tylko na tym urządzeniu/.test(q('#dyskStan').innerText), 'ustawienia Dysku');
+    } finally { await sprzataj(); }
+  });
+
+  await test('Budżet domowy: pusty Start, pierwszy wyciąg krok po kroku, fokus, budżety i dane tylko na urządzeniu', async () => {
+    let f; try {
+      f = await otworz('../budzet/index.html'); const q = x => f.contentDocument.querySelector(x), D = f.contentDocument, W = f.contentWindow, guzik = t => [...D.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t), ek = v => q(`nav.tabs [data-v=${v}]`).click();
+      await az(() => q('#witaj') && q('#witaj').offsetParent !== null, 'powitanie'); prawda(q('#lock a[href="../prywatnosc.html"]').offsetParent !== null, 'link do prywatności');
+      q('#wNowe').click(); q('#pw').value = q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => guzik('Dalej'), 'kreator'); guzik('Dalej').click(); await az(() => q('#wzB'), 'bank'); guzik('Później').click(); await czekaj(150);
+      ek('start'); prawda(/Co zobaczysz po wczytaniu/.test(q('#v-start').innerText) && !q('#kWolne') && !q('.slupy'), 'pusty Start: ' + q('#v-start').innerText); prawda(!q('#sprawa [data-pozniej]') && !q('#sprawa [data-ukryj]'), 'jedyna sprawa ma „Później” albo „Nie pokazuj”');
+      ek('wyd'); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100);
+      const dt = new W.DataTransfer(); dt.items.add(new W.File([wyciag()], 'mbank.csv')); q('#file').files = dt.files; q('#file').dispatchEvent(new W.Event('change')); await az(() => q('#impStart'), 'przycisk po wczytaniu'); prawda(/now(a|e|ych) transakcj/.test(q('#impResult').innerText), 'wynik: ' + q('#impResult').innerText);
+      q('#impStart').click(); prawda(q('#kWolne') && q('#v-start').classList.contains('hidden') === false, 'Start po wczytaniu');
+      let lok = false; for (let i = 0; i < 40 && !lok; i++) { lok = /Dane są tylko na tym urządzeniu/.test(q('#sprawa').innerText); if (!lok) { const p = q('#sprawa [data-pozniej]'); if (!p) break; p.focus(); p.click(); prawda(D.activeElement === q('#sprawa'), 'fokus uciekł: ' + D.activeElement.tagName); } }
+      prawda(lok, 'brak sprawy o danych na urządzeniu'); q('#sprawa [data-go]').click(); prawda(q('#dyskBtn').offsetParent !== null, 'ustawienia Dysku');
+      ek('plan'); prawda(q('#v-plan .bu') && !q('#v-plan .bu .to'), 'kreska bez budżetu');
+      q('#gearBtn').click(); q('#v-ust [data-v="set:konta"]').click(); prawda(!/firmow/i.test(q('#ownPanel').innerText) && !q('#ownNewTp [value=business]'), 'firma w Budżecie domowym');
+    } finally { await sprzataj(); }
+  });
 
   // ---------- wysyłanie na Dysk (udawany Dysk Google w pamięci – nic nie wychodzi z komputera) ----------
   for (const [nazwa, url, ns, folder] of [['Domowe Finanse', '../index.html', '', 'Finanse'], ['Budżet domowy', '../budzet/index.html', 'bd-', 'Budzet']]) {
@@ -232,7 +274,7 @@
     };
     const start = async () => {
       f = await otworz(url); q = s => f.contentDocument.querySelector(s); const W = f.contentWindow; W.fetch = udawany;
-      const g = { accounts: { oauth2: { initTokenClient: c => ({ requestAccessToken() { dysk.prosby++; setTimeout(() => this.callback({ access_token: 'udawany', expires_in: 3600 }), 0); } }) } } };
+      const g = { accounts: { oauth2: { initTokenClient: c => ({ requestAccessToken() { dysk.prosby++; if (dysk.google) { const t = dysk.google; dysk.google = ''; return setTimeout(() => this.error_callback({ type: t }), 0); } setTimeout(() => this.callback({ access_token: 'udawany', expires_in: 3600 }), 0); } }) } } };
       Object.defineProperty(W, 'google', { get: () => g, set() {}, configurable: true });
       q('#cfgClient').value = 'test.apps.googleusercontent.com'; q('#cfgSave').click(); await czekaj(100);
     };
@@ -242,6 +284,15 @@
     const zdalnie = async n => { const p = bazy()[0], e = JSON.parse(p.tresc), s = Uint8Array.from(atob(e.salt), c => c.charCodeAt(0)), d = (await DF.decrypt(p.tresc, HASLO)).db; d.categories.push({ name: n, kind: 'exp', scope: '', upd: Date.now() });
       p.tresc = await DF.encrypt(d, await DF.deriveKey(HASLO, s, e.it), s, e.it); p.version = String(+p.version + 1); };
     try {
+      if (ns) await test(nazwa + ': z urządzenia na Dysk, „mam dane” bez danych i cudze hasło na Dysku', async () => {
+        await start(); await az(() => !q('#witaj').classList.contains('hidden'), 'powitanie'); q('#wMam').click(); q('#pw').value = HASLO; for (const [t, w] of [['popup_failed_to_open', /Pozwól tej stronie na wyskakujące okna/], ['popup_closed', /Spróbuj jeszcze raz/]]) { dysk.google = t; q('#btnDrive').click(); await az(() => w.test(q('#lockErr').textContent), 'rada przy błędzie Google ' + t); await az(() => !q('#btnDrive').disabled, 'przycisk'); }
+        q('#btnDrive').click(); await az(() => /nie ma danych/.test(q('#lockErr').textContent), 'komunikat o braku danych'); rowne(bazy().length, 0, 'pliki po „mam dane”');
+        q('#lockWroc').click(); q('#wNowe').click(); const pr = dysk.prosby; q('#pw').value = 'krótkie'; q('#btnDrive').click(); await czekaj(50); rowne(dysk.prosby, pr, 'okno Google przy złym haśle');
+        q('#pw').value = q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => /Zapisano na tym/.test(stan()), 'zapis'); kat('Z urządzenia'); await czekaj(1500);
+        q('#gearBtn').click(); q('#v-ust [data-v="set:dysk"]').click(); q('#dyskBtn').click(); await az(() => /Zapisano na Dysku/.test(stan()), 'zapis na Dysku'); prawda((await naDysku()).includes('Z urządzenia'), 'brak zmian na Dysku'); await az(() => /Połączono/.test(q('#dyskStan').innerText), 'stan w Ustawieniach');
+        const plik = bazy()[0].tresc; await sprzataj(); await start(); await az(() => !q('#witaj').classList.contains('hidden'), 'powitanie 2'); q('#wNowe').click(); q('#pw').value = q('#pw2').value = 'zupełnie-inne-hasło'; q('#btnDrive').click(); await az(() => /już dane/.test(q('#lockErr').textContent), 'komunikat o cudzych danych'); rowne(bazy()[0].tresc === plik, true, 'plik na Dysku bez zmian');
+        q('#lockWroc').click(); q('#wMam').click(); q('#pw').value = HASLO; q('#btnDrive').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie z Dysku'); prawda((await naDysku()).includes('Z urządzenia'), 'dane po otwarciu'); await sprzataj(); dysk.pliki.length = 0;
+      });
       await test(nazwa + ': zgubiona odpowiedź przy pierwszym zapisie nie tworzy drugiego pliku', async () => {
         await start(); dysk.zgubOdp = true; q('#pw').value = HASLO; q('#trustChk').checked = true; q('#btnDrive').click(); await az(() => !q('#pw2Wrap').classList.contains('hidden'), 'powtórzenie hasła'); await az(() => !q('#btnDrive').disabled, 'przycisk');
         q('#pw2').value = HASLO; q('#btnDrive').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => /Zapisano na Dysku/.test(stan()), 'zapis na Dysku'); rowne(bazy().length, 1, 'pliki z bazą');

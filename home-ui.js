@@ -1,4 +1,4 @@
-/* Domowe Finanse – strona Plan → Czynsz, media i liczniki oraz odczyt dokumentów (PDF, skany, zdjęcia) z folderu „Mieszkanie” na Dysku.
+/* Domowe Finanse – ekran Dom (czynsz, media i liczniki) oraz odczyt dokumentów (PDF, skany, zdjęcia) z folderu „Mieszkanie” na Dysku.
    Główny skrypt przekazuje mu wybrane funkcje i odczyt danych (HomeUI(A)). Biblioteki pdf.js i Tesseract
    leżą w /vendor (kopia w repozytorium) i są ładowane dopiero przy pierwszym dokumencie. */
 window.HomeUI = function (A) {
@@ -39,7 +39,7 @@ window.HomeUI = function (A) {
     <details style="margin-top:10px"><summary style="cursor:pointer">Historia stawek (netto)</summary><div id="hmPowRates" class="scroll"></div></details>
     <details style="margin-top:6px"><summary style="cursor:pointer">Faktury i korekty</summary><div id="hmPowInv" class="scroll"></div></details></div>
   <div class="panel"><h2 style="margin-top:0">Dokumenty</h2><div class="list2" id="hmDocs"></div></div>`;
-  sec.append(box); // pod licznikami
+  const licz = sec.firstElementChild; sec.prepend(box); licz.style.marginTop = '18px'; $('#hmKpis').after(licz); // najpierw kwoty, potem liczniki i szczegóły
 
   // ---------- odczyt plików ----------
   const Docs = (() => {

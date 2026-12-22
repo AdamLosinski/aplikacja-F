@@ -1,5 +1,5 @@
 // Pozwala otworzyć aplikację bez internetu (dane z Dysku wymagają połączenia).
-const C = 'df-v14', FILES = ['./', 'index.html', 'core.js', 'home.js', 'home-ui.js', 'szkielet.js', 'ekrany.js', 'aplikacja.js', 'styl.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
+const C = 'df-v15', FILES = ['./', 'index.html', 'core.js', 'home.js', 'home-ui.js', 'szkielet.js', 'ekrany.js', 'aplikacja.js', 'styl.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 // po aktualizacji usuwam poprzednie wersje tej aplikacji (nie ruszam plików z „Udostępnij” ani drugiej aplikacji)
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => /^df-v\d+$/.test(k) && k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));

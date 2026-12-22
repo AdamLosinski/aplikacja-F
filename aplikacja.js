@@ -145,11 +145,17 @@ const Drive = (() => {
     try { const r = JSON.parse(localStorage.getItem(TK) || 'null'); if (r && r.t && r.exp > Date.now() && r.s === scopeNow()) { token = r.t; tokExp = r.exp; return true; } } catch (e) {}
     forget(); return false;
   }
+  // co się stało i co zrobić; „Odmowa dostępu” pojawia się w oknie Google, a aplikacja dostaje wtedy tylko informację o zamknięciu okna
+  const doKogo = () => LITE ? 'napisz do osoby, od której masz aplikację' + (conf.contact ? ' (' + conf.contact + ')' : '') : 'dodaj to konto do użytkowników testowych w Google Cloud';
+  const bladG = k => k === 'popup_closed' ? 'Okno Google zostało zamknięte przed końcem. Spróbuj jeszcze raz. Jeśli Google pokazało „Odmowa dostępu”, ' + doKogo() + '.'
+    : k === 'popup_failed_to_open' ? 'Przeglądarka zablokowała okno Google. Pozwól tej stronie na wyskakujące okna i spróbuj jeszcze raz.'
+    : k === 'access_denied' ? 'Bez zgody Google nie zapiszę danych na Dysku. Spróbuj jeszcze raz i kliknij „Zezwól”. Jeśli Google na to nie pozwala, ' + doKogo() + '.'
+    : 'Logowanie Google nie powiodło się. Spróbuj ponownie za chwilę. (kod: ' + k + ')';
   function getToken(prompt) { // wywołać bezpośrednio z kliknięcia
     return new Promise((res, rej) => {
       if (!client) { if (conf.clientId) init().catch(() => {}); return rej(conf.clientId ? noNet() : new Error('Najpierw wpisz Client ID w „Połączenie z Google”.')); }
-      client.callback = r => { if (r.error) rej(new Error('Google: ' + (r.error_description || r.error))); else { token = r.access_token; keep(r.expires_in); res(); } };
-      client.error_callback = e => rej(new Error(e.type === 'popup_closed' ? 'Zamknięto okno logowania Google.' : 'Logowanie Google nie powiodło się (' + e.type + ').'));
+      client.callback = r => { if (r.error) rej(new Error(bladG(r.error))); else { token = r.access_token; keep(r.expires_in); res(); } };
+      client.error_callback = e => rej(new Error(bladG(e.type)));
       const h = hintGet(); client.requestAccessToken(h ? { prompt: prompt ?? '', hint: h } : { prompt: prompt ?? '' });
     });
   }
@@ -159,7 +165,12 @@ const Drive = (() => {
     let r; try { r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } }); } catch (e) { throw noNet(); }
     if (r.status === 429 || r.status >= 500) throw Object.assign(new Error('Dysk Google chwilowo nie odpowiada (błąd ' + r.status + ')'), { retry: true });
     if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); if (window.armAutoSync) armAutoSync(); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
-    if (!r.ok) throw new Error('Dysk Google: błąd ' + r.status + ' ' + (await r.text()).slice(0, 160));
+    if (!r.ok) {
+      const t = await r.text(); console.warn('Dysk Google', r.status, t.slice(0, 300));
+      throw new Error(/storageQuotaExceeded/.test(t) ? 'Na Dysku Google brakuje miejsca. Zwolnij trochę i spróbuj ponownie, dane są bezpieczne na tym urządzeniu.'
+        : r.status === 403 ? 'Google nie pozwala zapisać pliku na Dysku. Połącz się jeszcze raz i zaznacz zgodę na dostęp do plików aplikacji.'
+        : r.status === 404 ? 'Nie widzę już pliku z danymi na Dysku. Sprawdź kosz Dysku Google i przywróć plik.' : 'Dysk Google nie przyjął danych. Spróbuj ponownie za chwilę. (kod: ' + r.status + ')');
+    }
     return as === 'json' ? r.json() : as === 'buf' ? r.arrayBuffer() : r.text();
   }
   const qs = s => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -304,6 +315,22 @@ $('#cfgSave').onclick = async () => {
   try { await Drive.init(); $('#lockErr').textContent = ''; toast('Zapisano. Teraz wpisz hasło i otwórz z Dysku.'); } catch (e) { $('#lockErr').textContent = e.message; }
 };
 
+// Budżet domowy: gdy w tej przeglądarce nie ma jeszcze danych, najpierw pytam, czy ktoś zaczyna, czy ma już dane na Dysku
+const MIN_HASLO = 12; let wejscie = '', ostTryb = 'drive'; // wejscie: '' – dane są na urządzeniu, 'witaj', 'nowe', 'mam'
+function ustawWejscie(k) {
+  wejscie = k; const h = (id, v) => $(id).classList.toggle('hidden', v), nowe = k === 'nowe', wit = k === 'witaj', lok = !k && ostTryb === 'local';
+  h('#witaj', !wit); h('#lockInfo', wit || nowe); h('#lockForm', wit); h('#lockWroc', !nowe && k !== 'mam'); h('#pw2Wrap', !nowe); h('#pwUwaga', !nowe); h('#btnDriveO', !nowe); h('#btnLocalO', !nowe); h('#btnLocal', k === 'mam');
+  $('#pwL').textContent = nowe ? `Wymyśl hasło (co najmniej ${MIN_HASLO} znaków)` : 'Hasło do danych'; $('#pw2L').textContent = 'Powtórz hasło'; $('#pw').autocomplete = nowe ? 'new-password' : 'current-password';
+  $('#btnDrive').textContent = nowe ? 'Zapisuj na moim Dysku Google' : 'Otwórz z Dysku Google'; $('#btnLocal').textContent = nowe ? 'Zapisuj tylko na tym urządzeniu' : 'Otwórz z tego urządzenia';
+  $('#btnDrive').classList.toggle('primary', !lok); $('#btnLocal').classList.toggle('primary', lok); $('#lockBtns').classList.toggle('nowe', nowe);
+  $('#lockErr').textContent = ''; $('#pw').value = $('#pw2').value = ''; if (nowe || k === 'mam') $('#pw').focus();
+}
+if (LITE) {
+  $('#wNowe').onclick = () => ustawWejscie('nowe'); $('#wMam').onclick = () => ustawWejscie('mam'); $('#lockWroc').onclick = () => { ustawWejscie('witaj'); $('#wNowe').focus(); };
+  ostTryb = store.get('df-tryb') || 'drive';
+  Local.get().then(l => ustawWejscie(l.blob ? '' : 'witaj'), () => ustawWejscie('witaj'));
+}
+
 async function startWith(text, newDb) {
   if (text) {
     const r = await DF.decrypt(text, pw); adopt(r.db); setKey(r.key, r.salt, r.it);
@@ -317,22 +344,24 @@ async function startWith(text, newDb) {
   DF.migrate(db); rebase();
 }
 
-$('#lockForm').onsubmit = async e => { e.preventDefault(); await unlock('drive'); };
+$('#lockForm').onsubmit = async e => { e.preventDefault(); await unlock(LITE && !wejscie && ostTryb === 'local' ? 'local' : 'drive'); };
 $('#btnLocal').onclick = () => unlock('local');
 
 async function unlock(m) {
   const err = $('#lockErr'); err.textContent = '';
   pw = $('#pw').value; if (!pw) { err.textContent = 'Wpisz hasło.'; return; }
+  if (wejscie === 'nowe' && !needConfirm()) return; // zanim otworzy się okno Google
   const tokenP = m === 'drive' ? Drive.getToken() : null; // musi być w tym samym kliknięciu
-  const btn = m === 'drive' ? $('#btnDrive') : $('#btnLocal'); btn.disabled = true; btn.textContent = 'Otwieram…';
+  const btn = m === 'drive' ? $('#btnDrive') : $('#btnLocal'), napis = btn.textContent; btn.disabled = true; btn.textContent = 'Otwieram…';
   try {
     if (m === 'drive') {
       await tokenP;
       const remote = await Drive.open();
-      if (remote) await startWith(remote);
+      if (remote) try { await startWith(remote); } catch (e) { throw wejscie === 'nowe' ? new Error('Na tym Dysku są już dane Budżetu domowego z innym hasłem. Kliknij „Wróć”, wybierz „Mam już dane na Dysku Google” i wpisz tamto hasło.') : e; }
       else {
         const cached = (await Local.get()).blob;
         if (cached) await startWith(cached);
+        else if (wejscie === 'mam') throw new Error('Na tym koncie Google nie ma danych Budżetu domowego. Spróbuj z innym kontem albo kliknij „Wróć” i zacznij pierwszy raz.');
         else { if (!needConfirm()) return; await startWith(null, true); }
       }
     } else {
@@ -340,13 +369,13 @@ async function unlock(m) {
       if (cached) await startWith(cached);
       else { if (!needConfirm()) return; await startWith(null, true); }
     }
-    mode = m;
+    mode = m; if (LITE) store.set('df-tryb', m);
     if ($('#trustChk').checked) { if (!(await Trust.save(+$('#trustDays').value))) toast('Ta przeglądarka nie pozwala zapamiętać urządzenia'); }
     openApp();
     persist();
     if (mode === 'drive') scanDrive(true);
   } catch (e2) { err.textContent = e2.message; }
-  finally { btn.disabled = false; btn.textContent = m === 'drive' ? 'Otwórz z Dysku Google' : 'Tryb lokalny'; }
+  finally { btn.disabled = false; btn.textContent = napis; }
 }
 // automatyczna blokada: po bezczynności dane znikają z pamięci i ekranu (zaszyfrowany plik zostaje)
 const IDLE_MS = 10 * 60e3; let lastAct = Date.now(), idleT = null;
@@ -390,12 +419,15 @@ function startWizard() {
     } }, { label: 'Pomiń', onClick: () => { done(); } }]);
 }
 function wizardImport() {
-  dialog('Wczytaj pierwszy wyciąg', `<ol class="small" style="padding-left:18px;margin:0">
-      <li>Zaloguj się do bankowości internetowej Erste <b>na komputerze</b>.</li>
-      <li>Historia → wybierz rachunek i okres (najlepiej kilka miesięcy wstecz).</li>
-      <li>Pobierz → format <b>CSV</b>.</li>
-      <li>Wczytaj plik tutaj. Na telefonie możesz też otworzyć plik i wybrać „Udostępnij” → Budżet.</li></ol>`,
-    [{ label: 'Wybierz plik', primary: true, onClick: () => { show('imp'); setTimeout(() => $('#file').click(), 50); } }, { label: 'Później' }]);
+  dialog('W jakim banku masz konto?', `<div class="splits" id="wzB">${Object.entries(BANKI).map(([k, [n]]) => `<button type="button" data-b="${k}" aria-pressed="false">${n}</button>`).join('')}<button type="button" data-b="" aria-pressed="false">Inny</button></div>
+    <div id="wzI" aria-live="polite"><p class="small mute">Pokażę, jak pobrać z niego wyciąg.</p></div>`,
+    [{ label: 'Mam już plik', primary: true, onClick: () => { show('imp'); setTimeout(() => $('#file').click(), 50); } }, { label: 'Później' }],
+    r => r.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
+      r.querySelectorAll('[data-b]').forEach(x => x.setAttribute('aria-pressed', x === b)); const x = BANKI[b.dataset.b];
+      r.querySelector('#wzI').innerHTML = x ? `<ol class="small">${x[1]}</ol><p class="small mute">Najlepiej od razu kilka miesięcy wstecz. Potem wróć tutaj i wczytaj plik.</p>`
+        : '<p>Wyciągów z innych banków jeszcze nie czytam. Możesz dopisywać wydatki ręcznie albo wczytać wyciąg z drugiego konta, jeśli masz je w Erste, mBanku lub Revolucie.</p><button type="button" id="wzR">Dodaj wydatek ręcznie</button>';
+      if (!x) r.querySelector('#wzR').onclick = () => { closeDlg(); setTimeout(() => manualDialog('me'), 0); };
+    }));
 }
 // Zaufane urządzenie: otwórz od razu z zaszyfrowanej kopii na tym urządzeniu
 async function autoUnlock() {
@@ -431,9 +463,10 @@ async function connectDrive(silent) {
   finally { connecting = false; }
 }
 function needConfirm() {
+  if (pw.length < MIN_HASLO) { $('#lockErr').textContent = `Hasło jest za krótkie: ma ${pw.length} z ${MIN_HASLO} znaków. Dobre są trzy lub cztery przypadkowe słowa.`; $('#pw').focus(); return false; }
   const w = $('#pw2Wrap');
   if (w.classList.contains('hidden')) { w.classList.remove('hidden'); $('#lockErr').textContent = 'Nie znaleziono danych – tworzysz nową bazę. Powtórz hasło i kliknij jeszcze raz.'; $('#pw2').focus(); return false; }
-  if ($('#pw2').value !== pw) { $('#lockErr').textContent = 'Hasła się różnią.'; return false; }
+  if ($('#pw2').value !== pw) { $('#lockErr').textContent = $('#pw2').value ? 'Hasła się różnią. Wpisz drugie jeszcze raz.' : 'Powtórz hasło w drugim polu.'; $('#pw2').focus(); return false; }
   return true;
 }
 $('#reauth').onclick = () => { autoArmed = false; connectDrive(); };
@@ -498,11 +531,22 @@ async function importAny(buf, name) {
 }
 // Splitwise działa przez klucz API albo przez wczytany eksport CSV
 const swOn = () => { const s = db.settings.sw || {}; return !!((s.key && s.friendId) || s.mode === 'csv'); };
+// co dalej, gdy pliku nie da się odczytać
+function zlyPlik(e) {
+  if (!/Nie rozpoznano formatu/.test(e)) return '';
+  if (/\.pdf\b/i.test(e)) return '<p style="margin:8px 0 0">To plik PDF. Pobierz ten sam wyciąg w formacie <b>CSV</b>. Niżej jest instrukcja dla każdego banku.</p>';
+  return '<p style="margin:8px 0 0">Jeśli to wyciąg z jednego z tych banków, pobierz go jeszcze raz jako CSV i nie zmieniaj pliku w Excelu. Wyciągów z innych banków jeszcze nie czytam, ale wydatki możesz dopisać ręcznie.</p><button type="button" data-reczny style="margin-top:10px">Dodaj wydatek ręcznie</button>';
+}
+const BANK = b => b === 'erste' ? 'Erste' : b === 'mbank' ? 'mBank' : 'Revolut';
 function showResults(res) {
   try { swRecompute(); } catch (e) {}
-  $('#impResult').innerHTML = res.map(r => `<div class="panel small" style="margin-bottom:8px">${r.error ? '<b style="color:var(--accent)">Błąd:</b> ' + esc(r.error) :
+  const ok = res.filter(r => !r.error && !r.sw), nowe = ok.reduce((a, r) => a + r.added, 0), li = lastImport();
+  $('#impResult').innerHTML = res.map(r => `<div class="panel small" style="margin-bottom:8px">${r.error ? '<b style="color:var(--accent)">Błąd:</b> ' + esc(r.error) + zlyPlik(r.error) :
     r.sw ? `<b>${esc(r.file)}</b> – eksport ze Splitwise (${esc(r.me)} ↔ ${esc(r.friend)}): <b>${r.n}</b> pozycji z okresu ${fmtD(r.from)} – ${fmtD(r.to)}. Łączę z wyciągami od ${fmtD((db.settings.sw || {}).since)}.` :
-    `<b>${esc(r.file)}</b> – ${esc(r.bank === 'erste' ? 'Erste' : r.bank === 'mbank' ? 'mBank' : 'Revolut')} (${esc(r.acc)})${r.person ? ' · ' + esc(r.person === 'p' ? pLabel() : 'Twój') : ''}: <b>${r.added}</b> nowych, ${r.dup} już było`}</div>`).join('');
+    `<b>${esc(r.file)}</b> – ${esc(r.acc)}${r.person ? ' · ' + esc(r.person === 'p' ? pLabel() : 'Twój') : ''}: <b>${plZm(r.added, 'nowa transakcja', 'nowe transakcje', 'nowych transakcji')}</b>${r.dup ? `, ${plZm(r.dup, 'powtórkę', 'powtórki', 'powtórek')} pominięto` : ''}`}</div>`).join('')
+    + (ok.length ? `<div class="wynik"><p><b>${nowe ? 'Gotowe.' : 'Nic nowego.'}</b> ${nowe ? `Mam dane do ${fmtD(li)}. Na Starcie sprawdź kategorie i rachunki.` : 'Te transakcje są już w aplikacji.'}</p><button type="button" class="primary" id="impStart">Przejdź do Startu</button></div>` : '');
+  if ($('#impStart')) $('#impStart').onclick = () => show('start');
+  $$('#impResult [data-reczny]').forEach(b => b.onclick = () => manualDialog('me'));
 }
 async function scanDrive(silent) {
   if (mode !== 'drive' || !Drive.connected()) return;
@@ -541,7 +585,7 @@ async function takeShared() {
       const u = new URL(k.url), ts = +(u.pathname.split('/').pop().split('-')[0]) || 0, r = await c.match(k), b = await r.blob(), nm = decodeURIComponent(u.searchParams.get('name') || 'wyciag.csv');
       if (Date.now() - ts > 864e5 || b.size > 5e6 || files.length >= 5) continue; // stare, za duże albo za dużo – odrzucamy
       const f = new File([b], nm); let d = '';
-      try { const ab = await b.arrayBuffer(); if (DF.isZip(ab)) { const zl = await DF.unzip(ab); throw Object.assign(new Error(), { zip: zl.length }); } const tx = DF.decode(ab); if (DF.isSplitwise(DF.parseCSV(tx))) throw Object.assign(new Error(), { sw: true }); const p = DF.parseFile(tx, nm), ds = p.tx.map(t => t.date).sort(); d = `${p.bank === 'erste' ? 'Erste' : 'Revolut'} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
+      try { const ab = await b.arrayBuffer(); if (DF.isZip(ab)) { const zl = await DF.unzip(ab); throw Object.assign(new Error(), { zip: zl.length }); } const tx = DF.decode(ab); if (DF.isSplitwise(DF.parseCSV(tx))) throw Object.assign(new Error(), { sw: true }); const p = DF.parseFile(tx, nm), ds = p.tx.map(t => t.date).sort(); d = `${BANK(p.bank)} · ${p.tx.length} transakcji${ds.length ? ' · ' + fmtD(ds[0]) + ' – ' + fmtD(ds[ds.length - 1]) : ''}`; }
       catch (e) { d = e.zip ? `ZIP · ${e.zip} ${e.zip === 1 ? 'plik' : e.zip < 5 ? 'pliki' : 'plików'}` : e.sw ? 'eksport ze Splitwise' : 'nierozpoznany format'; }
       files.push(f); info.push(`<li><b>${esc(nm)}</b> <span class="small mute">(${Math.round(b.size / 1024)} kB) · ${esc(d)}</span></li>`);
     } catch (e) {}
@@ -559,15 +603,15 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); importFile
 
 // ================= WIDOKI =================
 // Nawigacja: pięć ekranów głównych i Ustawienia; szczegóły są na stronach z przyciskiem „Wróć”. Treść ekranów głównych: ekrany.js
-const GLOWNE = { start: 'Najpierw to', wyd: 'Wydatki', plan: 'Plan', maj: 'Majątek', firma: 'Firma', ust: 'Ustawienia' };
+const GLOWNE = { start: 'Najpierw to', wyd: 'Wydatki', plan: 'Plan', maj: 'Majątek', ...(LITE ? {} : { mies: 'Dom' }), firma: 'Firma', ust: 'Ustawienia' };
 // strona: [tytuł, ekran nadrzędny]
 const STRONY = {
   tx: ['Filtry', 'wyd'], rev: ['Do potwierdzenia', 'start'], sh: ['Wspólne wydatki', 'wyd'], imp: ['Wczytaj wyciąg', 'wyd'],
-  fix: ['Stałe płatności', 'plan'], mies: [LITE ? 'Liczniki' : 'Czynsz, media i liczniki', 'plan'], loan: ['Kredyt', 'maj'], fak: ['Faktury i podatki', 'firma'],
+  fix: ['Stałe płatności', 'plan'], ...(LITE ? { mies: ['Liczniki', 'plan'] } : {}), loan: ['Kredyt', 'maj'], fak: ['Faktury i podatki', 'firma'],
   'set:kat': ['Kategorie', 'ust'], 'set:reg': ['Zasady przypisywania', 'ust'], 'set:konta': ['Moje konta', 'ust'], 'set:ty': ['Ty i Twój miesiąc', 'ust'], 'set:para': ['Wspólne wydatki', 'ust'],
   'set:dysk': ['Dysk Google', 'ust'], 'set:ifk': ['inFakt', 'ust'], 'set:sw': ['Splitwise', 'ust'], 'set:has': ['Kopia, hasło i blokada', 'ust'], 'set:pomoc': ['Pomoc', 'ust']
 };
-const SECS = [...Object.keys(GLOWNE), 'tx', 'sh', 'fix', 'mies', 'loan', 'fak', 'imp', 'set'];
+const SECS = [...Object.keys(GLOWNE), 'tx', 'sh', 'fix', 'mies', 'loan', 'fak', 'imp', 'set'].filter((s, i, a) => a.indexOf(s) === i);
 ui.setPage = 'kat'; ui.page = 'start';
 // części, które można wyłączyć w Ustawieniach (dane zostają). W Budżecie domowym nie ma firmy ani wspólnych wydatków
 const mod = { get w() { return (db && db.settings.mod) || {}; }, get firma() { return !LITE && this.w.firma !== false; }, get wspolne() { return !LITE && this.w.wspolne !== false; },
@@ -576,7 +620,7 @@ function ustawMod(k, on) { db.settings.mod = { ...(db.settings.mod || {}), [k]: 
 const podtytul = t => { $('#ekrS').textContent = t; };
 let wydReset = () => {};
 const widoki = { tx: renderTx, sh: renderShared, fix: renderFix, loan: renderLoan, imp: renderImp, fak: renderFirmTab,
-  mies: () => { renderMeters(todayIso()); if (window.renderHouse) renderHouse(); }, set: () => { renderSet(); if (ui.setPage === 'ifk') renderFirmTab(); } };
+  mies: () => { if (!LITE) podtytul('czynsz, media i liczniki'); renderMeters(todayIso()); if (window.renderHouse) renderHouse(); }, set: () => { renderSet(); if (ui.setPage === 'ifk') renderFirmTab(); } };
 const rodzic = v => v === 'fix' && ui.fixScope === 'firma' ? 'firma' : GLOWNE[v] ? v : (STRONY[v] || [0, 'start'])[1];
 function show(v, fromHistory) {
   if (!GLOWNE[v] && !STRONY[v]) v = 'start';
@@ -620,7 +664,7 @@ function dlgPush() {
 }
 window.addEventListener('popstate', e => {
   if (skipPop) { skipPop--; if (pushAfterPop) { pushAfterPop = false; history.pushState({ ...(history.state || {}), df: 1, dlg: 1 }, ''); } return; }
-  if (dlgHist) { dlgHist = false; $('#dlg').classList.add('hidden'); return; }
+  if (dlgHist) { dlgHist = false; $('#dlg').classList.add('hidden'); dlgFokus(); return; }
   const st = e.state;
   if (st && st.df && st.v && !$('#app').classList.contains('hidden')) show(st.v, true);
 });
@@ -687,6 +731,7 @@ function render() {
 
 // ---------- okno dialogowe ----------
 function dialog(title, body, buttons, onMount) {
+  if ($('#dlg').classList.contains('hidden')) dlgOd = document.activeElement;
   $('#dlgT').textContent = title;
   $('#dlgB').innerHTML = body;
   const box = $('#dlgBtns'); box.innerHTML = '';
@@ -697,9 +742,11 @@ function dialog(title, body, buttons, onMount) {
   }
   $('#dlg').classList.remove('hidden'); dlgPush();
   if (onMount) onMount($('#dlgB'));
-  const f = $('#dlgB').querySelector('input:not([type=checkbox]),select'); if (f) f.focus();
+  const f = $('#dlgB').querySelector('input:not([type=checkbox]),select'); if (f) f.focus(); else $('#dlg .panel').focus({ preventScroll: true });
 }
-function closeDlg() { $('#dlg').classList.add('hidden'); if (dlgHist) { dlgHist = false; if (pushAfterPop) pushAfterPop = false; else { skipPop++; history.back(); } } }
+let dlgOd = null; // element, z którego otwarto okno – po zamknięciu fokus tam wraca
+function dlgFokus() { const e = dlgOd; dlgOd = null; if (e && e.isConnected) e.focus({ preventScroll: true }); }
+function closeDlg() { const bylo = !$('#dlg').classList.contains('hidden'); $('#dlg').classList.add('hidden'); if (bylo) dlgFokus(); if (dlgHist) { dlgHist = false; if (pushAfterPop) pushAfterPop = false; else { skipPop++; history.back(); } } }
 $('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') closeDlg(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDlg(); });
 
@@ -716,7 +763,8 @@ function catOptions(sel, withEmpty) {
 }
 const xfDesc = t => (t.amount < 0 ? '→ ' : '← ') + t.xfer.name;
 // propozycja = kategoria nadana automatycznie, jeszcze niezatwierdzona przez Ciebie
-const isTodo = t => !t.xfer && !t.manual && !t.ok && ['default', 'learned', 'similar', 'rule', 'fx'].includes(t.by);
+// 'fallback' = nie rozpoznałem, trafiło do „Inne…”: o to trzeba zapytać. W firmie to celowe „Przychód firmy” / „Firma: koszty”, więc nie pytam
+const isTodo = t => !t.xfer && !t.manual && !t.ok && (['default', 'learned', 'similar', 'rule', 'fx'].includes(t.by) || (t.by === 'fallback' && t.scope !== 'firma'));
 // jednorazowy nowy podział kategorii: podgląd na kopii, potem zastosowanie na pełnej bazie (z kopią zapasową)
 function cats2026Dialog() {
   const prev = DF.cats2026(JSON.parse(JSON.stringify(syncRoot())));
@@ -972,7 +1020,8 @@ function readSplit(root) {
 const defShare = () => ((db.settings.partner || {}).share ?? 50) / 100;
 
 // Przypisanie rachunku do Twoich kont
-const TYPE_OPTS = sel => Object.keys(DF.OWN_TYPES).map(k => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(DF.typeName(db, k))}</option>`).join('');
+const TYPY = sel => Object.keys(DF.OWN_TYPES).filter(k => !LITE || k !== 'business' || k === sel); // w Budżecie domowym nie ma firmy
+const TYPE_OPTS = sel => TYPY(sel).map(k => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(DF.typeName(db, k))}</option>`).join('');
 function assignDialog(iban, name, guess, after) {
   const opts = DF.ownList(db).map(o => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(DF.typeName(db, o.type))})</option>`).join('');
   dialog('Czyj to rachunek?', `<p class="small">${esc(name)}${iban ? '<br><span class="mute">' + esc(iban) + '</span>' : ''}</p>
@@ -1629,11 +1678,11 @@ function renderSet() {
   });
   // moje konta
   const own = DF.ownList(db).sort((a, b) => Object.keys(DF.OWN_TYPES).indexOf(a.type) - Object.keys(DF.OWN_TYPES).indexOf(b.type));
-  $('#ownTbl').innerHTML = `<table><thead><tr><th>Nazwa</th><th>Typ</th><th>Źródło</th><th class="num">Przelewy</th><th></th></tr></thead><tbody>${own.map(o => `<tr data-id="${esc(o.id)}">
+  $('#ownTbl').innerHTML = `<table><thead><tr><th>Nazwa</th><th>Typ</th><th>Źródło</th><th class="num">Historia</th><th></th></tr></thead><tbody>${own.map(o => `<tr data-id="${esc(o.id)}">
     <td><input value="${esc(o.name)}" aria-label="Nazwa konta"></td>
     <td><select aria-label="Typ konta">${TYPE_OPTS(o.type)}</select></td>
     <td class="small mute">${o.accId ? 'wyciąg' : 'numer rachunku'}${(o.ibans || []).length ? ' · ' + o.ibans.map(i => '…' + esc(i.slice(-4))).join(', ') : ''}</td>
-    <td class="num"><button class="link" data-show title="Pokaż przelewy i transakcje tego konta">${xfCount[o.id] || 0}${o.accId ? ' · ' + (accCount[o.accId] || 0) + ' wszystkich' : ''}</button></td><td style="white-space:nowrap">${o.closed ? `<span class="small mute">nieaktualne od ${esc(fmtD(o.closed))}</span> <button class="link" data-open>przywróć</button>` : '<button class="link" data-close title="Saldo od wybranego dnia zawsze 0 zł">nieaktualne…</button>'}${o.accId ? '' : ' <button class="link" data-del>usuń</button>'}</td></tr>`).join('')}</tbody></table>`;
+    <td class="num"><button class="link" data-show title="Pokaż przelewy i transakcje tego konta">${o.accId ? plZm(accCount[o.accId] || 0, 'transakcja', 'transakcje', 'transakcji') : plZm(xfCount[o.id] || 0, 'przelew', 'przelewy', 'przelewów')}</button></td><td style="white-space:nowrap">${o.closed ? `<span class="small mute">nieaktualne od ${esc(fmtD(o.closed))}</span> <button class="link" data-open>przywróć</button>` : '<button class="link" data-close title="Saldo od wybranego dnia zawsze 0 zł">nieaktualne…</button>'}${o.accId ? '' : ' <button class="link" data-del>usuń</button>'}</td></tr>`).join('')}</tbody></table>`;
   $$('#ownTbl tr[data-id]').forEach(tr => {
     const o = db.own[tr.dataset.id];
     tr.querySelector('input').onchange = e => { o.name = e.target.value.trim() || o.name; o.upd = Date.now(); if (o.accId && db.accounts[o.accId]) { db.accounts[o.accId].name = o.name; db.accounts[o.accId].upd = Date.now(); } DF.recategorize(db); persist(); };
@@ -1648,7 +1697,7 @@ function renderSet() {
     const del = tr.querySelector('[data-del]');
     if (del) del.onclick = () => { o.deleted = true; o.upd = Date.now(); const n = DF.recategorize(db); persist(); renderSet(); toast(`Usunięto${n ? ', przeliczono ' + n + ' transakcji' : ''}`); };
   });
-  $('#typeNames').innerHTML = Object.entries(DF.OWN_TYPES).map(([k, l]) => `<label style="margin:0;flex:1;min-width:170px">${esc(l)}<input data-t="${k}" value="${esc(((db.settings.typeNames || {})[k]) || '')}" placeholder="${esc(l)}"></label>`).join('');
+  $('#typeNames').innerHTML = TYPY().map(k => [k, DF.OWN_TYPES[k]]).map(([k, l]) => `<label style="margin:0;flex:1;min-width:170px">${esc(l)}<input data-t="${k}" value="${esc(((db.settings.typeNames || {})[k]) || '')}" placeholder="${esc(l)}"></label>`).join('');
   $$('#typeNames input').forEach(i => i.onchange = () => { db.settings.typeNames = db.settings.typeNames || {}; const v = i.value.trim(); if (v) db.settings.typeNames[i.dataset.t] = v; else delete db.settings.typeNames[i.dataset.t]; db.settings.upd = Date.now(); $('#ownNewTp').innerHTML = TYPE_OPTS('savings'); persist(); renderSet(); toast('Zapisano nazwę typu'); });
   const rev = DF.reviewList(db);
   $('#revTitle').textContent = rev.length ? `Do sprawdzenia (${rev.length})` : 'Do sprawdzenia';
@@ -1703,7 +1752,30 @@ function renderSet() {
   $('#rates').innerHTML = Object.keys(db.settings.rates).filter(c => c !== 'PLN').map(c => `<label style="margin:0;flex:1;min-width:110px">${c}<input data-c="${c}" type="number" step="0.0001" value="${db.settings.rates[c]}"></label>`).join('');
   $$('#rates input').forEach(i => i.onchange = () => { db.settings.rates[i.dataset.c] = parseFloat(i.value) || 0; db.settings.ratesAuto = false; db.settings.upd = Date.now(); persist(); });
   $('#setClient').value = conf.clientId; $('#setFolder').value = conf.folder; $('#setAfter').value = conf.after; $('#setScope').value = conf.scope || 'file';
+  if (LITE) renderDysk();
   renderTrust();
+}
+// Budżet domowy: tylko stan i jeden przycisk; identyfikator i folder są ustawione na stałe
+function renderDysk() {
+  const lok = mode !== 'drive', pol = !lok && Drive.connected();
+  $('#dyskStan').innerHTML = lok ? `<h2>Dane są tylko na tym urządzeniu</h2><p>Znikną, jeśli wyczyścisz dane przeglądarki albo stracisz urządzenie. Możesz zapisywać je też na swoim Dysku Google i otwierać na telefonie i komputerze.</p><p class="small mute">Na Dysk trafia tylko plik zaszyfrowany Twoim hasłem. Widzę wyłącznie pliki, które sam utworzę.</p><button class="primary" id="dyskBtn">Zapisuj też na Dysku Google</button>`
+    : `<h2>${pol ? 'Połączono z Dyskiem Google' : 'Dysk Google czeka na połączenie'}</h2><p>${pol ? 'Zmiany zapisują się na Dysku same.' : 'Zmiany są bezpieczne na tym urządzeniu. Wyślę je, gdy połączysz się z Dyskiem.'}</p><p class="small mute">Zaszyfrowany plik jest w folderze <b>${esc(conf.folder)}</b> na Twoim Dysku. Nie usuwaj go.</p>${pol ? '' : '<button class="primary" id="dyskBtn">Połącz z Dyskiem</button>'}`;
+  if ($('#dyskBtn')) $('#dyskBtn').onclick = async e => {
+    const b = e.currentTarget; b.disabled = true;
+    try { if (lok) await naDysk(); else { autoArmed = false; await connectDrive(); } } catch (x) { toast(x.message, 7000); }
+    b.disabled = false; renderDysk();
+  };
+}
+// przejście z „tylko na tym urządzeniu” na Dysk; danych, które już tam są, nie nadpisuję
+async function naDysk() {
+  await Drive.getToken(); const zdalne = await Drive.open();
+  if (zdalne) {
+    let r; try { r = await DF.decrypt(zdalne, pw, keyCache); } catch (e) { throw new Error(pw ? 'Na tym Dysku są już dane Budżetu domowego z innym hasłem. Nic nie zmieniłem.' : 'Na tym Dysku są już dane Budżetu domowego. Żeby je połączyć, zablokuj aplikację (Ustawienia → Kopia, hasło i blokada), otwórz ją hasłem i spróbuj jeszcze raz.'); }
+    markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase();
+  }
+  mode = 'drive'; store.set('df-tryb', mode); const tr = await Trust.get(); if (tr) await Trust.save(tr.days || 30);
+  Drive.learnHint(); render(); await flush();
+  toast(notSent ? 'Połączono. Zmiany wyślę za chwilę.' : 'Gotowe. Dane są też na Twoim Dysku Google.', 5000);
 }
 // ================= START =================
 const ddmm = d => d.slice(8, 10) + '.' + d.slice(5, 7);
@@ -1734,7 +1806,8 @@ function homeTodo() {
   } catch (e) {}
   const li = lastImport();
   if (li && dayDiffUi(asOf, li) > 7) out.push({ p: 3, dot: 'in', t: 'Dawno nie było nowych wyciągów', s: `ostatnia transakcja z banku: ${fmtD(li)}`, b: 'Wczytaj wyciąg', go: () => show('imp') });
-  if (!li) out.push({ p: 1, dot: 'hi', t: 'Wczytaj pierwszy wyciąg', s: 'Plik CSV z Erste, mBanku albo Revoluta.', b: 'Wczytaj wyciąg', go: () => show('imp') });
+  if (!li) out.push({ p: 1, dot: 'hi', t: 'Wczytaj pierwszy wyciąg', s: 'Plik CSV z Erste, mBanku albo Revoluta.', b: 'Wczytaj wyciąg', go: () => show('imp'), wazna: true });
+  if (LITE && li && mode !== 'drive') out.push({ p: 4, dot: 'in', t: 'Dane są tylko na tym urządzeniu', s: 'Znikną, jeśli wyczyścisz dane przeglądarki albo stracisz urządzenie.', b: 'Zabezpiecz dane', go: () => show('set:dysk') });
   const P = db.settings.partner || {};
   if (mod.wspolne && (P.name || (P.ibans || []).length) && !swOn() && !(db.settings.hint || {}).sw) out.push({ p: 5, dot: '', t: 'Połącz Splitwise', s: 'wspólne wydatki i saldo z ' + L + ' pobiorą się same', b: 'Połącz', go: () => show('set:sw'), x: 'sw' });
   const loanFx = mod.kredyt && !LITE ? loanGuess() : null;
@@ -2188,7 +2261,7 @@ $('#restore').onchange = async e => {
     [{ label: 'Wczytaj', primary: true, onClick: async () => { let x; try { x = await DF.decrypt(text, $('#rsPw').value); } catch (err) { $('#rsErr').textContent = err.message; return false; } use(x); } }, { label: 'Anuluj' }]);
 };
 $('#chPw').onclick = async () => {
-  const n = $('#newPw').value; if (n.length < 12) { toast('Hasło powinno mieć co najmniej 12 znaków'); return; }
+  const n = $('#newPw').value; if (n.length < MIN_HASLO) { toast(`Hasło powinno mieć co najmniej ${MIN_HASLO} znaków`); return; }
   pw = n; const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); $('#newPw').value = '';
   const tr = await Trust.get(); if (tr) await Trust.save(tr.days || 30);
   await flush(); toast('Hasło zmienione. Na innych urządzeniach otwórz aplikację nowym hasłem.');
