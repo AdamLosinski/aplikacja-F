@@ -414,9 +414,24 @@
     for (const t of Object.values(db.tx)) { if (t.deleted || t.amount >= 0) continue; const k = fixedKey(t); const x = g[k] = g[k] || { key: k, n: 0, sum: 0, last: '', first: '9', names: {}, amts: {} }; x.n++; x.sum -= t.amount; if (t.date > x.last) x.last = t.date; const nm = (t.cp || t.title || '').trim(); if (nm) x.names[nm] = (x.names[nm] || 0) + 1; if (t.date < x.first) x.first = t.date; const a = Math.round(-t.amount * 100) / 100; x.amts[a] = (x.amts[a] || 0) + 1; }
     return Object.values(g).filter(x => x.n >= 3 && x.sum >= 3000).map(x => ({ key: x.key, name: (Object.entries(x.names).sort((a, b) => b[1] - a[1])[0] || [x.key.startsWith('acc:') ? 'Rachunek …' + x.key.slice(-7, -1) : x.key.slice(4, -1)])[0] + (x.key.startsWith('acc:') ? ' (…' + x.key.slice(-5, -1) + ')' : ''), n: x.n, sum: x.sum, first: x.first, last: x.last, amount: +Object.entries(x.amts).sort((a, b) => b[1] - a[1])[0][0] })).sort((a, b) => b.sum - a.sum).slice(0, 40);
   }
+  // Kredyt na zakup (purpose 'purchase'): zakup liczony jako wydatek, więc spłaty kapitału są neutralne; wydatkiem jest tylko
+  // nadwyżka wpłat ponad pożyczoną kwotę (odsetki i opłaty). Wpłaty po kolei: najpierw spłacają kapitał, reszta to koszt.
+  const LC = new WeakMap();
+  function loanCaps(db) {
+    let m = LC.get(db); if (m) return m; m = {};
+    for (const l of Object.values(db.loans || {})) {
+      if (l.deleted || l.purpose !== 'purchase' || !(+l.amount > 0)) continue;
+      const pays = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0 && loanOfTx(db, t) === l).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1));
+      let cum = 0; const P = +l.amount;
+      for (const t of pays) { const v = -t.amount, cap = Math.max(0, Math.min(v, P - cum)); cum += v; m[t.id] = { loan: l, lc: Math.round((v - cap) / v * 1e6) / 1e6 }; }
+    }
+    LC.set(db, m); return m;
+  }
+  const loanCapsReset = db => LC.delete(db);
   function detectXfer(t, db) {
     if (t.xferOff || t.deleted) return null;
-    const ln = loanOfTx(db, t); // spłata kredytu to wydatek, a wypłata kredytu nie jest przychodem – nawet gdy rachunek kredytu jest na Twoje nazwisko
+    const ln = loanOfTx(db, t);
+    if (ln && t.amount < 0 && ln.purpose === 'purchase') { const c = loanCaps(db)[t.id]; if (c && c.lc === 0) return { key: 'loan:' + ln.id, type: 'loan', name: (ln.name || 'Kredyt') + ' – spłata kapitału' }; } // spłata kredytu to wydatek, a wypłata kredytu nie jest przychodem – nawet gdy rachunek kredytu jest na Twoje nazwisko
     if (ln) return t.amount > 0 ? { key: 'loan:' + ln.id, type: 'loan', name: (ln.name || 'Kredyt') + ' – wypłata kredytu' } : null;
     const text = txText(t), mine = ownOfAcc(db, t.acc);
     if (t.cpAcc) {
@@ -499,6 +514,7 @@
   }
 
   function applyCategory(t, db) {
+    { const c = t.amount < 0 ? loanCaps(db)[t.id] : null; if (c && c.lc > 0 && c.lc < 1) t.lc = c.lc; else if (t.lc != null) delete t.lc; }
     const x = detectXfer(t, db);
     t.xfer = x || undefined;
     if (x) { if (!t.manual || t.cat === XFER || !catOf(db, t.cat)) { t.cat = XFER; t.by = 'xfer'; } t.scope = accType(db, t.acc) === 'business' ? 'firma' : 'prywatne'; return t; }
@@ -596,7 +612,9 @@
       t.upd = now; applyCategory(t, db); db.tx[t.id] = t; added++;
     }
     // nowe konto mogło zmienić ocenę starszych przelewów (np. wczytano wyciąg firmowy)
+    loanCapsReset(db); // nowe wpłaty na kredyt zmieniają podział kapitał/koszt
     for (const t of Object.values(db.tx)) if (!t.deleted) { const b = JSON.stringify(t.xfer || null); t.xfer = detectXfer(t, db) || undefined; if (b !== JSON.stringify(t.xfer || null)) { applyCategory(t, db); t.upd = now; } }
+    for (const id in loanCaps(db)) { const t = db.tx[id]; if (!t) continue; const b = t.lc + t.cat; applyCategory(t, db); if (b !== t.lc + t.cat) t.upd = now; }
     propagate(db); pairXfers(db);
     const acc = p.accounts.map(a => a.name).join(', ');
     db.log.unshift({ at: new Date().toISOString(), file: fileName || '', bank: p.bank, acc, added, dup });
@@ -639,7 +657,8 @@
   }
 
   function recategorize(db) {
-    const sig = t => t.cat + '|' + t.scope + '|' + t.split + '|' + JSON.stringify(t.xfer || null), before = {};
+    loanCapsReset(db);
+    const sig = t => t.cat + '|' + t.scope + '|' + t.split + '|' + t.lc + '|' + JSON.stringify(t.xfer || null), before = {};
     for (const t of Object.values(db.tx)) before[t.id] = sig(t);
     buildLearn(db);
     for (const t of Object.values(db.tx)) if (!t.deleted) applyCategory(t, db);
@@ -794,7 +813,8 @@
   const cycM = date => { if (CYC <= 1 || +date.slice(8, 10) >= CYC) return date.slice(0, 7); const y = +date.slice(0, 4), m = +date.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0'); };
   const month = t => cycM(t.date);
   // korekta ze Splitwise nie jest ruchem pieniędzy – liczy się tylko w „Mój udział”
-  const factor = (t, mode) => t.deleted ? 0 : t.swCorr ? (mode === 'share' ? 1 : 0) : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
+  const factor = (t, mode) => t.deleted ? 0 : (t.lc != null ? t.lc : 1) * factorP(t, mode);
+  const factorP = (t, mode) => t.swCorr ? (mode === 'share' ? 1 : 0) : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
 
   // view: 'all' | 'prywatne' | 'firma' – przelewy wewnętrzne liczą się różnie w zależności od widoku
   function summary(db, txs, mode, view) {
@@ -814,9 +834,14 @@
       }
       const k = kindOf(db, t.cat);
       if (k === 'tr') continue;
+      const own = accType(db, t.acc);
+      // koszt firmy zapłacony z konta prywatnego: w widoku prywatnym to nie wydatek, tylko mniej wypłacone z firmy (liczy się w statystykach firmy)
+      if (view === 'prywatne' && t.scope === 'firma' && own !== 'business') { s.inc += v; s.incCats[DRAW] = (s.incCats[DRAW] || 0) + v; s.firmPaid = (s.firmPaid || 0) - v; continue; }
       if (k === 'inc') { s.inc += v; s.incCats[t.cat] = (s.incCats[t.cat] || 0) + v; }
       else if (k === 'sav') s.sav -= v;
       else { s.exp -= v; s.cats[t.cat] = (s.cats[t.cat] || 0) - v; }
+      // odsetki i podatek na koncie oszczędnościowym zostają na tym koncie – zwiększają/zmniejszają odłożone, nie „zostało”
+      if (own === 'savings' || own === 'invest' || own === 'goal') s.sav += v;
     }
     s.left = s.inc - s.exp - s.sav;
     return s;
@@ -834,8 +859,13 @@
       if (own === 'personal' && other === 'business' && (view === 'prywatne' || (view === 'all' && !((db.own || {})[t.xfer.key] || {}).accId))) return v;
       return 0;
     }
-    return kindOf(db, t.cat) === 'tr' ? 0 : v;
+    if (kindOf(db, t.cat) === 'tr') return 0;
+    const own = accType(db, t.acc);
+    if (own === 'savings' || own === 'invest' || own === 'goal') return 0; // odsetki/podatek – w odłożonych
+    return v;
   }
+  // transakcje liczone w danym widoku: w prywatnym także koszty firmy zapłacone z konta prywatnego (pomniejszają wypłaty z firmy)
+  const inView = (db, t, view) => !view || view === 'all' || t.scope === view || !!t.xfer || (view === 'prywatne' && t.scope === 'firma' && accType(db, t.acc) !== 'business');
   // Uzgodnienie „zostało” ze zmianą sald kont bieżących: każda złotówka różnicy ma przyczynę (grupy z listą transakcji).
   // inView – transakcje z bieżącego widoku (zakres), all – wszystkie (do wykrycia pominiętych w widoku)
   function reconcile(db, inView, all, from, to, mode, view) {
@@ -857,18 +887,38 @@
     const inR = t => !t.deleted && t.date >= from && t.date <= to, G = {};
     const add = (key, label, hint, v, t) => { const g = G[key] = G[key] || { key, label, hint, sum: 0, ids: [] }; g.sum += v; g.ids.push(t.id); };
     const tracked = id => { const o = (db.own || {})[id]; return !!(o && o.accId && accIds.has(o.accId)); };
-    let left = 0; const seen = new Set();
+    let left = 0; const seen = new Set(), pool = [];
     for (const t of inView) {
       if (!inR(t)) continue; seen.add(t.id);
       const c = contrib(db, t, mode, view); left += c;
       if (!accIds.has(t.acc)) { if (Math.abs(c) > 0.004) add('other', 'Policzone z innych kont', 'wpływy/wydatki z kont oszczędnościowych, firmowych albo bez wyciągu – nie zmieniają sald kont bieżących', -c, t); continue; }
       const r = pln(db, t) - c; if (Math.abs(r) < 0.005) continue;
       if (t.xfer) {
-        if (tracked(t.xfer.key)) add('int', 'Przelewy między kontami bez pary', 'przelew widoczny tylko na jednym z Twoich kont – druga strona liczy się jako wpływ lub wydatek albo brakuje jej w wyciągu', r, t);
-        else if (['savings', 'invest', 'goal'].includes(t.xfer.type)) add('sav', 'Oszczędności poza tym widokiem', '', r, t);
+        if (['personal', 'unknown', 'cardpay', 'exchange'].includes(t.xfer.type) || (t.xfer.type === 'business' && view === 'all')) { pool.push({ t, r }); continue; }
+        if (t.xfer.type === 'loan') add('loan', 'Kredyt na zakup: wypłata i spłaty kapitału', 'zakup liczy się jako wydatek, więc pieniądze z kredytu i spłata kapitału nie są ani wpływem, ani wydatkiem – kosztem są tylko odsetki i opłaty', r, t);
+        else if (tracked(t.xfer.key)) add('int', 'Przelewy między kontami bez pary', 'przelew widoczny tylko na jednym z Twoich kont – druga strona liczy się jako wpływ lub wydatek albo brakuje jej w wyciągu', r, t);
+        else if (t.xfer.type === 'goal') add('goal', 'Wpłaty na cele i wypłaty z celów', 'cele liczą się jak pieniądze bieżące, więc wpłata na cel nie jest oszczędnością – suma pokazuje, ile netto przybyło na celach', r, t);
+        else if (['savings', 'invest'].includes(t.xfer.type)) add('sav', 'Oszczędności poza tym widokiem', '', r, t);
         else add('x:' + (t.xfer.name || t.xfer.key), 'Przelewy na Twój rachunek: ' + (t.xfer.name || t.xfer.key), (t.xfer.type === 'unknown' ? 'typ rachunku nieustawiony – ' : '') + 'pieniądze wyszły z kont bieżących, ale nie są ani wydatkiem, ani oszczędnością. Jeśli to oszczędności albo inwestycje – ustaw typ rachunku; jeśli konto bez wyciągu, wydatki z niego nie są liczone', r, t);
-      } else if (kindOf(db, t.cat) === 'tr') add('tr', 'Kategorie neutralne', 'transakcje w kategoriach typu „przelew” – nie liczą się nigdzie', r, t);
+      } else if (t.lc != null) add('loan', 'Kredyt na zakup: wypłata i spłaty kapitału', 'zakup liczy się jako wydatek, więc pieniądze z kredytu i spłata kapitału nie są ani wpływem, ani wydatkiem – kosztem są tylko odsetki i opłaty', r, t);
+      else if (kindOf(db, t.cat) === 'tr') add('tr', 'Kategorie neutralne', 'transakcje w kategoriach typu „przelew” – nie liczą się nigdzie', r, t);
       else add('share', 'Część partnera / udział', 'w trybie „Mój udział” albo gdy płaci partner liczona jest tylko część kwoty', r, t);
+    }
+    // przelewy między Twoimi kontami (też wymiana walut, doładowanie Revoluta, spłata karty): para = przeciwna kwota (do 2% różnicy kursu), do 4 dni
+    const day = d => Date.parse(d) / 864e5, used = new Set();
+    pool.sort((a, b) => a.t.date < b.t.date ? -1 : 1);
+    let fxDiff = 0; const fxIds = [];
+    for (const a of pool) {
+      if (used.has(a) || a.r >= 0) continue;
+      let best = null, bd = Infinity;
+      for (const b of pool) { if (used.has(b) || b === a || b.r <= 0 || b.t.acc === a.t.acc) continue; const dd = Math.abs(day(b.t.date) - day(a.t.date)); if (dd > 4) continue; const diff = Math.abs(a.r + b.r); if (diff <= Math.max(1, Math.abs(a.r) * 0.02) && diff + dd < bd) { bd = diff + dd; best = b; } }
+      if (best) { used.add(a); used.add(best); fxDiff += a.r + best.r; fxIds.push(a.t.id, best.t.id); }
+    }
+    if (Math.abs(fxDiff) >= 0.5) { G.fx = { key: 'fx', label: 'Różnice kursowe przy wymianie walut i przelewach własnych', hint: 'para przelewów między Twoimi kontami różni się o kurs wymiany', sum: fxDiff, ids: fxIds }; }
+    for (const x of pool) {
+      if (used.has(x)) continue; const t = x.t;
+      if (tracked(t.xfer.key)) add('int', 'Przelewy między kontami bez pary', 'przelew widoczny tylko na jednym z Twoich kont – brakuje drugiej strony w wyciągu albo kwoty/daty różnią się za bardzo', x.r, t);
+      else add('x:' + (t.xfer.name || t.xfer.key), 'Przelewy na Twój rachunek: ' + (t.xfer.name || t.xfer.key), (t.xfer.type === 'unknown' ? 'typ rachunku nieustawiony – ' : '') + 'pieniądze wyszły z kont bieżących, ale nie są ani wydatkiem, ani oszczędnością. Jeśli to oszczędności albo inwestycje – ustaw typ rachunku; jeśli konto bez wyciągu, wydatki z niego nie są liczone', x.r, t);
     }
     for (const t of all) if (inR(t) && !seen.has(t.id) && accIds.has(t.acc)) add('scope', view === 'prywatne' ? 'Transakcje firmowe z konta prywatnego' : 'Pominięte w tym widoku', 'nie liczą się w tym widoku, a zmieniają saldo', pln(db, t), t);
     const groups = Object.values(G).filter(g => Math.abs(g.sum) >= 0.5).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
@@ -1306,7 +1356,11 @@
   function upcoming(db, asOf, days) {
     asOf = asOf || new Date().toISOString().slice(0, 10); days = days || 45;
     const end = new Date(asOf + 'T12:00'); end.setDate(end.getDate() + days); const endIso = end.toISOString().slice(0, 10);
-    const out = [], m0 = asOf.slice(0, 7);
+    const out = [], m0 = asOf.slice(0, 7), shift = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+    // już zapłacone: płatność od tego odbiorcy (albo podatek tego rodzaju) w ciągu 20 dni przed terminem, do dziś
+    const byKey = {}, taxPaid = {};
+    for (const t of Object.values(db.tx)) { if (t.deleted || t.date > asOf || t.date < shift(asOf, -60)) continue; (byKey[fixedKey(t)] = byKey[fixedKey(t)] || []).push(t.date); if (t.amount < 0) { const tk = taxKind(t); if (tk) (taxPaid[tk] = taxPaid[tk] || []).push(t.date); } }
+    const paidNear = (dates, due) => (dates || []).some(d => d > shift(due, -20) && d <= asOf);
     for (const f of fixedList(db, asOf)) {
       if (f.off) continue;
       for (let k = 0; k <= 2; k++) {
@@ -1314,6 +1368,7 @@
         const date = dayIn(m, f.day || 1);
         if (date < asOf || date > endIso) continue;
         if (m === m0 && f.paidThis) continue;
+        if (paidNear(byKey[f.key], date)) continue;
         out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key });
       }
     }
@@ -1322,7 +1377,7 @@
     for (const x of ifTax) {
       if (!x.due || x.due > endIso || x.state === 'zero') continue;
       const done = x.state === 'paid' || x.state === 'paidInfakt' || (x.state === 'diff' && x.paid);
-      if (x.due < asOf && done) continue;
+      if (done) continue; // zapłacone – nie pokazuję w najbliższych
       if (x.due < addM(m0, -2) + '-01') continue;
       out.push({ date: x.due, name: x.name, amount: x.amount, src: 'infakt', kind: 'exp', scope: 'firma', state: x.state, overdue: x.due < asOf && !done, txDate: x.txDate, txAmount: x.txAmount, type: x.type });
     }
@@ -1333,6 +1388,7 @@
         if (!tax || tax.vat !== false) items.push([25, 'VAT (JPK_V7) za ' + pm]);
         for (const [d, name] of items) { const date = workday(dayIn(m, d)), ty = /^ZUS/.test(name) ? 'zus' : /^PIT/.test(name) ? 'pit' : 'vat';
           if (covered.has(ty + ':' + date.slice(0, 7))) continue;
+          if (paidNear(taxPaid[ty], date)) continue;
           const est = ty === 'vat' ? vatEstimate(db, pm0) : null;
           if (date >= asOf && date <= endIso) out.push({ date, name, src: est ? 'est' : 'tax', kind: 'exp', scope: 'firma', amount: est ? Math.max(0, est.due) : undefined, est }); }
       }
@@ -1345,7 +1401,7 @@
   function catHistory(db, m, n, view) {
     const all = Object.values(db.tx).filter(t => !t.deleted), res = {};
     for (let k = 1; k <= n; k++) {
-      const mm = addM(m, -k), txs = all.filter(t => month(t) === mm && (view === 'all' || !view || t.scope === view || t.xfer));
+      const mm = addM(m, -k), txs = all.filter(t => month(t) === mm && inView(db, t, view));
       if (!txs.length) continue;
       const s = summary(db, txs, 'cash', view || 'all');
       for (const [c, v] of Object.entries(s.cats)) (res[c] = res[c] || { exp: Array(n).fill(0), kind: 'exp' }).exp[k - 1] = v;
@@ -1358,7 +1414,7 @@
   function forecastMonth(db, m, asOf, view) {
     view = view || 'all'; asOf = asOf || new Date().toISOString().slice(0, 10);
     const n = 6, h = catHistory(db, m, n, view), nMonths = h.__months || 0; delete h.__months;
-    const txs = Object.values(db.tx).filter(t => !t.deleted && month(t) === m && t.date <= asOf && (view === 'all' || t.scope === view || t.xfer));
+    const txs = Object.values(db.tx).filter(t => !t.deleted && month(t) === m && t.date <= asOf && inView(db, t, view));
     const act = summary(db, txs, 'cash', view);
     const curM = asOf.slice(0, 7), past = m < curM, future = m > curM;
     const dim = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
@@ -1419,7 +1475,7 @@
   function scenarioBase(db, asOf, n) {
     asOf = asOf || new Date().toISOString().slice(0, 10); n = n || 12;
     const m0 = asOf.slice(0, 7), from = addM(m0, -n) + '-01', to = m0 + '-01';
-    const txs = Object.values(db.tx).filter(t => !t.deleted && t.date >= from && t.date < to && (t.scope === 'prywatne' || t.xfer));
+    const txs = Object.values(db.tx).filter(t => !t.deleted && t.date >= from && t.date < to && inView(db, t, 'prywatne'));
     const months = Math.min(n, monthsWithData(db, from, to));
     const loans = Object.values(db.loans || {}).filter(l => !l.deleted);
     const keys = new Set(loans.flatMap(l => [l.key, ...(l.extraKeys || [])]).filter(Boolean));
@@ -1829,12 +1885,20 @@
     const mDiff = (a, b) => (+a.slice(0, 4) - +b.slice(0, 4)) * 12 + (+a.slice(5, 7) - +b.slice(5, 7));
     const full = +loan.amount > 0 && loan.start && +loan.total > 0;
     const S = full ? loan.start.slice(0, 7) : (loan.balDate || asOf).slice(0, 7);
-    let bal = full ? +loan.amount : +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0, assumed = 0, calib = null, k = 0;
+    let bal = full ? +loan.amount : +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0, assumed = 0, calib = null, k = 0, prevI = 0;
     const hist = [];
     for (let m = addM(S, 1); m <= aM && bal > 0.005; m = addM(m, 1), k++) {
       const r = rateAt(m), int = bal * r, left = full ? +loan.total - k : 0;
       let i = 0, ex = 0, est = false;
-      if (m >= dataFrom || !full) { let got = false; for (const v of byM[m] || []) { if (!got && (!inst || near(v, inst))) { i += v; got = true; } else ex += v; } }
+      if (m >= dataFrom || !full) {
+        // rata = wpłata najbliższa racie z ustawień, poprzedniej racie albo wyliczonej z harmonogramu (bank zmienia ratę przy zmianie oprocentowania)
+        const vs = byM[m] || [], refs = [inst, prevI, full ? annu(bal, r, Math.max(1, left)) : 0].filter(x => x > 0);
+        let idx = -1, bd = Infinity;
+        vs.forEach((v, j) => { for (const ref of refs) { const d = Math.abs(v - ref); if ((near(v, ref) || d <= ref * 0.15) && d < bd) { bd = d; idx = j; } } });
+        if (idx < 0 && !refs.length && vs.length) idx = 0;
+        vs.forEach((v, j) => { if (j === idx) i += v; else ex += v; });
+        if (i > 0) prevI = i;
+      }
       else { i = Math.min(bal + int, inst && m >= dataFrom ? inst : annu(bal, r, left)); est = true; assumed++; }
       interest += int; bal = bal + int - i - ex; paidInst += i; paidExtra += ex;
       if (full && loan.bal > 0 && loan.balDate && m === loan.balDate.slice(0, 7)) { calib = { diff: +loan.bal - bal, date: loan.balDate }; bal = +loan.bal; }
@@ -1926,7 +1990,7 @@
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { inView, loanCapsReset, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
