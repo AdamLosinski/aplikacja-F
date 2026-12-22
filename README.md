@@ -72,6 +72,7 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 
 - **Hasła nie da się odzyskać.** Bez niego plik `dane.json` jest nie do odczytania. Zapisz je w menedżerze haseł. W Ustawieniach możesz pobrać zaszyfrowaną kopię.
 - Pliki CSV w folderze `Wyciagi` / `Zaimportowane` **nie są szyfrowane** (to zwykłe pliki z banku). Jeśli wolisz, w Ustawieniach → Dysk Google wybierz „przenieś do kosza Dysku”.
+- **Bez internetu** zmiany zapisują się na urządzeniu, a u góry widać, ile ich czeka na wysłanie. Po powrocie internetu wyślą się same; jeśli dostęp Google wygasł (ok. godziny), wystarczy jedno kliknięcie. Nie czyść danych przeglądarki, dopóki zmiany czekają.
 - Włącz **weryfikację dwuetapową** na koncie Google – to konto chroni teraz dostęp do Twoich wyciągów.
 - Przy każdym otwarciu Google może na chwilę pokazać okienko logowania. To normalne, bo aplikacja nie przechowuje stałego klucza do Twojego Dysku.
 

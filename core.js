@@ -460,7 +460,7 @@
       .filter(w => w.length > 1 && !/\d/.test(w) && !CITY.has(w) && !/^(ul|al|nr|k|sklep|stacja|platnosc|karta|blik|zakup|payu|p24|sumup|zettle|sp|z)\.?$/.test(w));
     if (!words.length) return '';
     // płatności kartą / BLIK / Revolut: wystarczy pierwszy człon nazwy sklepu („netflix los gatos” = „netflix”)
-    const shop = /KART[ĄA]|BLIK|moBILET/i.test(t.title || '') || t.src === 'revolut';
+    const shop = /KART[ĄA]|BLIK|moBILET/i.test(t.title || '') || t.src === 'revolut' || (t.src === 'mbank' && /KARTY/i.test(t.title || ''));
     const generic = /^(apteka|sklep|stacja|restauracja|bar|kawiarnia|piekarnia|hotel|phz|spo|jmp|fhu|phu|ppuh|firma|centrum|studio|salon|market|super)$/;
     if (shop && words[0].length >= 3 && !generic.test(words[0])) return words[0];
     return words.slice(0, 2).join(' ');
@@ -545,7 +545,13 @@
     if (m) return m[1].trim();
     if (/Zakupy mobilne moBILET/i.test(t.title)) return 'moBILET';
     if (t.cp) return t.cp.replace(/\s+(UL\.|ul\.|ELIXIR).*$/, '').trim();
+    if (t.src === 'mbank') { const s = mbShop(t.title); if (s) return s; }
     return t.title || '—';
+  }
+  // mBank: „ZAKUP PRZY UŻYCIU KARTY · BIEDRONKA … DATA TRANSAKCJI: …” albo „BIEDRONKA  ZAKUP PRZY UŻYCIU KARTY W KRAJU …” → sama nazwa sklepu
+  function mbShop(title) {
+    return String(title || '').replace(/ZAKUP PRZY U[ŻZ]YCIU KARTY(?:\s+(?:W KRAJU|ZA GRANIC[ĄA]))?/i, ' ').replace(/BLIK ZAKUP E-COMMERCE/i, ' ')
+      .replace(/transakcja nierozliczona/i, ' ').replace(/DATA TRANSAKCJI:.*$/i, ' ').replace(/\s+/g, ' ').replace(/^[\s·]+|[\s·]+$/g, '');
   }
   // Klucz „podobnych”: rachunek odbiorcy, a gdy go brak – oczyszczona nazwa sklepu (karta, BLIK i przelew dają ten sam klucz)
   function ruleKey(t) {
@@ -1139,6 +1145,18 @@
     for (const k in db.settings || {}) if (k !== 'upd' && k !== 'su') s.set[k] = js(db.settings[k]);
     return s;
   }
+  // co zmieniono względem stanu s: klucze transakcji, obiektów i ustawień (do licznika zmian czekających na wysłanie)
+  function changedKeys(db, s) {
+    const out = []; if (!s || !db) return out;
+    const cmp = (pre, a, b, ser) => { for (const id of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) if ((id in (a || {}) ? ser(a[id]) : undefined) !== (b || {})[id]) out.push(pre + ':' + id); };
+    cmp('tx', db.tx, s.tx, x => JSON.stringify(x));
+    for (const k of S_COLL) cmp(k, db[k], s.c[k], js);
+    for (const k in S_ARR) cmp(k, Object.fromEntries((db[k] || []).map(x => [x[S_ARR[k]], x])), s.a[k], js);
+    const { upd, su, ...st } = db.settings || {}; cmp('set', st, s.set, js);
+    cmp('al', db.catAlias, s.al, x => x);
+    if (js(db.people) !== s.people) out.push('people');
+    return out;
+  }
   function stamp(db, s, now) {
     if (!s || !db) return 0; now = now || Date.now(); let n = 0;
     for (const id in db.tx || {}) {
@@ -1352,7 +1370,25 @@
   const dueIn = (f, m) => { const k = Math.max(1, f.every || 1); if (!f.start) return k === 1; const d = (+m.slice(0, 4) - +f.start.slice(0, 4)) * 12 + (+m.slice(5, 7) - +f.start.slice(5, 7)); return d >= 0 && d % k === 0; };
   const dayIn = (m, d) => { const last = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(); return m + '-' + pad2(Math.min(d, last)); };
   const workday = iso => { const d = new Date(iso + 'T12:00'); while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
-  // nadchodzące płatności (stałe + terminy firmowe) w oknie dni
+  // stałe płatności po terminie (do 31 dni wstecz), których nie ma na wyciągu. Tylko wykryte automatycznie:
+  // ręcznie dodanych nie da się powiązać z przelewem. Bez wpływów – spóźniona wypłata nie może powiększać wolnych środków.
+  function lateFixed(db, asOf, list) {
+    const back = n => { const x = new Date(asOf + 'T12:00'); x.setDate(x.getDate() - n); return x.toISOString().slice(0, 10); };
+    const minus20 = d => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() - 20); return x.toISOString().slice(0, 10); };
+    const paid = {}, from = back(31), since = back(62), out = [];
+    for (const t of Object.values(db.tx)) if (!t.deleted && t.date <= asOf && t.date >= since) (paid[fixedKey(t)] = paid[fixedKey(t)] || []).push(t.date);
+    for (const f of list || fixedList(db, asOf)) {
+      if (f.off || !f.auto || f.kind === 'inc') continue;
+      for (const m of [addM(asOf.slice(0, 7), -1), asOf.slice(0, 7)]) {
+        const date = dayIn(m, f.day || 1);
+        if (!dueIn(f, m) || date >= asOf || date < from) continue;
+        if ((paid[f.key] || []).some(d => d.slice(0, 7) === m || d > minus20(date))) continue;
+        out.push({ f, date });
+      }
+    }
+    return out;
+  }
+  // nadchodzące płatności (stałe + terminy firmowe) w oknie dni; stałe po terminie mają overdue: true
   function upcoming(db, asOf, days) {
     asOf = asOf || new Date().toISOString().slice(0, 10); days = days || 45;
     const end = new Date(asOf + 'T12:00'); end.setDate(end.getDate() + days); const endIso = end.toISOString().slice(0, 10);
@@ -1361,7 +1397,9 @@
     const byKey = {}, taxPaid = {};
     for (const t of Object.values(db.tx)) { if (t.deleted || t.date > asOf || t.date < shift(asOf, -60)) continue; (byKey[fixedKey(t)] = byKey[fixedKey(t)] || []).push(t.date); if (t.amount < 0) { const tk = taxKind(t); if (tk) (taxPaid[tk] = taxPaid[tk] || []).push(t.date); } }
     const paidNear = (dates, due) => (dates || []).some(d => d > shift(due, -20) && d <= asOf);
-    for (const f of fixedList(db, asOf)) {
+    const fxl = fixedList(db, asOf);
+    for (const { f, date } of lateFixed(db, asOf, fxl)) out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key, overdue: true });
+    for (const f of fxl) {
       if (f.off) continue;
       for (let k = 0; k <= 2; k++) {
         const m = addM(m0, k); if (!dueIn(f, m)) continue;
@@ -1420,6 +1458,7 @@
     const dim = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
     const frac = past ? 1 : future ? 0 : Math.min(1, +asOf.slice(8, 10) / dim);
     const fx = fixedList(db, asOf).filter(f => !f.off && dueIn(f, m) && (view === 'all' || f.scope === view));
+    const late = new Set(m === curM ? lateFixed(db, asOf, fx).filter(x => x.date.slice(0, 7) === m).map(x => x.f.key) : []);
     const rows = {};
     const row = (c, kind) => rows[c] = rows[c] || { cat: c, kind, est: 0, actual: 0, fixed: 0, fixedLeft: 0, budget: null };
     for (const [c, e] of Object.entries(h)) { const vals = e.exp.slice(0, Math.max(nMonths, 1)); row(c, e.kind).est = Math.round(median(vals)); }
@@ -1430,7 +1469,7 @@
     for (const f of fx) {
       const r = row(f.cat, f.kind); r.fixed += f.amount;
       const due = dayIn(m, f.day || 1), paid = m === curM ? f.paidThis : past;
-      if (!paid && due >= (m === curM ? asOf : m + '-01')) r.fixedLeft += f.amount;
+      if (!paid && (due >= (m === curM ? asOf : m + '-01') || late.has(f.key))) r.fixedLeft += f.amount;
     }
     for (const [c, b] of Object.entries(db.budgets || {})) if (b && b.amt > 0 && !b.deleted && (rows[c] || catOf(db, c))) { const r = row(c, kindOf(db, c)); r.budget = b.amt; }
     for (const r of Object.values(rows)) {
@@ -1991,8 +2030,8 @@
   }
 
   const DF = { inView, loanCapsReset, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
-    label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
+    label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, changedKeys, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedList, taxCatType, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);

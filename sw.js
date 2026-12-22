@@ -1,7 +1,8 @@
 // Pozwala otworzyć aplikację bez internetu (dane z Dysku wymagają połączenia).
-const C = 'df-v11', FILES = ['./', 'index.html', 'core.js', 'home.js', 'home-ui.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
+const C = 'df-v12', FILES = ['./', 'index.html', 'core.js', 'home.js', 'home-ui.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+// po aktualizacji usuwam poprzednie wersje tej aplikacji (nie ruszam plików z „Udostępnij” ani drugiej aplikacji)
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => /^df-v\d+$/.test(k) && k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   // „Udostępnij” z aplikacji banku: plik trafia do schowka, aplikacja zaimportuje go po odblokowaniu
@@ -16,5 +17,5 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // Google API zawsze przez sieć
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(C).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request)));
+  e.respondWith(fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(C).then(x => x.put(e.request, c)); } return r; }).catch(() => caches.open(C).then(x => x.match(e.request)).then(r => r || Response.error())));
 });

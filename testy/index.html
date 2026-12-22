@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Testy – Domowe Finanse</title>
+<style>body{font:16px/1.5 system-ui;margin:24px;max-width:900px}li.ok{color:#00703a}li.zle{color:#c8371e;font-weight:700}iframe{width:400px;height:700px;border:1px solid #ccc}</style>
+</head>
+<body>
+<h1>Testy</h1>
+<!-- Uruchomienie: w folderze aplikacji „python -m http.server 8765 --bind 127.0.0.1”, potem http://127.0.0.1:8765/testy/
+     Testy używają wyłącznie zmyślonych danych i działają tylko na tym komputerze (localhost). -->
+<p id="stan">Uruchamiam…</p>
+<ol id="lista"></ol>
+<div id="ramka"></div>
+<script src="../core.js"></script>
+<script>
+(async () => {
+  'use strict';
+  const $ = s => document.querySelector(s), wyniki = [];
+  const test = async (nazwa, fn) => {
+    let err = ''; try { await fn(); } catch (e) { err = e.message || String(e); }
+    wyniki.push({ nazwa, ok: !err, err });
+    const li = document.createElement('li'); li.className = err ? 'zle' : 'ok'; li.textContent = (err ? '✗ ' : '✓ ') + nazwa + (err ? ' – ' + err : ''); $('#lista').append(li);
+  };
+  const rowne = (a, b, co) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${co}: jest ${JSON.stringify(a)}, powinno być ${JSON.stringify(b)}`); };
+  const prawda = (x, co) => { if (!x) throw new Error(co); };
+  const czekaj = ms => new Promise(r => setTimeout(r, ms));
+  const az = async (fn, co, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { let v; try { v = fn(); } catch (e) {} if (v) return v; await czekaj(50); } throw new Error('nie doczekano się: ' + co); };
+  const HASLO = 'test-haslo-123';
+
+  if (!['127.0.0.1', 'localhost'].includes(location.hostname)) { $('#stan').textContent = 'Testy działają tylko na tym komputerze (localhost).'; return; }
+  const bazy = (await indexedDB.databases()).map(d => d.name);
+  if (localStorage.getItem('df-cache') || localStorage.getItem('bd-df-cache') || bazy.includes('df-data') || bazy.includes('bd-df-data')) { $('#stan').textContent = 'Pod tym adresem są już zapisane dane aplikacji – testy by je nadpisały, więc ich nie uruchamiam.'; return; }
+
+  // ---------- zmyślony wyciąg z mBanku: 8 pełnych miesięcy, w grudniu 2026 bez czynszu ----------
+  const p2 = n => String(n).padStart(2, '0');
+  const wyciag = ({ czynszGrudzien, czynszListopad = '10', nowy } = {}) => {
+    const w = []; let bal = 8000;
+    const add = (d, op, tyt, cp, acc, a) => { bal += a; w.push([d, d, op, tyt, cp, acc, a.toFixed(2).replace('.', ','), bal.toFixed(2).replace('.', ',')]); };
+    for (let i = 0; i < 9; i++) {
+      const m = '2026-' + p2(4 + i), karta = (d, sklep, a) => nowy ? add(m + d, sklep + '   ZAKUP PRZY UŻYCIU KARTY W KRAJU   transakcja nierozliczona', '', '', '', a) : add(m + d, 'ZAKUP PRZY UŻYCIU KARTY', sklep + ' DATA TRANSAKCJI: ' + m + d, '', '', a);
+      add(m + '-01', 'PRZELEW PRZYCHODZĄCY', 'WYNAGRODZENIE', 'FIRMA TESTOWA SP Z O O', '11111111111111111111111111', 7000);
+      karta('-05', 'BIEDRONKA 12' + i + ' WARSZAWA', -310.5 - i * 7);
+      const dz = i === 8 ? czynszGrudzien : i === 7 ? czynszListopad : '10';
+      if (dz) add(m + '-' + dz, 'PRZELEW WYCHODZĄCY', 'CZYNSZ NAJMU', 'JAN WYNAJMUJĄCY', '22222222222222222222222222', -2500);
+      karta('-12', 'NETFLIX.COM', -43);
+      karta('-18', 'ORLEN STACJA 12', -250 - (i % 3) * 90);
+    }
+    return ['mBank S.A.;', '#Klient;', 'TEST TESTOWY;', '#Waluta;', 'PLN;', '#Numer rachunku;', '33 1140 2004 0000 3333 3333 3333;',
+      '#Data księgowania;#Data operacji;#Opis operacji;#Tytuł;#Nadawca/Odbiorca;#Numer konta;#Kwota;#Saldo po operacji;', ...w.map(r => r.map(c => '"' + c + '"').join(';') + ';')].join('\r\n');
+  };
+  const baza = opt => { const db = DF.emptyDb(); DF.importParsed(db, DF.parseFile(wyciag(opt), 'test.csv'), 'test.csv'); return db; };
+  const czynsz = (db, d) => DF.upcoming(db, d, 7).filter(u => /WYNAJM/.test(u.name));
+
+  // ---------- zaległe płatności ----------
+  await test('Zaległy czynsz jest na liście i pomniejsza wolne środki', () => {
+    const db = baza(), d = '2026-12-22', u = czynsz(db, d), f = DF.freeCash(db, d);
+    rowne(u.map(x => [x.date, x.amount, !!x.overdue]), [['2026-12-10', 2500, true]], 'lista'); rowne(f.free, f.bal - 2500, 'wolne środki');
+  });
+  await test('Zapłacony czynsz nie jest zaległy', () => { const db = baza({ czynszGrudzien: '11' }); rowne(czynsz(db, '2026-12-22').length, 0, 'pozycje'); });
+  await test('Czynsz przed terminem nie jest zaległy', () => rowne(czynsz(baza(), '2026-12-08').map(x => [x.date, !!x.overdue]), [['2026-12-10', false]], 'lista'));
+  await test('Zaległość z poprzedniego miesiąca nie znika 1. dnia nowego', () => {
+    const db = baza({ czynszListopad: '' }); rowne(czynsz(db, '2026-12-02').filter(x => x.overdue).map(x => x.date), ['2026-11-10'], 'zaległe');
+  });
+  await test('Wyłączona płatność nie jest zaległa', () => { const db = baza(), k = czynsz(db, '2026-12-08')[0].key; db.fixed[k] = { off: true, upd: 1 }; rowne(czynsz(db, '2026-12-22').length, 0, 'pozycje'); });
+  await test('Płatność dodana ręcznie po terminie nie jest zgłaszana (nie da się sprawdzić przelewu)', () => {
+    const db = baza(); db.fixed.r1 = { key: 'r1', manual: true, name: 'Ręczna', amount: 100, day: 10, every: 1, kind: 'exp', cat: 'Zakupy', scope: 'prywatne', upd: 1 };
+    rowne(DF.upcoming(db, '2026-12-22', 7).filter(u => u.key === 'r1').length, 0, 'pozycje');
+  });
+  await test('Spóźniony wpływ nie zwiększa wolnych środków', () => {
+    const db = baza(); for (const t of Object.values(db.tx)) if (t.date === '2026-12-01') delete db.tx[t.id];
+    const f = DF.freeCash(db, '2026-12-22'); rowne(f.inn, 0, 'wpływy');
+  });
+  await test('Prognoza: zaległy czynsz liczy się jako „jeszcze do zapłaty”', () => {
+    const f = DF.forecastMonth(baza(), '2026-12', '2026-12-22', 'all'); rowne(f.rows.reduce((a, r) => a + (r.kind === 'exp' ? r.fixedLeft : 0), 0), 2500, 'stałe do zapłaty');
+  });
+
+  // ---------- mBank: rozpoznawanie sklepów ----------
+  for (const nowy of [false, true]) await test('mBank, ' + (nowy ? 'nazwa sklepu na początku' : 'nazwa sklepu w tytule') + ': każdy sklep osobno', () => {
+    const db = baza({ nowy }), k = [...new Set(Object.values(db.tx).filter(t => /KARTY/.test(t.title)).map(DF.merchantKey))].sort();
+    rowne(k, ['biedronka', 'netflix', 'orlen'], 'sklepy');
+    const n = Object.values(db.tx).find(t => /NETFLIX/.test(t.title)), rk = DF.ruleKey(n);
+    prawda(Object.values(db.tx).filter(t => DF.matchesKey(t, rk)).every(t => /NETFLIX/.test(t.title)), '„podobne do Netflix” obejmuje inne sklepy');
+    rowne(DF.label(n), 'NETFLIX.COM', 'nazwa na liście');
+  });
+  await test('Erste i Revolut: nazwy sklepów bez zmian', () => {
+    rowne(DF.merchantKey({ title: 'PŁATNOŚĆ KARTĄ 43.00 PLN NETFLIX.COM', src: 'erste' }), 'netflix', 'Erste'); rowne(DF.merchantKey({ title: 'Biedronka', src: 'revolut' }), 'biedronka', 'Revolut');
+  });
+
+  // ---------- ekran aplikacji (obie wersje) ----------
+  const otworz = async url => {
+    $('#ramka').innerHTML = ''; const f = document.createElement('iframe'); $('#ramka').append(f);
+    await new Promise(r => { f.onload = r; f.src = url; }); return f;
+  };
+  // odczyt/zapis rekordu w IndexedDB aplikacji
+  const idb = (nazwa, klucz, wart) => new Promise((res, rej) => { const o = indexedDB.open(nazwa, 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => rej(o.error);
+    o.onsuccess = () => { const d = o.result, t = d.transaction('kv', wart ? 'readwrite' : 'readonly'), q = wart ? t.objectStore('kv').put(wart, klucz) : t.objectStore('kv').get(klucz); t.oncomplete = () => { d.close(); res(q.result); }; }; });
+  const kopiaLok = async ns => ((await idb(ns + 'df-data', 'cache')) || {}).blob;
+  const sprzataj = async () => {
+    $('#ramka').innerHTML = ''; await czekaj(100);
+    for (const k of Object.keys(localStorage)) if (/^(bd-)?df-/.test(k)) localStorage.removeItem(k);
+    for (const n of ['df-trust', 'bd-df-trust', 'df-data', 'bd-df-data']) await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; });
+  };
+  for (const [nazwa, url, ns] of [['Domowe Finanse', '../index.html', ''], ['Budżet domowy', '../budzet/index.html', 'bd-']]) {
+    let f, q;
+    const plik = (id, tresc, n) => { const dt = new f.contentWindow.DataTransfer(); dt.items.add(new f.contentWindow.File([tresc], n)); q(id).files = dt.files; q(id).dispatchEvent(new f.contentWindow.Event('change')); };
+    const guzik = t => [...f.contentDocument.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t);
+    try {
+      await test(nazwa + ': nowa baza zapisuje się na urządzeniu', async () => {
+        f = await otworz(url); q = s => f.contentDocument.querySelector(s);
+        q('#pw').value = HASLO; q('#trustChk').checked = true; q('#btnLocal').click(); await az(() => !q('#pw2Wrap').classList.contains('hidden'), 'powtórzenie hasła');
+        q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie aplikacji');
+        await az(() => /Zapisano na tym/.test(q('#sync').textContent), 'zapis'); prawda(await kopiaLok(ns), 'brak zapisanych danych'); prawda(!localStorage.getItem(ns + 'df-cache'), 'kopia nadal w localStorage');
+        await czekaj(600); if (guzik('Pomiń')) { guzik('Pomiń').click(); await czekaj(1500); }
+      });
+      await test(nazwa + ': pełna pamięć przeglądarki daje wyraźny błąd zapisu', async () => {
+        const P = f.contentWindow.Storage.prototype, org = P.setItem, I = f.contentWindow.IDBObjectStore.prototype, orgP = I.put, pelna = function () { throw new f.contentWindow.DOMException('pełna', 'QuotaExceededError'); };
+        P.setItem = I.put = pelna;
+        try {
+          q('#recat').click(); await czekaj(300); await az(() => !/Zapisywanie/.test(q('#sync').textContent), 'koniec zapisu');
+          const s = q('#sync'); prawda(/Nie zapisano/.test(s.textContent) && s.classList.contains('bad'), 'komunikat: „' + s.textContent + '”');
+          q('#lockBtn').click(); await az(() => guzik('Wyloguj mimo to'), 'ostrzeżenie przed wylogowaniem'); guzik('Anuluj').click(); await czekaj(300);
+          prawda(!q('#app').classList.contains('hidden'), 'aplikacja się wylogowała');
+        } finally { P.setItem = org; I.put = orgP; }
+        q('#recat').click(); await az(() => /Zapisano na tym/.test(q('#sync').textContent) && !q('#sync').classList.contains('bad'), 'zapis po zwolnieniu miejsca');
+      });
+      await test(nazwa + ': kopię da się wczytać na zapamiętanym urządzeniu', async () => {
+        const s = crypto.getRandomValues(new Uint8Array(16)), kopia = await DF.encrypt(baza(), await DF.deriveKey('haslo-kopii-456', s, 600000), s, 600000);
+        f = await otworz(url); q = s => f.contentDocument.querySelector(s); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie bez hasła');
+        await czekaj(600); plik('#restore', 'to nie jest kopia', 'zla.json'); await az(() => /nie jest plik/.test(q('#toast').textContent), 'komunikat o złym pliku');
+        plik('#restore', kopia, 'kopia.json'); await az(() => q('#rsPw'), 'pytanie o hasło kopii', 6000);
+        q('#rsPw').value = 'zle'; guzik('Wczytaj').click(); await az(() => /Nieprawidłowe/.test(q('#rsErr').textContent), 'komunikat o złym haśle');
+        q('#rsPw').value = 'haslo-kopii-456'; guzik('Wczytaj').click(); await az(() => /Wczytano i scalono/.test(q('#toast').textContent), 'wczytanie kopii');
+        await az(() => /Zapisano na tym/.test(q('#sync').textContent), 'zapis');
+        const d = await DF.decrypt(await kopiaLok(ns), HASLO); rowne(Object.keys(d.db.tx).length, Object.keys(baza().tx).length, 'transakcje po wczytaniu');
+      });
+      await test(nazwa + ': dane ze starej wersji przenoszą się same, bez strat', async () => {
+        const nowa = await kopiaLok(ns), d = (await DF.decrypt(nowa, HASLO)).db; d.categories.push({ name: 'Stara wersja', kind: 'exp', scope: '', upd: Date.now() });
+        const e = JSON.parse(nowa), s = Uint8Array.from(atob(e.salt), c => c.charCodeAt(0)), stara = await DF.encrypt(d, await DF.deriveKey(HASLO, s, e.it), s, e.it);
+        $('#ramka').innerHTML = ''; await czekaj(200); localStorage.setItem(ns + 'df-cache', stara); // tak zostawiała dane poprzednia wersja
+        f = await otworz(url); q = s => f.contentDocument.querySelector(s); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie bez hasła');
+        q('#recat').click(); await az(() => /Zapisano na tym/.test(q('#sync').textContent), 'zapis'); await az(() => !localStorage.getItem(ns + 'df-cache'), 'usunięcie starej kopii');
+        const w = (await DF.decrypt(await kopiaLok(ns), HASLO)).db; prawda(w.categories.some(c => c.name === 'Stara wersja'), 'zgubiono dane ze starej kopii'); rowne(Object.keys(w.tx).length, Object.keys(baza().tx).length, 'transakcje');
+      });
+    } finally { await sprzataj(); }
+  }
+
+  // ---------- wysyłanie na Dysk (udawany Dysk Google w pamięci – nic nie wychodzi z komputera) ----------
+  for (const [nazwa, url, ns, folder] of [['Domowe Finanse', '../index.html', '', 'Finanse'], ['Budżet domowy', '../budzet/index.html', 'bd-', 'Budzet']]) {
+    let f, q; const dysk = { siec: true, kod: 0, zgubOdp: false, pliki: [], prosby: 0, nr: 0 };
+    const J = (x, status = 200) => new Response(typeof x === 'string' ? x : JSON.stringify(x), { status });
+    const udawany = async (u, o = {}) => {
+      if (!dysk.siec) throw new TypeError('Failed to fetch'); if (dysk.kod) return J('{}', dysk.kod);
+      u = new URL(u); const m = o.method || 'GET', id = (u.pathname.match(/files\/([^/]+)$/) || [])[1], p = dysk.pliki.find(x => x.id === id);
+      if (u.pathname.includes('/about')) return J({});
+      if (m === 'POST') {
+        const n = { id: 'p' + (++dysk.nr), version: '1' };
+        if (u.pathname.includes('/upload/')) { const cz = o.body.split('\r\n'); Object.assign(n, JSON.parse(cz[3]), { tresc: cz[7] }); } else Object.assign(n, JSON.parse(o.body));
+        dysk.pliki.push(n); if (dysk.zgubOdp && n.tresc) { dysk.zgubOdp = false; throw new TypeError('Failed to fetch'); } return J({ id: n.id, version: n.version });
+      }
+      if (m === 'PATCH') { p.tresc = o.body; p.version = String(+p.version + 1); return J({ id: p.id, version: p.version }); }
+      if (id) return u.searchParams.get('alt') === 'media' ? J(p.tresc) : J({ version: p.version });
+      const nm = (/name='([^']+)'/.exec(u.searchParams.get('q')) || [])[1]; return J({ files: dysk.pliki.filter(x => x.name === nm).map(({ tresc, ...x }) => x) });
+    };
+    const start = async () => {
+      f = await otworz(url); q = s => f.contentDocument.querySelector(s); const W = f.contentWindow; W.fetch = udawany;
+      const g = { accounts: { oauth2: { initTokenClient: c => ({ requestAccessToken() { dysk.prosby++; setTimeout(() => this.callback({ access_token: 'udawany', expires_in: 3600 }), 0); } }) } } };
+      Object.defineProperty(W, 'google', { get: () => g, set() {}, configurable: true });
+      q('#cfgClient').value = 'test.apps.googleusercontent.com'; q('#cfgSave').click(); await czekaj(100);
+    };
+    const kat = n => { q('#newCat').value = n; q('#addCat').click(); }, stan = () => q('#sync').textContent;
+    const bazy = () => dysk.pliki.filter(p => p.tresc), naDysku = async () => (await DF.decrypt(bazy()[0].tresc, HASLO)).db.categories.map(c => c.name);
+    const wroc = () => { dysk.siec = true; f.contentWindow.dispatchEvent(new f.contentWindow.Event('online')); };
+    const zdalnie = async n => { const p = bazy()[0], e = JSON.parse(p.tresc), s = Uint8Array.from(atob(e.salt), c => c.charCodeAt(0)), d = (await DF.decrypt(p.tresc, HASLO)).db; d.categories.push({ name: n, kind: 'exp', scope: '', upd: Date.now() });
+      p.tresc = await DF.encrypt(d, await DF.deriveKey(HASLO, s, e.it), s, e.it); p.version = String(+p.version + 1); };
+    try {
+      await test(nazwa + ': zgubiona odpowiedź przy pierwszym zapisie nie tworzy drugiego pliku', async () => {
+        await start(); dysk.zgubOdp = true; q('#pw').value = HASLO; q('#trustChk').checked = true; q('#btnDrive').click(); await az(() => !q('#pw2Wrap').classList.contains('hidden'), 'powtórzenie hasła'); await az(() => !q('#btnDrive').disabled, 'przycisk');
+        q('#pw2').value = HASLO; q('#btnDrive').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => /Zapisano na Dysku/.test(stan()), 'zapis na Dysku'); rowne(bazy().length, 1, 'pliki z bazą');
+        await czekaj(500); const p = [...f.contentDocument.querySelectorAll('#dlgBtns button')].find(b => b.textContent === 'Pomiń'); if (p) { p.click(); await czekaj(1500); await az(() => /Zapisano na Dysku/.test(stan()), 'zapis'); }
+      });
+      await test(nazwa + ': bez internetu licznik rośnie, po powrocie zmiany wysyłają się same i scalają', async () => {
+        dysk.siec = false; kat('Offline A'); await az(() => /^1 zmiana czeka na wysłanie/.test(stan()), 'licznik 1 – jest „' + stan() + '”'); kat('Offline B'); await az(() => /^2 zmiany czekają/.test(stan()), 'licznik 2');
+        rowne((await idb(ns + 'df-data', 'cache')).pend, 2, 'licznik zapisany na urządzeniu'); await zdalnie('Z telefonu'); const pr = dysk.prosby;
+        wroc(); await az(() => /Zapisano na Dysku/.test(stan()), 'samoczynne wysłanie'); const k = await naDysku();
+        for (const n of ['Offline A', 'Offline B', 'Z telefonu']) prawda(k.includes(n), 'na Dysku brakuje: ' + n); rowne(dysk.prosby, pr, 'prośby o logowanie'); rowne((await idb(ns + 'df-data', 'cache')).pend, 0, 'licznik po wysłaniu');
+      });
+      await test(nazwa + ': chwilowa awaria Google – ponowienie bez udziału użytkownika', async () => {
+        dysk.kod = 503; kat('Awaria'); await az(() => /1 zmiana czeka.*503/.test(stan()), 'licznik'); dysk.kod = 0; await az(() => /Zapisano na Dysku/.test(stan()), 'ponowienie'); prawda((await naDysku()).includes('Awaria'), 'brak zmiany na Dysku');
+      });
+      await test(nazwa + ': wygasły dostęp – wystarczy jedno kliknięcie', async () => {
+        dysk.kod = 401; kat('Wygasło'); await az(() => /Kliknij, aby wysłać 1 zmianę/.test(stan()), 'prośba o kliknięcie'); dysk.kod = 0; await czekaj(300); prawda(!(await naDysku()).includes('Wygasło'), 'wysłano bez dostępu');
+        q('main').click(); await az(() => /Zapisano na Dysku/.test(stan()), 'wysłanie po kliknięciu'); prawda((await naDysku()).includes('Wygasło'), 'brak zmiany na Dysku');
+      });
+      await test(nazwa + ': niewysłane zmiany przetrwają zamknięcie, start bez internetu nie tworzy drugiego pliku', async () => {
+        dysk.siec = false; kat('Przed zamknięciem'); await az(() => /^1 zmiana czeka/.test(stan()), 'licznik'); localStorage.removeItem(ns + 'df-gtok');
+        await start(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie bez hasła'); await az(() => /Kliknij, aby wysłać 1 zmianę/.test(stan()), 'licznik po otwarciu – jest „' + stan() + '”');
+        q('main').click(); await az(() => /1 zmiana czeka.*brak połączenia/.test(stan()), 'brak sieci'); kat('Po otwarciu'); await az(() => /^2 zmiany/.test(stan()), 'licznik 2');
+        wroc(); await az(() => /Zapisano na Dysku/.test(stan()), 'wysłanie'); const k = await naDysku(); prawda(k.includes('Przed zamknięciem') && k.includes('Po otwarciu'), 'brak zmian na Dysku'); rowne(bazy().length, 1, 'pliki z bazą');
+      });
+    } finally { dysk.siec = true; await sprzataj(); }
+  }
+
+  // ---------- praca bez internetu ----------
+  for (const [nazwa, sw, zakres, prefiks, udost] of [['Domowe Finanse', '../sw.js', '../', 'df-v', 'df-share'], ['Budżet domowy', '../budzet/sw.js', '../budzet/', 'bd-v', 'bd-df-share']])
+    await test(nazwa + ': stare wersje znikają z pamięci, udostępnione pliki zostają', async () => {
+      const obcy = prefiks === 'df-v' ? 'bd-v0' : 'df-v0';
+      for (const n of [prefiks + '0', udost, obcy]) await (await caches.open(n)).put('/zz-test', new Response('x'));
+      try {
+        // uruchamiam kod sw.js bezpośrednio, z prawdziwą pamięcią podręczną, a potem odcinam sieć
+        const adres = new URL(sw, location.href).href, h = {}; let siec = true;
+        const self = { addEventListener: (n, fn) => { h[n] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} } };
+        const pam = { keys: () => caches.keys(), delete: n => caches.delete(n), match: (...x) => caches.match(...x),
+          open: async n => { const c = await caches.open(n); return { addAll: l => c.addAll(l.map(p => new URL(p, adres).href)), put: (...x) => c.put(...x), match: (...x) => c.match(...x) }; } };
+        const pobierz = r => siec ? fetch(r) : Promise.reject(new TypeError('brak sieci'));
+        new Function('self', 'caches', 'fetch', await (await fetch(sw)).text())(self, pam, pobierz);
+        const zdarz = async n => { let p; h[n]({ waitUntil: x => { p = x; } }); await p; };
+        const core = new URL('/core.js', location.href).href;
+        await (await caches.open(prefiks + '0')).put(core, new Response('STARA'));
+        await zdarz('install'); await zdarz('activate');
+        const k = await caches.keys(); prawda(!k.includes(prefiks + '0'), 'stara wersja nadal jest w pamięci'); prawda(k.includes(udost) && k.includes(obcy), 'usunięto za dużo');
+        await (await caches.open(obcy)).put(core, new Response('OBCA'));
+        siec = false;
+        for (const p of ['/core.js', '/home.js', '/home-ui.js']) {
+          let odp; h.fetch({ request: new Request(new URL(p, location.href)), respondWith: x => { odp = x; } });
+          const r = await odp; prawda(r && r.ok, 'brak pliku offline: ' + p); rowne(await r.text() === await (await fetch(p)).text(), true, 'aktualna wersja ' + p);
+        }
+      } finally { for (const n of await caches.keys()) await caches.delete(n); }
+    });
+
+  const zle = wyniki.filter(w => !w.ok).length;
+  $('#stan').textContent = zle ? `Nie przeszło: ${zle} z ${wyniki.length}` : `Wszystkie testy przeszły (${wyniki.length})`;
+  window.WYNIKI = wyniki;
+})();
+</script>
+</body>
+</html>

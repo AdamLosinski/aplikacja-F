@@ -760,7 +760,28 @@ const prevM = (m, k = 1) => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 1
 const LITE = true;
 const NS = LITE ? 'bd-' : '';
 if (LITE) document.body.classList.add('lite');
-const store = { get(k) { try { return localStorage.getItem(NS + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(NS + k, v); } catch (e) {} } };
+const store = { get(k) { try { return localStorage.getItem(NS + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(NS + k, v); return true; } catch (e) { return false; } }, del(k) { try { localStorage.removeItem(NS + k); } catch (e) {} } };
+// Zaszyfrowana kopia bazy na tym urządzeniu: IndexedDB (duży limit miejsca). Starsze wersje trzymały ją w localStorage (ok. 5 MB) –
+// przenoszę ją przy pierwszym zapisie. localStorage zostaje jako zapas, gdy przeglądarka nie udostępnia IndexedDB.
+const Local = {
+  async run(mode, fn) {
+    const d = await new Promise((res, rej) => { const r = indexedDB.open(NS + 'df-data', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked')); });
+    try { return await new Promise((res, rej) => { const t = d.transaction('kv', mode, { durability: 'strict' }), q = fn(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error); }); } finally { d.close(); }
+  },
+  read() { return this.run('readonly', s => s.get('cache')); },
+  // blob – najnowsza kopia, more – druga, jeśli są dwie (kopia w localStorage jest wtedy nowsza: każdy udany zapis do IndexedDB ją usuwa)
+  async get() {
+    const old = store.get('df-cache'); let r = null; try { r = await this.read(); } catch (e) {}
+    const all = [old, r && r.blob].filter(Boolean); return { blob: all[0] || null, more: all[1] || null, pend: (r && r.pend) || 0 };
+  },
+  async put(blob, pend) {
+    try {
+      await this.run('readwrite', s => s.put({ blob, pend, at: Date.now() }, 'cache'));
+      if (store.get('df-cache')) { const b = await this.read(); if (b && b.blob === blob) store.del('df-cache'); }
+      return true;
+    } catch (e) { return store.set('df-cache', blob); }
+  }
+};
 let conf = { clientId: '', folder: LITE ? 'Budzet' : 'Finanse', after: 'trash', scope: 'file' };
 const DATA_FILE = LITE ? 'budzet.json' : 'dane.json';
 // Budżet domowy: identyfikator klienta Google wpisany na stałe (nie jest tajny) – użytkownik nic nie konfiguruje
@@ -816,7 +837,7 @@ function syncState(txt, bad) { const s = $('#sync'); s.textContent = txt; s.clas
 // ================= DYSK GOOGLE =================
 const Drive = (() => {
   const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
-  let token = null, client = null, ids = {}, fileId = null, version = null;
+  let token = null, client = null, ids = {}, fileId = null, version = null, ready = false; // ready: wiadomo, który plik na Dysku jest bazą
   function loadGis() {
     return new Promise((res, rej) => {
       if (window.google && google.accounts && google.accounts.oauth2) return res();
@@ -851,14 +872,17 @@ const Drive = (() => {
   }
   function getToken(prompt) { // wywołać bezpośrednio z kliknięcia
     return new Promise((res, rej) => {
-      if (!client) return rej(new Error('Najpierw wpisz Client ID w „Połączenie z Google”.'));
+      if (!client) { if (conf.clientId) init().catch(() => {}); return rej(conf.clientId ? noNet() : new Error('Najpierw wpisz Client ID w „Połączenie z Google”.')); }
       client.callback = r => { if (r.error) rej(new Error('Google: ' + (r.error_description || r.error))); else { token = r.access_token; keep(r.expires_in); res(); } };
       client.error_callback = e => rej(new Error(e.type === 'popup_closed' ? 'Zamknięto okno logowania Google.' : 'Logowanie Google nie powiodło się (' + e.type + ').'));
       const h = hintGet(); client.requestAccessToken(h ? { prompt: prompt ?? '', hint: h } : { prompt: prompt ?? '' });
     });
   }
+  // retry: błąd przejściowy (brak sieci, chwilowa awaria Google) – aplikacja sama ponowi próbę
+  const noNet = () => Object.assign(new Error('brak połączenia z internetem'), { retry: true });
   async function g(url, opt = {}, as = 'json') {
-    const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } });
+    let r; try { r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } }); } catch (e) { throw noNet(); }
+    if (r.status === 429 || r.status >= 500) throw Object.assign(new Error('Dysk Google chwilowo nie odpowiada (błąd ' + r.status + ')'), { retry: true });
     if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); if (window.armAutoSync) armAutoSync(); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
     if (!r.ok) throw new Error('Dysk Google: błąd ' + r.status + ' ' + (await r.text()).slice(0, 160));
     return as === 'json' ? r.json() : as === 'buf' ? r.arrayBuffer() : r.text();
@@ -872,7 +896,8 @@ const Drive = (() => {
     if (f[0]) return f[0].id;
     return (await g(API + '/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }) })).id;
   }
-  async function open() {
+  async function open() { ready = false; const t = await open0(); ready = true; return t; }
+  async function open0() {
     if (conf.scope !== 'wide') {
       // przy dostępie „tylko pliki aplikacji” widać wyłącznie pliki utworzone przez aplikację – szukamy jej pliku z danymi
       const fs = (await find(`name='${DATA_FILE}' and trashed=false`, 'files(id,name,version,parents,modifiedTime)')).sort((a, b) => (b.modifiedTime || '').localeCompare(a.modifiedTime || ''));
@@ -892,8 +917,9 @@ const Drive = (() => {
     if (!fileId) {
       const b = 'df' + Math.random().toString(36).slice(2);
       const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DATA_FILE, parents: [ids.root], mimeType: 'application/json' })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${b}--`;
+      ready = false; // gdy odpowiedź zginie po drodze, plik mógł już powstać – następna próba najpierw go poszuka, zamiast tworzyć drugi
       const r = await g(UP + '/files?uploadType=multipart&fields=id,version', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
-      fileId = r.id; version = r.version; return;
+      fileId = r.id; version = r.version; ready = true; return;
     }
     const meta = await g(API + '/files/' + fileId + '?fields=version');
     if (version && meta.version !== version) { // ktoś zapisał z innego urządzenia
@@ -921,35 +947,73 @@ const Drive = (() => {
     return find(`'${ids.house}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`, 'files(id,name,mimeType,size,webViewLink)');
   }
   async function houseDone(f) { return g(API + '/files/' + f.id + '?fields=id&addParents=' + ids.houseDone + '&removeParents=' + ids.house, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
-  return { init, getToken, restore, forget, keepOn, learnHint, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token };
+  return { init, getToken, restore, forget, keepOn, learnHint, open, save, inbox, readFile, done, house, houseDone, connected: () => !!token, ready: () => ready, hasClient: () => !!client };
 })();
 
 // ================= ZAPIS =================
 let saveTimer = null, saving = false, again = false;
+let unsaved = false; // ostatnich zmian nie ma ani na tym urządzeniu, ani na Dysku
+function setUnsaved(on) {
+  if (on && !unsaved) toast('Nie udało się zapisać zmian. Nie zamykaj aplikacji – pobierz kopię: Ustawienia → Konto i bezpieczeństwo.', 12000);
+  unsaved = on;
+}
+addEventListener('beforeunload', e => { if (unsaved) e.preventDefault(); });
 // spójność między urządzeniami: stan z ostatniego zapisu/pobrania; przed zapisem i scaleniem oznaczam czasem zmiany z tego urządzenia
 let syncBase = null;
-const markLocal = () => { const R = syncRoot(); if (R && syncBase) DF.stamp(R, syncBase); };
+const markLocal = () => { const R = syncRoot(); if (R && syncBase) { addPend(); DF.stamp(R, syncBase); } };
+// zmiany, których Dysk jeszcze nie potwierdził: pendN – z poprzednich uruchomień (sama liczba), pend – z tego
+let pend = new Set(), pendN = 0, notSent = false, retryT = null, retryN = 0;
+const addPend = () => { for (const k of DF.changedKeys(ROOT || db, syncBase)) pend.add(k); };
+const pendCount = () => pendN + pend.size;
+const plZm = (n, one, few, many) => n + ' ' + (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many);
+const waitTxt = () => { const n = pendCount(); return n ? plZm(n, 'zmiana czeka', 'zmiany czekają', 'zmian czeka') + ' na wysłanie na Dysk' : ''; };
+function syncWait(e) { // stan, gdy zapis na Dysku się nie udał albo nie ma dostępu do Google
+  if (!Drive.connected()) { const n = pendCount(); syncState(n ? 'Kliknij, aby wysłać ' + plZm(n, 'zmianę', 'zmiany', 'zmian') + ' na Dysk' : 'Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); armAutoSync(); return; }
+  syncState((waitTxt() || 'Nie połączono z Dyskiem') + (e ? ' – ' + e.message : ''), true);
+  if (e && e.retry) { clearTimeout(retryT); retryT = setTimeout(sendNow, [5, 15, 60, 300][Math.min(retryN++, 3)] * 1000); }
+}
+// wysyła zaległe zmiany bez udziału użytkownika – o ile dostęp do Google jest jeszcze ważny
+async function sendNow() {
+  clearTimeout(retryT); if (!key || !db || mode !== 'drive') return;
+  if (!Drive.connected()) return syncWait();
+  if (!Drive.ready()) return connectDrive(true);
+  if (notSent) return flush();
+}
+addEventListener('online', () => {
+  retryN = 0; if (conf.clientId && !Drive.hasClient()) Drive.init().catch(() => {});
+  clearTimeout(retryT); retryT = setTimeout(sendNow, 1500);
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && notSent) { retryN = 0; sendNow(); } });
 const rebase = () => { const R = syncRoot(); syncBase = R ? DF.snapshot(R) : null; };
 function persist() { clearTimeout(saveTimer); syncState('Zapisywanie…'); saveTimer = setTimeout(flush, 1000); }
 async function flush() {
   saveTimer = null;
   if (saving) { again = true; return; }
-  saving = true;
+  saving = true; let onDev = false, onDrive = false, sent = null, sentN = 0;
   try {
     markLocal(); rebase();
-    const blob = await DF.encrypt(syncRoot(), key, salt, keyIt);
-    store.set('df-cache', blob);
-    if (mode === 'drive' && !Drive.connected()) { syncState('Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); }
+    let blob = await DF.encrypt(syncRoot(), key, salt, keyIt);
+    onDev = await Local.put(blob, pendCount());
+    if (mode === 'drive') notSent = true;
+    if (mode === 'drive' && !Drive.connected()) { syncWait(); if (!onDev) syncState('Nie zapisano – brak miejsca w przeglądarce. Połącz z Dyskiem', true); }
+    else if (mode === 'drive' && !Drive.ready()) syncWait(Object.assign(new Error('łączę ponownie'), { retry: true }));
     else if (mode === 'drive') {
+      sent = pend; sentN = pendN; pend = new Set(); pendN = 0; // zmiany zrobione w trakcie wysyłania liczą się już do następnego zapisu
       await Drive.save(blob, async remote => {
         const r = await DF.decrypt(remote, pw, keyCache);
-        markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase(); render();
-        return DF.encrypt(ROOT, key, salt, keyIt);
+        markLocal(); for (const k of pend) sent.add(k); pend = new Set(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase(); render();
+        return blob = await DF.encrypt(ROOT, key, salt, keyIt);
       });
-      syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
-    } else syncState('Zapisano na tym urządzeniu');
-  } catch (e) { syncState('Nie zapisano – ' + e.message, true); }
-  saving = false;
+      onDrive = true; sent = null; notSent = false; retryN = 0; clearTimeout(retryT); $('#reauth').classList.add('hidden');
+      onDev = await Local.put(blob, pendCount());
+      syncState('Zapisano na Dysku ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) + (onDev ? '' : ' · bez kopii na tym urządzeniu (brak miejsca)'));
+    } else if (onDev) syncState('Zapisano na tym urządzeniu');
+    else syncState('Nie zapisano – brak miejsca w przeglądarce', true);
+  } catch (e) {
+    if (sent) { for (const k of sent) pend.add(k); pendN += sentN; }
+    if (mode === 'drive' && onDev) syncWait(e); else { if (mode === 'drive') syncWait(e); syncState('Nie zapisano – ' + e.message, true); }
+  }
+  saving = false; setUnsaved(!onDev && !onDrive);
   if (again) { again = false; flush(); }
 }
 
@@ -973,8 +1037,8 @@ async function startWith(text, newDb) {
     const s = crypto.getRandomValues(new Uint8Array(16)); setKey(await DF.deriveKey(pw, s, DF.KDF_IT), s, DF.KDF_IT); adopt(DF.emptyDb());
   }
   // ewentualne zmiany zrobione offline na tym urządzeniu
-  const cached = store.get('df-cache');
-  if (cached && text) { try { const c = await DF.decrypt(cached, pw, keyCache); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), c.db))); } catch (e) {} }
+  const L = await Local.get(); pend = new Set(); pendN = L.pend;
+  if (text) for (const c0 of [L.blob, L.more]) if (c0 && c0 !== text) { try { const c = await DF.decrypt(c0, pw, keyCache); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), c.db))); } catch (e) {} }
   DF.migrate(db); rebase();
 }
 
@@ -992,12 +1056,12 @@ async function unlock(m) {
       const remote = await Drive.open();
       if (remote) await startWith(remote);
       else {
-        const cached = store.get('df-cache');
+        const cached = (await Local.get()).blob;
         if (cached) await startWith(cached);
         else { if (!needConfirm()) return; await startWith(null, true); }
       }
     } else {
-      const cached = store.get('df-cache');
+      const cached = (await Local.get()).blob;
       if (cached) await startWith(cached);
       else { if (!needConfirm()) return; await startWith(null, true); }
     }
@@ -1015,6 +1079,7 @@ const IDLE_MS = 10 * 60e3; let lastAct = Date.now(), idleT = null;
 async function idleLock() {
   if (!db || Date.now() - lastAct < IDLE_MS) return;
   clearInterval(idleT); try { clearTimeout(saveTimer); await flush(); } catch (e) {}
+  if (unsaved) { idleT = setInterval(idleLock, 30e3); return; } // blokada skasowałaby niezapisane zmiany – próbuję zapisać ponownie
   db = null; ROOT = null; who = 'me'; key = null; keyCache = null; pw = ''; $('#app').classList.add('hidden');
   location.reload();
 }
@@ -1059,20 +1124,23 @@ function wizardImport() {
 }
 // Zaufane urządzenie: otwórz od razu z zaszyfrowanej kopii na tym urządzeniu
 async function autoUnlock() {
-  const rec = await Trust.get(), cached = store.get('df-cache');
+  const rec = await Trust.get(), L = await Local.get(), cached = L.blob;
   if (!rec) return;
   if (rec.exp < Date.now() || !cached) { await Trust.clear(); return; }
   try {
     const r = await DF.decrypt(cached, '', { key: rec.key, salt: rec.salt });
-    DF.migrate(r.db); adopt(r.db); rebase(); setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
+    if (L.more) { try { r.db = DF.merge(r.db, (await DF.decrypt(L.more, '', { key: rec.key, salt: rec.salt })).db); } catch (e) {} }
+    DF.migrate(r.db); adopt(r.db); rebase(); pend = new Set(); pendN = L.pend; notSent = pendN > 0; setKey(rec.key, rec.saltBytes, rec.it); mode = rec.mode || 'drive';
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
     Drive.keepOn(true);
-    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncState('Połączę z Dyskiem przy pierwszym kliknięciu', true); $('#reauth').classList.remove('hidden'); armAutoSync(); } }
+    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncWait(); if (!pendCount()) syncState('Połączę z Dyskiem przy pierwszym kliknięciu', true); } }
   } catch (e) { await Trust.clear(); $('#lockErr').textContent = 'Zapamiętanie wygasło – wpisz hasło.'; }
 }
 // Jedno kliknięcie: logowanie Google (zwykle tylko mignie okienko), pobranie zmian, import wyciągów
+let connecting = false;
 async function connectDrive(silent) {
+  if (connecting) return; connecting = true;
   const tp = silent === true ? Promise.resolve() : Drive.getToken('');
   try {
     await tp; syncState('Łączę z Dyskiem…');
@@ -1084,7 +1152,8 @@ async function connectDrive(silent) {
       markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase();
     }
     $('#reauth').classList.add('hidden'); Drive.learnHint(); render(); await flush(); await scanDrive(true); if (window.scanHouse) scanHouse(true);
-  } catch (e) { syncState(e.message, true); $('#reauth').classList.remove('hidden'); }
+  } catch (e) { if (Drive.connected()) syncWait(e); else { syncWait(); if (!pendCount()) syncState(e.message, true); } $('#reauth').classList.remove('hidden'); }
+  finally { connecting = false; }
 }
 function needConfirm() {
   const w = $('#pw2Wrap');
@@ -1098,10 +1167,16 @@ let autoArmed = false;
 function armAutoSync() { autoArmed = true; }
 window.armAutoSync = armAutoSync;
 addEventListener('click', e => {
-  if (!autoArmed || !key || mode !== 'drive' || Drive.connected() || e.target.closest('#reauth,#lock,dialog')) return;
+  if (!autoArmed || !navigator.onLine || !key || mode !== 'drive' || Drive.connected() || e.target.closest('#reauth,#lock,dialog')) return;
   autoArmed = false; connectDrive();
 }, true);
-$('#lockBtn').onclick = async () => { try { clearTimeout(saveTimer); if (key) await flush(); } catch (e) {} Drive.forget(); await Trust.clear(); location.reload(); };
+$('#lockBtn').onclick = async () => {
+  try { clearTimeout(saveTimer); if (key) await flush(); } catch (e) {}
+  const out = async () => { unsaved = false; Drive.forget(); await Trust.clear(); location.reload(); };
+  if (!unsaved) return out();
+  dialog('Zmiany nie są zapisane', '<p>Po wylogowaniu stracisz ostatnie zmiany. Najpierw pobierz kopię – wczytasz ją później w Ustawieniach.</p>',
+    [{ label: 'Pobierz kopię', primary: true, onClick: () => $('#backup').click() }, { label: 'Wyloguj mimo to', onClick: out }, { label: 'Anuluj' }]);
+};
 
 // ================= IMPORT =================
 // czyj to wyciąg? znane konto → jego właściciel; imię z wyciągu → osoba; inaczej pytam
@@ -2170,7 +2245,8 @@ function renderFix() {
   const taxLeft = sc === 'prywatne' || LITE ? [] : DF.upcoming(db, asOf, 31).filter(u => ['tax', 'est', 'infakt'].includes(u.src) && u.date.slice(0, 7) === m0 && u.date >= asOf && !['paid', 'paidInfakt', 'zero'].includes(u.state))
     .map(u => ({ u, ty: u.type || (/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : 'vat') })).filter(x => !paidTax.has(x.ty) && (x.u.amount || ta[x.ty]))
     .map(({ u, ty }) => ({ key: 'est:' + u.name, name: u.name, amount: u.amount || ta[ty], day: +u.date.slice(8, 10), every: 1, scope: 'firma', est: true, cat: u.amount ? (u.src === 'infakt' ? 'kwota z inFaktu' : 'szacunek z faktur') : 'szacunek – średnia z ' + ta.months + ' mies.' }));
-  const leftRows = on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && String(f.day).padStart(2, '0') >= asOf.slice(8, 10)).concat(taxLeft).sort((a, b) => a.day - b.day);
+  const late = new Set(DF.lateFixed(db, asOf).filter(x => x.date.slice(0, 7) === m0).map(x => x.f.key));
+  const leftRows = on.filter(f => f.kind === 'exp' && DF.dueIn(f, m0) && !f.paidThis && (late.has(f.key) || String(f.day).padStart(2, '0') >= asOf.slice(8, 10))).concat(taxLeft).sort((a, b) => a.day - b.day);
   const leftNow = leftRows.reduce((a, f) => a + f.amount, 0);
   const ms = Object.values(db.meters || {}).filter(x => !x.deleted), mCost = ms.reduce((a, x) => a + (DF.meterStats(x, asOf).monthCost || 0), 0);
   $('#fixScopeNote').textContent = { all: 'Firma i prywatne razem. Przychody firmy liczone w całości, a wypłaty z firmy pominięte – to przelew między Twoimi kontami.', prywatne: 'Tylko konta prywatne. Z firmy liczy się to, co realnie wpływa na konto prywatne (wypłaty z firmy).', firma: 'Tylko firma: stałe koszty, ZUS, PIT i VAT oraz przychody firmy.' }[sc];
@@ -2181,7 +2257,7 @@ function renderFix() {
     const rows = i === 2 ? leftRows : (i === 1 ? incRows : expRows).slice().sort((a, b) => b.amount / (b.every || 1) - a.amount / (a.every || 1));
     const val = f => i === 2 ? f.amount : f.amount / Math.max(1, f.every || 1), tot = rows.reduce((a, f) => a + val(f), 0);
     dialog(['Stałe koszty – w przeliczeniu na miesiąc', 'Stałe wpływy – w przeliczeniu na miesiąc', 'Do zapłaty do końca miesiąca'][i] + ` · ${{ all: 'wszystko', prywatne: 'prywatne', firma: 'firma' }[sc]}`,
-      (i === 2 ? `<p class="small mute">Stałe płatności${taxLeft.length ? ' i terminy podatków' : ''} od dziś do końca miesiąca, których przelewu jeszcze nie widać na wyciągach. Po imporcie wyciągu z taką płatnością znika z listy.</p>` : `<p class="small mute">Płatności wykryte jako cykliczne (lub dodane ręcznie). Roczne i kwartalne są podzielone na miesiące.${taxRows.length || drawRows.length ? ' Pozycje „średnio” to średnia z ostatnich miesięcy – ich kwoty się zmieniają.' : ''}</p>`) +
+      (i === 2 ? `<p class="small mute">Stałe płatności${taxLeft.length ? ' i terminy podatków' : ''} z tego miesiąca, których przelewu jeszcze nie widać na wyciągach (także po terminie). Po imporcie wyciągu z taką płatnością znika z listy.</p>` : `<p class="small mute">Płatności wykryte jako cykliczne (lub dodane ręcznie). Roczne i kwartalne są podzielone na miesiące.${taxRows.length || drawRows.length ? ' Pozycje „średnio” to średnia z ostatnich miesięcy – ich kwoty się zmieniają.' : ''}</p>`) +
       (rows.length ? `<table><thead><tr><th>Dzień</th><th>Pozycja</th><th style="text-align:right">Kwota</th></tr></thead><tbody>${rows.map(f => `<tr${f.est ? '' : ` data-k="${esc(f.key)}" style="cursor:pointer"`}><td>${f.day}${f.day === '–' ? '' : '.'}</td><td>${esc(f.name)}<div class="small mute">${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.est ? '' : ' · ' + esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}${i !== 2 && (f.every || 1) > 1 ? ' · ' + zl2.format(f.amount) + ' za raz' : ''}</div></td><td style="text-align:right;white-space:nowrap">${zl2.format(val(f))}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td><b>Razem</b></td><td style="text-align:right"><b>${zl2.format(tot)}</b></td></tr></tfoot></table>
       <p class="small mute">Kliknij pozycję, aby poprawić kwotę, dzień lub ją wyłączyć.</p>` : '<p class="mute">Brak pozycji.</p>'),
       [{ label: 'Zamknij', primary: true }], () => $$('#dlgB tr[data-k]').forEach(tr => tr.onclick = () => { const f = fx.find(x => x.key === tr.dataset.k); closeDlg(); if (f) fixDialog(f); }));
@@ -2191,7 +2267,7 @@ function renderFix() {
   const up = DF.upcoming(db, asOf, +$('#upDays').value).filter(inS);
   $('#upList').innerHTML = up.length ? up.map(u => { const d = new Date(u.date + 'T12:00');
     return `<div><span class="dd">${esc(u.date.slice(8, 10) + '.' + u.date.slice(5, 7))}<small>${DOW[d.getDay()]}${u.date === asOf ? ' · dziś' : ''}</small></span>
-      <span class="nm">${esc(u.name)}<small>${u.src === 'tax' ? '<span class="tag tax">termin firmowy</span>' : u.src === 'est' ? `<span class="tag firm" title="VAT należny ${zl2.format(u.est.out)} − naliczony ${zl2.format(u.est.inn)}">szacunek z faktur – deklaracji jeszcze nie ma</span>` : u.src === 'infakt' ? (u.overdue ? '<span class="tag tax">po terminie – brak przelewu</span>' : u.state === 'diff' ? '<span class="tag tax">przelew w innej kwocie</span>' : u.state === 'paid' ? '<span class="tag ok">zapłacone ✓</span>' : '<span class="tag firm">kwota z inFaktu</span>') : esc(u.cat || '') + (u.scope === 'firma' ? ' · firma' : '')}</small></span>
+      <span class="nm">${esc(u.name)}<small>${u.src === 'tax' ? '<span class="tag tax">termin firmowy</span>' : u.src === 'est' ? `<span class="tag firm" title="VAT należny ${zl2.format(u.est.out)} − naliczony ${zl2.format(u.est.inn)}">szacunek z faktur – deklaracji jeszcze nie ma</span>` : u.src === 'infakt' ? (u.overdue ? '<span class="tag tax">po terminie – brak przelewu</span>' : u.state === 'diff' ? '<span class="tag tax">przelew w innej kwocie</span>' : u.state === 'paid' ? '<span class="tag ok">zapłacone ✓</span>' : '<span class="tag firm">kwota z inFaktu</span>') : (u.overdue ? '<span class="tag tax">po terminie – brak na wyciągu</span> ' : '') + esc(u.cat || '') + (u.scope === 'firma' ? ' · firma' : '')}</small></span>
       <span class="am">${u.amount ? (u.kind === 'inc' ? '+' : '') + zl2.format(u.amount) : u.src === 'tax' && ta[/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : 'vat'] > 0.5 ? `<span class="mute" title="średnia z ostatnich miesięcy">~${zl0.format(ta[/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : 'vat'])}</span>` : ''}</span></div>`; }).join('') : '<p class="mute">Brak płatności w tym okresie.</p>';
   const mByFix = {}; for (const x of Object.values(db.meters || {})) if (!x.deleted && x.fixKey) mByFix[x.fixKey] = x;
   const mInfo = f => { const x = mByFix[f.key]; if (!x) return ''; const st = DF.meterStats(x, asOf); return ` · licznik ${esc(x.name)}${st.perDay != null ? ': ~' + (st.perDay * 30.4).toLocaleString('pl-PL', { maximumFractionDigits: 1 }) + ' ' + esc(x.unit || '') + '/mies.' : ''}`; };
@@ -2674,6 +2750,7 @@ function homeTodo() {
   if (rl) out.push({ p: 3, dot: 'in', t: `${rl} ${rl === 1 ? 'rachunek wygląda' : 'rachunki wyglądają'} na Twoje konto`, s: 'Przypisz, żeby przelewy nie liczyły się jako wydatki', b: 'Sprawdź', go: () => show('set:konta') });
   const up = DF.upcoming(db, asOf, 10);
   for (const u of up.filter(u => u.src === 'infakt' && u.overdue)) out.push({ p: 1, dot: 'hi', t: `${u.name} – po terminie`, s: `termin ${fmtD(u.date)}, w wyciągach brak przelewu`, b: 'Firma', go: () => show('firmg') });
+  for (const u of up.filter(u => u.src === 'fixed' && u.overdue && dayDiffUi(asOf, u.date) >= 3)) out.push({ p: 2, dot: 'hi', t: `${u.name} – brak płatności na wyciągu`, s: `zwykle ok. ${fmtD(u.date)} · ${zl2.format(u.amount)}. Jeśli zapłacone, wczytaj nowy wyciąg`, b: 'Płatności', go: () => show('fix') });
   for (const u of up.filter(u => u.scope === 'firma' && !u.overdue && u.state !== 'paid' && u.state !== 'paidInfakt' && u.date <= DF.addM(asOf.slice(0, 7), 0) + '-31' && dayDiffUi(u.date, asOf) <= 7)) out.push({ p: 2, dot: 'hi', t: `${u.name}${u.amount ? ': ' + zl2.format(u.amount) : ''}`, s: `do zapłaty do ${fmtD(u.date)}${u.src === 'est' ? ' · szacunek z faktur' : ''}`, b: 'Firma', go: () => show('firmg') });
   if (db.infakt && db.infakt.inv) {
     const mi = DF.matchInvoices(db), over = mi.list.filter(i => !i.paidBank && !i.paidInfakt && i.due && i.due < asOf);
@@ -3366,8 +3443,14 @@ $('#backup').onclick = async () => {
 };
 $('#restore').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { const r = await DF.decrypt(await f.text(), pw); markLocal(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); rebase(); persist(); render(); toast('Wczytano i scalono kopię'); }
-  catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); }
+  const text = await f.text(); e.target.value = '';
+  try { const x = JSON.parse(text); if (!x.salt || !x.iv || !x.data) throw 0; } catch (err) { toast('To nie jest plik kopii tej aplikacji'); return; }
+  const use = r => { try { markLocal(); rebase(); adopt(DF.keepIds(ROOT, DF.merge(syncRoot(), r.db))); addPend(); rebase(); persist(); render(); toast('Wczytano i scalono kopię'); } catch (err) { toast('Nie udało się wczytać kopii: ' + err.message); } };
+  // na zaufanym urządzeniu aplikacja nie zna hasła (tylko klucz), a kopia może mieć inne, starsze hasło – wtedy pytam
+  let r = null; try { r = await DF.decrypt(text, pw, keyCache); } catch (err) {}
+  if (r) return use(r);
+  dialog('Hasło do kopii', `<p class="small">Podaj hasło, które obowiązywało, gdy pobierano tę kopię.</p><label for="rsPw">Hasło</label><input id="rsPw" type="password" autocomplete="off"><div class="err" id="rsErr" role="alert"></div>`,
+    [{ label: 'Wczytaj', primary: true, onClick: async () => { let x; try { x = await DF.decrypt(text, $('#rsPw').value); } catch (err) { $('#rsErr').textContent = err.message; return false; } use(x); } }, { label: 'Anuluj' }]);
 };
 $('#chPw').onclick = async () => {
   const n = $('#newPw').value; if (n.length < 12) { toast('Hasło powinno mieć co najmniej 12 znaków'); return; }
