@@ -8,7 +8,7 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 2. **Google Cloud** – zgoda na to, żeby aplikacja mogła czytać i zapisywać pliki na Twoim Dysku.
 3. **Pierwsze uruchomienie** na komputerze i na telefonie.
 
-> Chcesz najpierw tylko zobaczyć, jak działa? Otwórz `index.html` w Chrome/Edge, wpisz dowolne hasło i kliknij **Tryb lokalny**. Wczytaj CSV w zakładce Import. Dane zostaną wtedy tylko w tej przeglądarce.
+> Chcesz najpierw tylko zobaczyć, jak działa? Otwórz `index.html` w Chrome/Edge, wpisz dowolne hasło i kliknij **Tryb lokalny**. Wczytaj CSV: Wydatki → Dodaj → Wyciąg z banku. Dane zostaną wtedy tylko w tej przeglądarce.
 
 ---
 
@@ -16,7 +16,7 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 
 1. Załóż konto na <https://github.com> (jeśli nie masz).
 2. Kliknij **+ → New repository**. Nazwa `aplikacja-F`, widoczność **Public** (darmowe Pages wymagają publicznego repozytorium). W repozytorium jest tylko kod, a Twoje dane nigdy tam nie trafiają.
-3. W nowym repozytorium: **Add file → Upload files** i przeciągnij wszystkie pliki z tej paczki (`index.html`, `core.js`, `sw.js`, `manifest.webmanifest`, `icon.svg`, `icon-192.png`, `icon-512.png`). Kliknij **Commit changes**.
+3. W nowym repozytorium: **Add file → Upload files** i przeciągnij wszystkie pliki i foldery z tej paczki. Kliknij **Commit changes**.
 4. **Settings → Pages**: w *Build and deployment* wybierz *Source: Deploy from a branch*, gałąź **main**, folder **/ (root)** → **Save**.
 5. Po 1–2 minutach aplikacja będzie pod adresem `https://adamlosinski.github.io/aplikacja-F/`.
 
@@ -30,8 +30,8 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
    - odbiorcy: **Zewnętrzni** (External),
    - dane kontaktowe: Twój e-mail → zaakceptuj zasady → **Utwórz**.
 5. **Odbiorcy (Audience) → Użytkownicy testowi → Dodaj użytkowników** → wpisz swój adres Gmail → Zapisz.
-6. **Dostęp do danych (Data access) → Dodaj lub usuń zakresy** → zaznacz `.../auth/drive` (Google Drive API, „See, edit, create and delete all of your Google Drive files”) → Zaktualizuj → **Zapisz**.
-   *Dlaczego pełny Dysk:* aplikacja musi odczytać pliki, które **sam** wrzucasz do folderu `Wyciagi`, i przenieść je do `Zaimportowane`. Węższy zakres widzi tylko pliki utworzone przez samą aplikację.
+6. **Dostęp do danych (Data access) → Dodaj lub usuń zakresy** → zaznacz `.../auth/drive.file` → Zaktualizuj → **Zapisz**. Z tym dostępem aplikacja widzi tylko pliki, które sama utworzyła, a wyciągi wczytujesz w Wydatki → Dodaj.
+   *Opcjonalnie:* żeby aplikacja sama wczytywała pliki, które wrzucasz do folderu `Wyciagi`, dodaj też zakres `.../auth/drive` i wybierz „Cały Dysk” w Ustawieniach → Dysk Google.
 7. **Klienci (Clients) → Utwórz klienta**:
    - typ: **Aplikacja internetowa**,
    - **Autoryzowane źródła JavaScript** → Dodaj URI: `https://adamlosinski.github.io` (**bez** `/aplikacja-F` i bez ukośnika na końcu – dokładny adres pokazuje aplikacja na ekranie logowania),
@@ -62,15 +62,38 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 
 ## Na co dzień
 
-1. Pobierz CSV z banku i zapisz go w `Finanse/Wyciagi` na Dysku:
+1. Pobierz CSV z banku i wczytaj go w Wydatki → Dodaj (przy dostępie do całego Dysku wystarczy zapisać go w `Finanse/Wyciagi`):
    - **Erste:** bankowość internetowa → Historia → okres → Pobierz → CSV (w aplikacji mobilnej Erste jest tylko PDF).
    - **Revolut:** konto → … → Wyciąg → Excel/CSV → Udostępnij → Dysk Google → `Wyciagi`.
-2. Otwórz aplikację. Sama zaimportuje nowe pliki, pominie duplikaty i przeniesie pliki do `Zaimportowane`.
-3. W **Transakcjach** zaznacz „tylko Inne do przejrzenia” i popraw kategorie. Po zmianie wybierz **Zastosuj do podobnych** – powstanie reguła na przyszłość.
+2. Ten sam okres możesz wczytać kilka razy – duplikaty są pomijane.
+3. Na ekranie **Start** nadaj kategorie: jedna decyzja obejmuje wszystkie podobne transakcje i zostaje zapamiętana. Zapłacone rachunki oznacz przyciskiem **Opłacone**.
+
+## Co gdzie jest
+
+- **Start** – jedna sprawa do zrobienia naraz, wolne środki do końca miesiąca, kwota do wypłaty z firmy i podsumowanie miesiąca.
+- **Wydatki** – na co poszły pieniądze: miesiąc wybierasz na wykresie, potem kategorię. Tu jest też **Dodaj** (wyciąg, gotówka, wspólny wydatek, licznik).
+- **Plan** – rachunki, budżety, prognoza, czynsz i media.
+- **Majątek** – konta, oszczędności, inwestycje i kredyt.
+- **Firma** – wypłata, podatki i faktury. Pieniędzy firmy nie ma na innych ekranach.
+- **Ustawienia** (ikona w rogu) – wyłączniki części, których nie używasz, kategorie, konta, Dysk, kopia i hasło.
+
+„Opłacone” tylko zdejmuje rachunek z listy. Aplikacja niczego nie płaci, a kwotę odejmuje od wolnych środków, dopóki przelewu nie ma na wyciągu.
+
+## Pliki aplikacji
+
+| Plik | Co zawiera |
+|---|---|
+| `index.html`, `budzet/index.html` | strony startowe obu wersji (Domowe Finanse i Budżet domowy); reszta plików jest wspólna |
+| `szkielet.js`, `styl.css` | układ stron i wygląd |
+| `ekrany.js` | Start, Wydatki, Plan, Majątek, Firma i spis Ustawień |
+| `aplikacja.js` | hasło, zapis, Dysk Google, wczytywanie wyciągów, okna i strony szczegółowe |
+| `core.js` | odczyt wyciągów, szyfrowanie i wszystkie obliczenia |
+| `home.js`, `home-ui.js` | czynsz, media i odczyt dokumentów |
+| `testy/index.html` | testy na zmyślonych danych, tylko na własnym komputerze |
 
 ## Ważne
 
-- **Hasła nie da się odzyskać.** Bez niego plik `dane.json` jest nie do odczytania. Zapisz je w menedżerze haseł. W Ustawieniach możesz pobrać zaszyfrowaną kopię.
+- **Hasła nie da się odzyskać.** Bez niego plik `dane.json` jest nie do odczytania. Zapisz je w menedżerze haseł. Zaszyfrowaną kopię pobierzesz w Ustawieniach → Kopia, hasło i blokada.
 - Pliki CSV w folderze `Wyciagi` / `Zaimportowane` **nie są szyfrowane** (to zwykłe pliki z banku). Jeśli wolisz, w Ustawieniach → Dysk Google wybierz „przenieś do kosza Dysku”.
 - **Bez internetu** zmiany zapisują się na urządzeniu, a u góry widać, ile ich czeka na wysłanie. Po powrocie internetu wyślą się same; jeśli dostęp Google wygasł (ok. godziny), wystarczy jedno kliknięcie. Nie czyść danych przeglądarki, dopóki zmiany czekają.
 - Włącz **weryfikację dwuetapową** na koncie Google – to konto chroni teraz dostęp do Twoich wyciągów.
@@ -81,5 +104,5 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 - **Wydatki** – kategorie wydatków (spłata karty kredytowej liczy się jako wydatek, dopóki nie importujesz wyciągów samej karty).
 - **Odłożone** – przelewy na cele, fundusze, konto maklerskie i oszczędnościowe (netto: wpłaty minus wypłaty).
 - **Przelew własny** – pomijany w sumach (np. doładowanie Revoluta, przelewy między Twoimi kontami).
-- Kwoty w EUR i innych walutach są przeliczane po kursie z Ustawień (EUR uzupełnia się z wymian w Revolucie).
+- Kwoty w EUR i innych walutach są przeliczane po kursie z Ustawienia → Moje konta (EUR uzupełnia się z wymian w Revolucie).
 - **Ryczałt:** podatek = przychód firmy × stawka. Koszty go nie obniżają, ale aplikacja pokazuje je, żeby było widać realny zysk. To szacunek, nie rozliczenie.

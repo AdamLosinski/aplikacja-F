@@ -146,6 +146,62 @@
     } finally { await sprzataj(); }
   }
 
+  // ---------- ekrany: układ i działania (zmyślone dane z kontem firmowym) ----------
+  const pelna = lite => {
+    const db = baza(), w = []; let bal = 30000;
+    if (!lite) {
+      for (let i = 0; i < 9; i++) { const m = '2026-' + p2(4 + i); for (const [d, op, tyt, cp, acc, a] of [['-03', 'PRZELEW PRZYCHODZĄCY', 'FAKTURA ' + i, 'KLIENT TESTOWY SA', '66666666666666666666666666', 12000], ['-08', 'PRZELEW WYCHODZĄCY', 'LICENCJA FIRMOWA', 'DOSTAWCA TESTOWY', '77777777777777777777777777', -777]]) { bal += a; w.push([m + d, m + d, op, tyt, cp, acc, a.toFixed(2).replace('.', ','), bal.toFixed(2).replace('.', ',')]); } }
+      const tekst = wyciag().split('\r\n').slice(0, 8).join('\r\n').replace('3333 3333 3333', '4444 4444 4444') + '\r\n' + w.map(r => r.map(c => '"' + c + '"').join(';') + ';').join('\r\n');
+      DF.importParsed(db, DF.parseFile(tekst, 'firma.csv'), 'firma.csv');
+      const o = Object.values(db.own).find(o => ((db.accounts[o.accId] || {}).iban || '').endsWith('444444444444')); o.type = 'business'; db.accounts[o.accId].scope = 'firma'; DF.recategorize(db);
+    }
+    db.own.inw = { id: 'inw', name: 'Fundusz', type: 'invest', ibans: ['26262626262626262626262626'], points: [{ date: '2026-12-01', amount: 5000 }], upd: 1 };
+    db.fixed.rach = { key: 'rach', manual: true, name: 'Rachunek próbny', amount: 123, day: new Date().getDate(), every: 1, start: '2026-01', kind: 'exp', cat: 'Zakupy', scope: 'prywatne', upd: 1 };
+    db.settings.wizard = 1; return db;
+  };
+  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) {
+    let f, q; const W = () => f.contentWindow, bledy = [], ek = v => q(`nav.tabs [data-v=${v}]`).click(), tekst = s => q(s).innerText.replace(/\s+/g, ' ');
+    const dane = async () => (await DF.decrypt(await kopiaLok(ns), HASLO)).db, zapisane = async () => { await czekaj(100); await az(() => /Zapisano na tym/.test(q('#sync').textContent), 'zapis'); };
+    try {
+      await test(nazwa + ': każdy ekran i strona otwiera się bez błędu i mieści na szerokość', async () => {
+        const s = crypto.getRandomValues(new Uint8Array(16)); await idb(ns + 'df-data', 'cache', { blob: await DF.encrypt(pelna(lite), await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
+        f = await otworz(url); q = x => f.contentDocument.querySelector(x); W().addEventListener('error', e => bledy.push(e.message)); W().console.error = (...x) => bledy.push(x.join(' '));
+        q('#pw').value = HASLO; q('#trustChk').checked = true; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie');
+        const szer = (gdzie, w) => { const d = f.contentDocument.documentElement; prawda(d.scrollWidth <= d.clientWidth + 1, `${gdzie} przy ${w} px wystaje (${d.scrollWidth} > ${d.clientWidth})`); };
+        for (const w of [360, 720, 1280]) {
+          f.style.width = w + 'px'; await czekaj(50);
+          for (const v of lite ? ['start', 'wyd', 'plan', 'maj'] : ['start', 'wyd', 'plan', 'maj', 'firma']) { ek(v); prawda(tekst('#v-' + v).length > 40, 'pusty ekran ' + v); szer(v, w); }
+          ek('wyd'); q('#wFil').click(); szer('filtry', w); ek('plan'); q('#plStale').click(); szer('stałe', w); ek('plan'); q('#plMies').click(); szer('liczniki', w); ek('wyd'); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100); szer('wczytywanie', w);
+          for (const v of ['kat', 'reg', 'konta', 'ty', 'dysk', 'has', 'pomoc', ...(lite ? [] : ['para', 'ifk', 'sw'])]) { q('#gearBtn').click(); q(`#v-ust [data-v="set:${v}"]`).click(); prawda(!q(`#v-set [data-sp=${v}]`).classList.contains('hidden'), 'brak strony ' + v); szer('ustawienia ' + v, w); }
+        }
+        f.style.width = ''; rowne(bledy, [], 'błędy');
+      });
+      await test(nazwa + ': kategoria nadana na Starcie obejmuje podobne transakcje, a „Cofnij” przywraca stan', async () => {
+        q('#recat').click(); await zapisane(); const przed = await dane(); ek('start'); for (let i = 0; i < 40 && !q('#sprawa [data-kat]'); i++) q('#sprawa [data-pozniej]').click();
+        const n = tekst('#sprawa'), b = [...f.contentDocument.querySelectorAll('#sprawa [data-kat]')].find(b => !b.classList.contains('primary')), kat = b.dataset.kat; b.click(); await zapisane();
+        const po = await dane(), zm = Object.values(po.tx).filter(t => t.ok && !przed.tx[t.id].ok); prawda(zm.length > 0 && zm.every(t => t.cat === kat), 'zmienione: ' + zm.length + ' (' + n + ')'); prawda(po.rules.some(r => !r.deleted && r.cat === kat), 'brak zapamiętanej zasady');
+        q('#toast button').click(); await zapisane(); const c = await dane(); for (const t of zm) rowne([c.tx[t.id].cat, !!c.tx[t.id].ok], [przed.tx[t.id].cat, false], 'po cofnięciu'); rowne(c.rules.filter(r => !r.deleted).length, przed.rules.filter(r => !r.deleted).length, 'zasady po cofnięciu');
+      });
+      await test(nazwa + ': „Opłacone” zdejmuje rachunek z listy, ale nie zwiększa wolnych środków', async () => {
+        ek('start'); const wolne = tekst('#kWolne'); ek('plan'); const b = [...f.contentDocument.querySelectorAll('#v-plan [data-opl]')].find(b => /Rachunek próbny/.test(b.getAttribute('aria-label'))); prawda(b, 'brak rachunku w Planie'); b.click();
+        prawda(!/Rachunek próbny/.test(tekst('#v-plan .rachunki')), 'nadal na liście'); ek('start'); rowne(tekst('#kWolne'), wolne, 'wolne środki'); await zapisane(); rowne(Object.keys((await dane()).settings.oplacone).length, 1, 'zapisane oznaczenia');
+        ek('plan'); q('#plOzn').click(); q('[data-cof]').click(); await czekaj(200); prawda(/Rachunek próbny/.test(tekst('#v-plan .rachunki')), 'nie wrócił po cofnięciu');
+      });
+      await test(nazwa + ': sumy na Starcie zgadzają się z obliczeniami', async () => {
+        const E = W().EkranyTest, m = '2026-11', txs = E.poMies()[m], s = DF.summary(await dane(), Object.values((await dane()).tx).filter(t => t.date.startsWith(m)), 'cash', lite ? 'all' : 'prywatne'), x = E.sum(txs), o = E.odlozone(txs, x.sav);
+        rowne([x.inc, x.exp, x.sav, x.left].map(Math.round), [s.inc, s.exp, s.sav, s.left].map(Math.round), 'suma miesiąca'); rowne(Math.round(o.osz + o.inv), Math.round(x.sav), 'odłożone + inwestycje');
+        const a = E.splata(100000, 1000, 6), l = DF.loanSim({ tx: {}, settings: {}, accounts: {} }, { key: 'x', rates: [{ from: '2026-01', rate: 6 }], bal: 100000, balDate: '2026-12-01', inst: 1000 }, '2026-12-02'); prawda(Math.abs(a.n - l.left) <= 1 && Math.abs(a.od - l.futInt) < 700, `spłata ${a.n}/${l.left}, odsetki ${Math.round(a.od)}/${Math.round(l.futInt)}`);
+        rowne(Math.round(E.zaLata(1000, 100, 0, 5)), 7000, 'wpłaty bez zysku'); rowne(E.splata(100000, 100, 6), null, 'rata niższa od odsetek');
+      });
+      if (!lite) await test(nazwa + ': pieniądze firmy są tylko na ekranie Firma, a wyłączniki chowają części bez utraty danych', async () => {
+        ek('firma'); prawda(/DOSTAWCA TESTOWY|KLIENT|Wynik od początku roku/.test(tekst('#v-firma')), 'brak danych firmy'); for (const v of ['wyd', 'plan', 'maj']) { ek(v); if (v === 'wyd') q('#wWsz').click(); prawda(!/DOSTAWCA TESTOWY|KLIENT TESTOWY/.test(tekst('#v-' + v)), 'firma na ekranie ' + v); }
+        const ile = Object.keys((await dane()).tx).length; q('#gearBtn').click(); for (const k of ['firma', 'kredyt', 'wspolne']) q(`[data-mod=${k}]`).click(); await zapisane();
+        prawda(W().getComputedStyle(q('nav.tabs [data-v=firma]')).display === 'none', 'Firma nadal w menu'); ek('start'); prawda(!q('#kFirma'), 'wypłata z firmy na Starcie'); ek('maj'); prawda(!q('[data-z=kredyt]'), 'kredyt'); ek('wyd'); prawda(!q('#wWsp'), 'wspólne'); rowne(Object.keys((await dane()).tx).length, ile, 'transakcje');
+        q('#gearBtn').click(); for (const k of ['firma', 'kredyt', 'wspolne']) q(`[data-mod=${k}]`).click(); prawda(W().getComputedStyle(q('nav.tabs [data-v=firma]')).display !== 'none', 'Firma nie wróciła'); rowne(bledy, [], 'błędy');
+      });
+    } finally { await sprzataj(); }
+  }
+
   // ---------- wysyłanie na Dysk (udawany Dysk Google w pamięci – nic nie wychodzi z komputera) ----------
   for (const [nazwa, url, ns, folder] of [['Domowe Finanse', '../index.html', '', 'Finanse'], ['Budżet domowy', '../budzet/index.html', 'bd-', 'Budzet']]) {
     let f, q; const dysk = { siec: true, kod: 0, zgubOdp: false, pliki: [], prosby: 0, nr: 0 };
@@ -222,7 +278,7 @@
         const k = await caches.keys(); prawda(!k.includes(prefiks + '0'), 'stara wersja nadal jest w pamięci'); prawda(k.includes(udost) && k.includes(obcy), 'usunięto za dużo');
         await (await caches.open(obcy)).put(core, new Response('OBCA'));
         siec = false;
-        for (const p of ['/core.js', '/home.js', '/home-ui.js']) {
+        for (const p of ['/core.js', '/home.js', '/home-ui.js', '/szkielet.js', '/ekrany.js', '/aplikacja.js', '/styl.css']) {
           let odp; h.fetch({ request: new Request(new URL(p, location.href)), respondWith: x => { odp = x; } });
           const r = await odp; prawda(r && r.ok, 'brak pliku offline: ' + p); rowne(await r.text() === await (await fetch(p)).text(), true, 'aktualna wersja ' + p);
         }

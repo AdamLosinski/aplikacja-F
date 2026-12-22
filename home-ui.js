@@ -1,4 +1,4 @@
-/* Domowe Finanse – widok Plan → Mieszkanie oraz odczyt dokumentów (PDF, skany, zdjęcia) z folderu „Mieszkanie” na Dysku.
+/* Domowe Finanse – strona Plan → Czynsz, media i liczniki oraz odczyt dokumentów (PDF, skany, zdjęcia) z folderu „Mieszkanie” na Dysku.
    Główny skrypt przekazuje mu wybrane funkcje i odczyt danych (HomeUI(A)). Biblioteki pdf.js i Tesseract
    leżą w /vendor (kopia w repozytorium) i są ładowane dopiero przy pierwszym dokumencie. */
 window.HomeUI = function (A) {
@@ -15,8 +15,8 @@ window.HomeUI = function (A) {
   const pctTxt = (a, b) => { const p = DH.pct(a, b); return p == null ? '' : `<span class="${p > 0 ? 'neg' : 'pos'}">${p > 0 ? '+' : ''}${p}%</span>`; };
 
   // ---------- znaczniki w głównej aplikacji ----------
-  const sec = document.createElement('section'); sec.id = 'v-mies'; sec.className = 'hidden';
-  sec.innerHTML = `<style>@media(max-width:600px){#v-mies .hideN{display:none}}</style>
+  const sec = $('#v-mies'), box = document.createElement('div');
+  box.innerHTML = `<style>@media(max-width:600px){#v-mies .hideN{display:none}}</style>
   <div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
     <button id="hmScan">Sprawdź folder „Mieszkanie”</button>
     <label class="btn" style="margin:0"><input type="file" id="hmFile" accept="application/pdf,image/*,.json" multiple hidden>Dodaj dokument</label>
@@ -39,7 +39,7 @@ window.HomeUI = function (A) {
     <details style="margin-top:10px"><summary style="cursor:pointer">Historia stawek (netto)</summary><div id="hmPowRates" class="scroll"></div></details>
     <details style="margin-top:6px"><summary style="cursor:pointer">Faktury i korekty</summary><div id="hmPowInv" class="scroll"></div></details></div>
   <div class="panel"><h2 style="margin-top:0">Dokumenty</h2><div class="list2" id="hmDocs"></div></div>`;
-  $('#v-fix').after(sec);
+  sec.append(box); // pod licznikami
 
   // ---------- odczyt plików ----------
   const Docs = (() => {
@@ -121,7 +121,7 @@ window.HomeUI = function (A) {
   }
   async function scanHouse(silent) {
     if (A.mode !== 'drive' || !Drive.connected()) { if (!silent) toast('Połącz z Dyskiem, żeby sprawdzić folder „Mieszkanie”.'); return; }
-    if (A.conf.scope !== 'wide') { if (!silent) toast('Folder „Mieszkanie” wymaga dostępu do całego Dysku (Ustawienia → Konto i bezpieczeństwo). Możesz też użyć „Dodaj dokument”.', 7000); return; }
+    if (A.conf.scope !== 'wide') { if (!silent) toast('Folder „Mieszkanie” wymaga dostępu do całego Dysku (Ustawienia → Dysk Google). Możesz też użyć „Dodaj dokument”.', 7000); return; }
     if (ui2.busy) return; ui2.busy = true; let n = 0, err = 0;
     try {
       syncState('Sprawdzam folder Mieszkanie…');
