@@ -156,9 +156,10 @@
   <div style="margin-top:18px">
     <div class="panel">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Stałe koszty i wpływy</h2><button id="fixAdd" class="primary">+ Dodaj</button></div>
-      <p class="note">Wykryte automatycznie: płatności co miesiąc do tego samego odbiorcy, w podobnej kwocie, w co najmniej 3 z ostatnich 4 miesięcy. Kliknij pozycję, aby poprawić kwotę, dzień lub częstotliwość albo ją wyłączyć.</p>
+      <p class="note">Wykryte automatycznie: płatności co miesiąc do tego samego odbiorcy, w podobnej kwocie, w co najmniej 3 z ostatnich 4 miesięcy. Kliknij pozycję, aby poprawić kwotę, dzień lub częstotliwość. Gdy to zwykły wydatek, wybierz „To nie jest stała płatność”.</p>
       <div class="list2" id="fixList"></div>
     </div>
+    <div class="panel hidden" id="fixNie" style="margin-top:18px"></div>
   </div>
 </section>
 

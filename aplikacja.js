@@ -1002,13 +1002,15 @@ function txDialog(t) {
     return dialog(DF.label(t), body, btns);
   }
   if (t.by === 'sw') return swTxDialog(t, head);
+  const sk = DF.fixedKey(t), stala = DF.fixedList(db, todayIso()).find(f => f.auto && f.key === sk);
   const body = head + `<label for="dCat">Kategoria</label><select id="dCat">${catOptions(t.cat)}</select>
     ${t.amount > 0 ? '<p class="small mute" id="dRef" style="margin-top:6px"></p>' : ''}
     <div${t.split == null ? ' class="dzielenie"' : ''}><label>Wspólny wydatek z: ${esc(partnerLabel())}</label>${splitPicker(t.split, defShare())}</div>
     ${t.sw ? '<p class="note" style="margin:6px 0 0">Połączone ze Splitwise – podział pochodzi stamtąd. Zmień go w Splitwise, a tu odśwież dane.</p>' : ''}
     <label for="dNote">Notatka</label><input id="dNote" value="${esc(t.note || '')}" placeholder="np. prezent dla mamy">
     ${t.src === 'manual' ? '' : '<label class="chkl"><input type="checkbox" id="dSim"> zastosuj kategorię i podział do podobnych (pokażę listę)</label>'}
-    ${t.cpAcc ? '<div class="row" style="margin-top:12px"><button type="button" id="dOwn">To przelew na moje konto…</button></div>' : ''}`;
+    ${t.cpAcc ? '<div class="row" style="margin-top:12px"><button type="button" id="dOwn">To przelew na moje konto…</button></div>' : ''}
+    ${stala ? `<p class="small mute" style="margin:12px 0 0">Rozpoznana jako ${stala.kind === 'inc' ? 'stały wpływ' : 'stała płatność'}. <button type="button" class="link" id="dNst">${nieStalaTxt(stala)}</button></p>` : ''}`;
   const btns = [{ label: 'Zapisz', primary: true, onClick: () => {
     const root = $('#dlgB'), cat = $('#dCat').value, split = readSplit(root), c = DF.catOf(db, cat), sim = $('#dSim') && $('#dSim').checked;
     t.cat = cat; t.split = split; t.note = $('#dNote').value.trim(); t.manual = true; t.by = 'manual'; t.ok = true; if (c && c.scope) t.scope = c.scope; t.upd = Date.now();
@@ -1039,6 +1041,7 @@ function txDialog(t) {
     bindSplit(root);
     const ref = () => { const el = $('#dRef'); if (!el) return; const c = DF.catOf(db, $('#dCat').value); el.textContent = c && c.kind === 'exp' ? 'Ten wpływ to zwrot: zmniejszy wydatki „' + c.name + '” i nie liczy się do wpływów.' : 'Wpływy w kategorii wydatku (np. zwrot od znajomego za kolację) zmniejszają wydatki tej kategorii.'; };
     ref(); $('#dCat').onchange = ref;
+    if ($('#dNst')) $('#dNst').onclick = () => { closeDlg(); nieStala(stala); };
     if ($('#dOwn')) $('#dOwn').onclick = () => { closeDlg(); assignDialog(t.cpAcc, DF.label(t), 'personal'); };
   });
 }
@@ -1260,11 +1263,31 @@ function renderFix() {
   const mInfo = f => { const x = mByFix[f.key]; if (!x) return ''; const st = DF.meterStats(x, asOf); return ` · licznik ${esc(x.name)}${st.perDay != null ? ': ~' + (st.perDay * 30.4).toLocaleString('pl-PL', { maximumFractionDigits: 1 }) + ' ' + esc(x.unit || '') + '/mies.' : ''}`; };
   const item = f => `<div data-k="${esc(f.key)}" class="${f.off ? 'off' : ''}" style="cursor:pointer"><span class="dd">${f.day}.<small>${esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}</small></span>
     <span class="nm">${esc(f.name)}<small>${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.off ? ' · wyłączone' : f.paidThis && DF.dueIn(f, m0) ? ' · zapłacone w tym mies. ✓' : ''}${f.auto ? '' : ' · dodane ręcznie'}${mInfo(f)}${f.extraAvg ? ' · poza tym dodatkowe wpłaty, śr. ' + zl0.format(f.extraAvg) + '/mies. (np. nadpłaty)' : ''}</small></span>
-    <span class="am">${f.kind === 'inc' ? '+' : ''}${zl2.format(f.amount)}</span></div>`;
+    <span class="am">${f.kind === 'inc' ? '+' : ''}${zl2.format(f.amount)}</span>${f.auto ? `<button type="button" class="link nst" data-nst="${esc(f.key)}">${nieStalaTxt(f)}</button>` : ''}</div>`;
   const ex = fx.filter(f => f.kind === 'exp'), inc = fx.filter(f => f.kind === 'inc' && (sc !== 'prywatne' || f.scope !== 'firma'));
   $('#fixList').innerHTML = (ex.length ? ex.map(item).join('') : '<p class="mute">Nie wykryto stałych kosztów – potrzeba co najmniej 3 miesięcy wyciągów. Możesz dodać je ręcznie.</p>') +
     (inc.length ? '<h3 style="margin:16px 0 0">Stałe wpływy</h3>' + inc.map(item).join('') : '');
   $$('#fixList [data-k]').forEach(el => el.onclick = () => fixDialog(fx.find(f => f.key === el.dataset.k)));
+  $$('#fixList [data-nst]').forEach(b => b.onclick = e => { e.stopPropagation(); nieStala(fx.find(f => f.key === b.dataset.nst)); });
+  const nie = nieStale().filter(inS);
+  $('#fixNie').innerHTML = nie.length ? `<h2>To nie są stałe płatności</h2><p class="note">Nie liczę ich w rachunkach, prognozie ani wolnych środkach.</p>${nie.map(f => `<div class="ra"><span class="wi"><span class="wn"><b>${esc(f.name)}</b><small>${zl2.format(f.amount)} ${esc(EVERY[f.every] || 'co ' + f.every + ' mies.')}${f.scope === 'firma' ? ' · firma' : ''}</small></span></span><button type="button" data-prz="${esc(f.key)}">Przywróć</button></div>`).join('')}` : '';
+  $('#fixNie').classList.toggle('hidden', !nie.length);
+  $$('#fixNie [data-prz]').forEach(b => b.onclick = () => { stalaZnowu(b.dataset.prz); toast('Przywrócono'); });
+}
+// „To nie jest stała płatność”: znika z rachunków, prognozy i wolnych środków, zostaje na liście do przywrócenia (Plan → Wszystkie stałe płatności)
+const nieStalaTxt = f => f.kind === 'inc' ? 'To nie jest stały wpływ' : 'To nie jest stała płatność';
+function nieStala(f) {
+  const l = Object.values(db.loans || {}).find(l => !l.deleted && !l.paidOff && l.key === f.key);
+  if (l) return toast(`To rata kredytu „${l.name}”. Najpierw zmień ratę w Majątek → Kredyt.`, 6000);
+  db.fixed[f.key] = { ...db.fixed[f.key], key: f.key, deleted: true, niestala: { name: f.name, amount: f.amount, every: f.every || 1, kind: f.kind, scope: f.scope }, upd: Date.now() };
+  persist(); render(); toast(f.name + (f.kind === 'inc' ? ': to nie stały wpływ' : ': to nie stała płatność'), 7000, () => stalaZnowu(f.key));
+}
+function stalaZnowu(key) { const { deleted, niestala, ...o } = db.fixed[key] || {}; db.fixed[key] = { ...o, key, upd: Date.now() }; persist(); render(); }
+// oznaczone; starsze wpisy nie mają nazwy, więc biorę ją z wykrytych płatności
+function nieStale() {
+  const l = Object.values(db.fixed || {}).filter(o => o.deleted && (o.niestala || !o.manual)); if (!l.length) return [];
+  const w = DF.detectFixed(db, todayIso());
+  return l.map(o => { const f = o.niestala || w.find(x => x.key === o.key); return f && { key: o.key, name: f.name, amount: f.amount, every: f.every || 1, kind: f.kind, scope: f.scope }; }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
 function fixDialog(f) {
   const isNew = !f; f = f || { name: '', amount: '', day: +todayIso().slice(8, 10), every: 1, start: todayIso().slice(0, 7), cat: DF.resolve(db, 'Mieszkanie i media'), scope: 'prywatne', kind: 'exp', manual: true };
@@ -1287,7 +1310,7 @@ function fixDialog(f) {
     persist(); render(); toast('Zapisano');
   };
   const btns = [{ label: 'Zapisz', primary: true, onClick: save }];
-  if (f.auto) btns.push({ label: 'To nie jest stały koszt', onClick: () => { db.fixed[f.key] = { key: f.key, deleted: true, upd: Date.now() }; persist(); render(); toast('Usunięto z listy stałych'); } });
+  if (f.auto) btns.push({ label: nieStalaTxt(f), onClick: () => nieStala(f) });
   if (!isNew && !f.auto) btns.push({ label: 'Usuń', onClick: () => { db.fixed[f.key] = { ...db.fixed[f.key], deleted: true, upd: Date.now() }; persist(); render(); toast('Usunięto'); } });
   btns.push({ label: 'Anuluj' });
   dialog(isNew ? 'Nowy stały koszt' : f.name, body, btns);
@@ -2172,7 +2195,7 @@ $('#chPw').onclick = async () => {
 };
 
 const doEkranow = { LITE, $, $$, esc, zl0, zl2, money, fmtD, todayIso, isoD, MONTHS, DOW, dialog, closeDlg, toast, persist, render, show, prevM, mLabel, mRange, monthEnd, curMonth, upHorizon,
-  allTx, isTodo, catsSorted, catOptions, saveRule, txDialog, ownTxDialog, fixDialog, budgetDialog, pointDialog, loanDialog, loanGuess, spark, renderFw, homeTodo, todoHideDialog, lastImport, swBalance, swOn, partnerLabel, doFiltrow, podtytul, ustawMod, mod, widoki,
+  allTx, isTodo, catsSorted, catOptions, saveRule, txDialog, ownTxDialog, fixDialog, nieStala, nieStalaTxt, budgetDialog, pointDialog, loanDialog, loanGuess, spark, renderFw, homeTodo, todoHideDialog, lastImport, swBalance, swOn, partnerLabel, doFiltrow, podtytul, ustawMod, mod, widoki,
   get db() { return db; }, get ui() { return ui; }, get who() { return who; }, get mode() { return mode; } };
 Ekrany(doEkranow); wydReset = doEkranow.wydReset;
 autoUnlock();

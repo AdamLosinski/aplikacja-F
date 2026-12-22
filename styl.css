@@ -200,7 +200,7 @@ textarea{width:100%;border:1px solid var(--rule);border-radius:8px;padding:10px;
 #dlg .splits{display:flex;gap:6px;flex-wrap:wrap}
 #dlg .splits button{min-height:40px;padding:6px 12px}
 #dlg .splits button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;font-size:14px;max-width:90vw}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;font-size:14px;width:max-content;max-width:90vw}
 /* ================= NAWIGACJA I EKRANY GŁÓWNE ================= */
 #app{min-height:100vh}
 .tresc{min-width:0}
@@ -293,3 +293,4 @@ input[type=range]{padding:0;border:0;background:none;accent-color:var(--blue);mi
 #v-tx .per{margin-bottom:10px}
 .kpis,.loan .bigs{background:var(--panel);gap:0}.kpi,.loan .bigs>div{box-shadow:0 0 0 .5px var(--rule)}
 body.lite .nolite,body.lite #fScope,body.lite #fixScopeNote,body.lite #catTbl th:nth-child(4),body.lite #catTbl td:nth-child(4),body.bez-wspolnych .dzielenie,body.bez-wspolnych label:has(>#fShared){display:none!important}
+.list2 .nst{grid-column:2/-1;justify-self:start;text-align:left;font-size:14px}

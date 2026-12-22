@@ -77,6 +77,8 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 - **Firma** – wypłata, podatki i faktury. Pieniędzy firmy nie ma na innych ekranach.
 - **Ustawienia** (ikona w rogu) – wyłączniki części, których nie używasz, kategorie, konta, Dysk, kopia i hasło.
 
+Gdy aplikacja uzna zwykły wydatek za stałą płatność, wybierz przy nim **To nie jest stała płatność**. Przestanie go liczyć w rachunkach, prognozie i wolnych środkach. Listę takich pozycji i przycisk **Przywróć** znajdziesz w Plan → Wszystkie stałe płatności.
+
 „Opłacone” tylko zdejmuje rachunek z listy. Aplikacja niczego nie płaci, a kwotę odejmuje od wolnych środków, dopóki przelewu nie ma na wyciągu.
 
 ## Pliki aplikacji

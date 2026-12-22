@@ -187,6 +187,17 @@
         prawda(!/Rachunek próbny/.test(tekst('#v-plan .rachunki')), 'nadal na liście'); ek('start'); rowne(tekst('#kWolne'), wolne, 'wolne środki'); await zapisane(); rowne(Object.keys((await dane()).settings.oplacone).length, 1, 'zapisane oznaczenia');
         ek('plan'); q('#plOzn').click(); q('[data-cof]').click(); await czekaj(200); prawda(/Rachunek próbny/.test(tekst('#v-plan .rachunki')), 'nie wrócił po cofnięciu');
       });
+      await test(nazwa + ': „To nie jest stała płatność” usuwa ją z rachunków i prognozy, a „Cofnij” i „Przywróć” przywracają', async () => {
+        const x = DF.fixedList(await dane()).find(f => f.auto && f.kind === 'exp' && f.scope !== 'firma'); prawda(x, 'brak wykrytej płatności w danych');
+        const stan = async () => { await zapisane(); const d = await dane(); return [DF.fixedList(d).some(f => f.key === x.key), DF.upcoming(d, undefined, 62).some(u => u.key === x.key)]; };
+        const na = () => { ek('plan'); q('#plStale').click(); }, prz = () => [...f.contentDocument.querySelectorAll('#fixList [data-nst]')].find(b => b.dataset.nst === x.key);
+        const przed = await stan(); rowne(przed, [true, true], 'na początku'); na(); prz().click(); rowne(await stan(), [false, false], 'po oznaczeniu'); prawda(!prz() && tekst('#fixNie').includes(x.name), 'brak na liście niestałych');
+        q('#toast button').click(); rowne(await stan(), przed, 'po „Cofnij”'); prawda(q('#fixNie').classList.contains('hidden'), 'lista niestałych nie zniknęła');
+        const t = Object.values((await dane()).tx).filter(t => DF.fixedKey(t) === x.key).sort((a, b) => b.date.localeCompare(a.date))[0], wiersz = () => [...f.contentDocument.querySelectorAll('#v-wyd [data-tx]')].find(b => b.dataset.tx === t.id);
+        ek('wyd'); q('#wSz').value = DF.label(t); q('#wSz').dispatchEvent(new (W().Event)('input')); await az(wiersz, 'wynik wyszukiwania'); wiersz().click(); q('#dNst').click(); rowne(await stan(), [false, false], 'z okna transakcji');
+        na(); q('#fixNie [data-prz]').click(); rowne(await stan(), przed, 'po „Przywróć”'); rowne(DF.fixedList(await dane()).find(f => f.key === x.key).amount, x.amount, 'kwota po przywróceniu');
+        const A1 = await dane(), B1 = JSON.parse(JSON.stringify(A1)); B1.fixed[x.key] = { key: x.key, deleted: true, upd: Date.now() + 5 }; prawda(!DF.fixedList(DF.merge(A1, B1)).some(f => f.key === x.key), 'oznaczenie z drugiego urządzenia');
+      });
       await test(nazwa + ': sumy na Starcie zgadzają się z obliczeniami', async () => {
         const E = W().EkranyTest, m = '2026-11', txs = E.poMies()[m], s = DF.summary(await dane(), Object.values((await dane()).tx).filter(t => t.date.startsWith(m)), 'cash', lite ? 'all' : 'prywatne'), x = E.sum(txs), o = E.odlozone(txs, x.sav);
         rowne([x.inc, x.exp, x.sav, x.left].map(Math.round), [s.inc, s.exp, s.sav, s.left].map(Math.round), 'suma miesiąca'); rowne(Math.round(o.osz + o.inv), Math.round(x.sav), 'odłożone + inwestycje');
