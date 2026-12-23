@@ -78,7 +78,7 @@ h2{font-size:21px;margin-bottom:12px}h3{font-size:17px;margin-bottom:8px}
 table.mini{width:100%;margin:6px 0 10px}table.mini td{padding:4px 0;border:0;font-size:14px}
 @media(max-width:700px){.per{width:100%}#perCustom:not(.hidden){display:flex;flex:1 1 100%;gap:6px;align-items:center}.per select{flex:0 1 auto;max-width:34%}.per input[type=month],.per input[type=date]{flex:1 1 0;min-width:0;width:0}.per .arr{flex:0 0 auto;padding:0 6px}}
 html{overflow-x:hidden}
-.help>*{max-width:75ch}.help h3{margin:18px 0 6px}.help li{margin:4px 0}#whoSeg{order:4}
+.help>*{max-width:75ch}.help .panel h2,.help h2:not(:first-child){font-size:17px;margin:22px 0 6px}.drop h2{font-size:17px;margin-bottom:8px}.help li{margin:4px 0}#whoSeg{order:4}
 .swipe{touch-action:pan-y;transition:transform .15s}
 .swipe.r{background:color-mix(in srgb,var(--ok) 14%,var(--panel))}.swipe.l{background:color-mix(in srgb,var(--inc) 12%,var(--panel))}
 .loan .bigs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -134,7 +134,7 @@ button.chip{min-height:0;padding:0 7px;background:none;cursor:pointer}
 .chip.ok{border-color:var(--accent);color:var(--accent);border-color:var(--sz);color:var(--ink);background:var(--pale)}
 html{scroll-padding:calc(var(--sg,84px) + 10px) 0 calc(var(--sd,0px) + 10px)}
 .bulk{position:sticky;top:var(--hg,64px);z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--panel);color:var(--ink);border:2px solid var(--ink);border-radius:6px;padding:10px 14px;margin-bottom:10px}
-.bulk select{width:auto;min-width:220px;min-height:40px;padding:6px 8px;color:var(--ink);background:var(--bg);border:1px solid var(--rule)}
+.bulk select{width:auto;min-width:220px;min-height:40px;padding:6px 8px;color:var(--ink);background:var(--bg);border:1px solid var(--sz)}
 .bulk select option,.bulk select optgroup{color:var(--ink);background:var(--panel)}
 .bulk button{min-height:40px}
 .bulk .link{color:var(--ink)}
@@ -146,7 +146,7 @@ html{scroll-padding:calc(var(--sg,84px) + 10px) 0 calc(var(--sd,0px) + 10px)}
 .tx .who{font-weight:500;overflow-wrap:anywhere}
 .tx .what{font-size:13px;color:var(--mute);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .tx select{min-height:38px;padding:6px 8px;font-size:14px}
-.tx .sc{min-height:38px;padding:4px;font-size:13px;border-color:var(--rule)}
+.tx .sc{min-height:38px;padding:4px;font-size:13px;border-color:var(--sz)}
 .tx .sc.f{background:var(--ink);color:var(--bg)}
 .tx .a{font-weight:700;text-align:right}
 .tx .a small{display:block;font-weight:400;font-size:13px;color:var(--mute)}
@@ -172,7 +172,7 @@ html{scroll-padding:calc(var(--sg,84px) + 10px) 0 calc(var(--sd,0px) + 10px)}
 .list2 .dd{font-variant-numeric:tabular-nums;font-weight:700;min-width:52px}
 .list2 .dd small{display:block;font-weight:400;font-size:13px;color:var(--mute)}
 .list2 .nm{overflow:hidden;text-overflow:ellipsis}
-.list2 .nm small{display:block;color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list2 .nm small{display:block;color:var(--mute);font-size:13px;overflow-wrap:anywhere}
 .list2 .am{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .list2 .am small{display:block;font-size:13px;color:var(--mute)}
 .list2 .off{color:var(--mute)}
@@ -243,7 +243,7 @@ nav.tabs button{flex:1 1 0;min-width:0;min-height:60px;border:0;border-top:4px s
 nav.tabs button[aria-current=page]{font-weight:700}
 body.bez-firmy nav.tabs [data-v=firma],body.bez-firmy .tylko-firma,body.bez-firmy #fScope{display:none!important}
 @media(max-width:899px){
-nav.tabs{background:var(--bg);border-top:1px solid var(--sz)}nav.tabs button{color:var(--szt)}nav.tabs button[aria-current=page]{color:var(--txt);border-top-color:var(--zo)}
+nav.tabs{background:var(--bg);border-top:1px solid var(--sz)}nav.tabs button{color:var(--szt)}nav.tabs button[aria-current=page]{color:var(--txt);border-top-color:var(--zn)}
 nav.tabs .marka{display:none}
 #sync{flex:1 1 100%;order:5;margin-top:-10px}#whoSeg{order:6}}
 @media(min-width:900px){
@@ -298,7 +298,7 @@ i.s-r{background:var(--zo)}i.s-p{background:light-dark(#fff3c4,#6b5a1c)}i.s-z{ba
 @media(max-width:420px){.slupy>div{font-size:12px}.slupy b{font-size:12.5px}}
 .rok{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));align-items:end}
 .rok button{border:0;background:none;font-weight:400;padding:0 2px;min-height:0;height:124px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;font-size:13px;color:var(--mute);border-radius:0}
-.rok i{width:100%;background:var(--lig)}.rok button[aria-pressed=true]{color:var(--ink);font-weight:750}.rok button[aria-pressed=true] i{background:var(--zn)}.rok button:not(:disabled):hover i{background:var(--mid)}.rok button[aria-pressed=true]:hover i{background:var(--zn)!important}
+.rok i{width:100%;background:light-dark(#8a7000,#8f7d3a)}.rok button[aria-pressed=true]{color:var(--ink);font-weight:750}.rok button[aria-pressed=true] i{background:var(--zn)}.rok button:not(:disabled):hover i{background:var(--mid)}.rok button[aria-pressed=true]:hover i{background:var(--zn)!important}
 .rok button:disabled,.arr:disabled{opacity:.6;cursor:default}
 .lata{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:center;margin-top:6px}.lata .arr{border:0;background:none;font-size:26px;line-height:1;padding:0;min-width:44px}.lata b{color:var(--ink)}
 .kat,.bu{display:grid;gap:7px;width:100%;border:0;border-bottom:1px solid var(--rule);background:none;border-radius:0;padding:12px 0;text-align:left}
@@ -336,14 +336,14 @@ i.s-r{background:var(--zo)}i.s-p{background:light-dark(#fff3c4,#6b5a1c)}i.s-z{ba
 .gora p{margin:0;max-width:72ch}.gora .kpis{border:0;margin:0;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:18px 20px}.gora .kpi{padding:0}.gora:has(>.kpis.hidden:only-child){display:none}#shBal .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 .nadk{padding:12px var(--bok) 0}.nadk>*{max-width:560px}
 /* Wydatki: na telefonie szczegóły zastępują listę kategorii, na szerszym ekranie stoją obok */
-@media(max-width:699px){.obok .wlewo{display:none}}@media(min-width:700px){.obok #wWroc{display:none}}.kat[aria-current=true],.kat[aria-current=true]:hover{background:var(--pale);box-shadow:-10px 0 var(--pale),10px 0 var(--pale)}
+@media(max-width:699px){.obok .wlewo{display:none}}@media(max-width:699px){.w-szer{display:none}}@media(min-width:700px){.w-tel{display:none}}.kat[aria-current=true],.kat[aria-current=true]:hover{background:var(--pale);box-shadow:-10px 0 var(--pale),10px 0 var(--pale)}
 .skad{display:grid}.skad div{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--rule)}.skad span:first-child{min-width:0;overflow-wrap:anywhere}.skad .num{flex:none}.skad small{display:block;color:var(--mute);font-size:14px}.skad .raz{font-weight:750;font-size:19px;border-bottom:0;border-top:2px solid var(--ink);margin-top:-1px}
 input[type=range]{padding:0;border:0;background:none;accent-color:var(--ink);min-height:44px}
 .prz{display:flex;justify-content:space-between;align-items:center;gap:14px;border-top:1px solid var(--rule);padding:12px 0}.prz span{display:grid}.prz small{color:var(--mute);font-size:14px}
 .prz button{flex:0 0 auto;width:56px;min-height:32px;height:32px;padding:3px;border:0;border-radius:99px;background:var(--mute);position:relative}.prz button::after{content:"";position:absolute;inset:-8px}
 .prz button i{display:block;width:26px;height:26px;border-radius:50%;background:var(--pole);transition:transform .15s}.prz button[aria-checked=true]{background:var(--ink)}.prz button[aria-checked=true] i{transform:translateX(24px)}
 .wybor{display:grid;gap:8px}.wybor button{display:grid;text-align:left;color:var(--ink);font-weight:400}.wybor small{color:var(--mute);font-size:14px}
-#toast{display:flex;gap:14px;align-items:center}#toast button{background:none;color:inherit;border:0;text-decoration:underline;font-weight:700;padding:0 6px;min-height:36px}
+#toast{display:flex;gap:2px 14px;align-items:center;flex-wrap:wrap}#toast button{white-space:nowrap}#toast button{background:none;color:inherit;border:0;text-decoration:underline;font-weight:700;padding:0 6px;min-height:36px}
 #v-tx .per{margin-bottom:10px}
 .loan .bigs{background:none;gap:18px 20px;margin:0;align-content:start}.loan .bigs>div{padding:0}.loan+.loan{margin-top:var(--sek)}.loan .prog{margin:4px 0;width:100%}#loanAdd{justify-self:start}.loan .bigs .v{font-stretch:84%}
 body.lite .nolite,body.lite #fScope,body.lite #fixScopeNote,body.lite #catTbl th:nth-child(4),body.lite #catTbl td:nth-child(4),body.bez-wspolnych .dzielenie,body.bez-wspolnych label:has(>#fShared){display:none!important}
@@ -396,6 +396,23 @@ input[type=checkbox]{width:22px!important;height:22px;margin:0!important;flex:no
 .bulk{padding:8px 12px;gap:4px 8px}.bulk .bsum{font-size:13px}.bulk select{flex:1 1 140px;width:auto}
 #ownTbl td:has(select){grid-column:1/-1}.per #perSel{flex:1 1 100%;max-width:none}
 }
+/* Transakcje na telefonie: okres w jednym wierszu, „Kategorie” obok „Filtry”, dodatkowe sumy po „Więcej” – lista zaczyna się wyżej */
+.sumx .wsu{display:none}
+@media(max-width:700px){
+.txwrap{display:flex;flex-wrap:wrap;gap:0 16px}.txmain{display:contents}.txwrap>*,.txmain>*{flex:1 1 100%}.txmain>.per,.txmain>.filters{order:-2}
+.txwrap>.tree,.txmain>.adv{order:-1;flex:1 1 calc(50% - 8px);border:0;border-bottom:1px solid var(--rule);margin:0 0 8px;padding:0}.txwrap>.tree:has(details[open]),.txmain>.adv[open]{flex-basis:100%}
+.txmain>.filters{margin-bottom:0}.per{flex-wrap:nowrap}.per[data-per=custom]{flex-wrap:wrap}.per[data-per=month] #perSel{flex:0 0 96px;padding:6px 4px}.per #month{padding:6px 4px 6px 8px}
+.sumx{align-items:center;margin-bottom:4px}.sumx .wsu{display:inline-flex;align-items:center}.sumx:not(.pelne) .dod{display:none}.txmain>.sum{margin-bottom:4px}
+}
+/* przyciski okna są zawsze widoczne, także przy długiej liście */
+@media(min-height:501px){#dlg .btns{position:sticky;bottom:-22px;margin:16px -22px -22px;padding:12px 22px 22px;background:var(--okno);z-index:1}}
+/* komunikat nie może zasłaniać przycisków okna */
+body:has(#dlg:not(.hidden)) #toast{bottom:auto;top:calc(12px + env(safe-area-inset-top))}
+#addBtn:not(.primary){border-color:var(--pi);font-weight:600}
+.pryw a{display:inline-flex;align-items:center;min-height:44px}#advClr{min-height:44px}
+.sets td.c input[type=checkbox]{width:24px!important;height:24px}
+@media(min-width:900px) and (pointer:fine){.panel summary{padding:6px 0!important}}
+#dRodz,#mRodz{margin-bottom:4px}
 /* TELEFON POZIOMO: nagłówek przewija się z treścią, menu jest niskie, więc zostaje miejsce na dane */
 @media(max-height:500px){
 .wielka,.kw{font-size:44px}.gora{padding-bottom:20px}#dlg{padding:8px}#dlg .panel{padding:16px 20px;max-height:calc(100dvh - 16px)}

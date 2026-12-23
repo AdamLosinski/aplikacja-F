@@ -148,6 +148,21 @@
     prawda(Object.values(db.tx).filter(t => DF.matchesKey(t, rk)).every(t => /NETFLIX/.test(t.title)), '„podobne do Netflix” obejmuje inne sklepy');
     rowne(DF.label(n), 'NETFLIX.COM', 'nazwa na liście');
   });
+  await test('Ręczny wpływ powiększa wpływy, a wydatek wydatki', () => {
+    const db = DF.emptyDb(); const inc = DF.addManual(db, { date: '2026-12-05', title: 'Premia', amount: 1000, inc: true, cat: 'Wynagrodzenie' }), exp = DF.addManual(db, { date: '2026-12-06', title: '', amount: 40, cat: 'Inne wydatki' });
+    const s = DF.summary(db, Object.values(db.tx), 'cash', 'all'); rowne([inc.amount, exp.amount, s.inc, s.exp], [1000, -40, 1000, 40], 'kwoty');
+  });
+  await test('Wolne środki do dnia wypłaty: rachunki do tego dnia, bez samej wypłaty', () => {
+    const db = baza(), d = '2026-12-22', a = DF.freeCash(db, d), b = DF.freeCash(db, d, '2027-01-10');
+    rowne([a.end, b.end], ['2026-12-31', '2027-01-10'], 'dzień końcowy'); prawda(b.items.length > a.items.length, 'rachunki ze stycznia'); prawda(b.items.every(u => u.date <= '2027-01-10'), 'nic po terminie');
+    const w = DF.freeCash(db, d, '2027-01-03'); rowne(w.items.filter(u => u.kind === 'inc').length, 0, 'wypłata z 1 stycznia przy końcu okresu 3 stycznia');
+  });
+  await test('Firma: biuro rachunkowe nie jest składką ZUS, a nieznany podatek odejmuję jako średnią', () => {
+    const db = DF.emptyDb(), kat = 'Firma: ZUS i księgowość'; db.own.f = { id: 'f', name: 'Firmowe', type: 'business', ibans: [], points: [{ date: '2026-12-01', amount: 10000 }], upd: 1 };
+    for (let i = 6; i < 12; i++) for (const [d, ti, v] of [['19', 'ZUS', -1650], ['10', 'Biuro rachunkowe faktura', -450]]) { const id = 'x' + i + d; db.tx[id] = { id, acc: 'k', date: '2026-' + p2(i) + '-' + d, book: '', title: ti, cp: ti, cpAcc: '', amount: v, cur: 'PLN', cat: kat, scope: 'firma', by: 'manual', manual: true }; }
+    rowne(Math.round(DF.taxAverages(db, '2026-12-02', 6).zus), 1650, 'średni ZUS'); prawda(DF.detectFixed(db, '2026-12-02').some(f => f.amount === 450), 'księgowość jako stały koszt');
+    const r = DF.firmWithdraw(db, '2026-12-02'), z = r.items.find(i => i.type === 'zus'); rowne([z.amount, z.src], [1650, 'avg'], 'ZUS z tego miesiąca'); rowne(r.can, r.bal - r.items.reduce((s, i) => s + i.amount, 0), 'kwota do wypłaty');
+  });
   await test('Erste i Revolut: nazwy sklepów bez zmian', () => {
     rowne(DF.merchantKey({ title: 'PŁATNOŚĆ KARTĄ 43.00 PLN NETFLIX.COM', src: 'erste' }), 'netflix', 'Erste'); rowne(DF.merchantKey({ title: 'Biedronka', src: 'revolut' }), 'biedronka', 'Revolut');
   });
@@ -381,6 +396,35 @@
       q('#gearBtn').click(); q('#v-ust [data-v="set:has"]').click(); const zm = (a, b) => { q('#newPw').value = a; q('#newPw2').value = b; q('#chPw').click(); return q('#pwErr').textContent; };
       prawda(/za krótkie/.test(zm('krotkie', 'krotkie')), 'za krótkie'); prawda(/różnią/.test(zm('nowe-haslo-456', 'nowe-haslo-465')), 'literówka'); prawda(await dane(), 'stare hasło nadal działa po literówce');
       zm('nowe-haslo-456', 'nowe-haslo-456'); await zapis('nowe hasło', d => d.tx, 'nowe-haslo-456'); rowne(q('#newPw').value + q('#newPw2').value, '', 'puste pola po zmianie');
+    } finally { await sprzataj(); }
+  });
+
+  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) await test(nazwa + ': ręczny wpływ i jego poprawianie, niezapisane zmiany, „Tylko ten raz”, cofanie zatwierdzeń, okres i sumy list', async () => {
+    let f; try {
+      const db = baza(); if (lite) DF.liteCats(db); db.settings.wizard = 1; db.settings.cycle = { day: 10 }; DF.recategorize(db); const s = crypto.getRandomValues(new Uint8Array(16));
+      await idb(ns + 'df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
+      f = await otworz(url); const q = x => f.contentDocument.querySelector(x), qq = x => [...f.contentDocument.querySelectorAll(x)], W = f.contentWindow, guzik = t => qq('#dlgBtns button').find(b => b.textContent === t), ek = v => q(`nav.tabs [data-v=${v}]`).click(), wpisz = (x, v) => { q(x).value = v; q(x).dispatchEvent(new W.Event('input', { bubbles: true })); }, okno = () => !q('#dlg').classList.contains('hidden');
+      await az(() => !q('#lockForm').classList.contains('hidden') && q('#witaj').classList.contains('hidden'), 'formularz hasła'); q('#pokazPw1').click(); rowne(q('#pw').type, 'text', 'Pokaż hasło'); q('#pw').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await czekaj(300);
+      const dane = async () => (await DF.decrypt(await kopiaLok(ns), HASLO)).db, zapis = async (co, fn) => { const t = Date.now(); for (;;) { let v; try { v = fn(await dane()); } catch (e) {} if (v) return; if (Date.now() - t > 15000) throw new Error('nie zapisano: ' + co); await czekaj(150); } }, premia = d => Object.values(d.tx).find(t => /^Premia/.test(t.title));
+      // ten sam dzień końcowy na Starcie i w Planie
+      ek('start'); const doS = q('#kWolne').closest('section').querySelector('h2').textContent.replace('Wolne do ', ''); prawda(/^10 /.test(doS), 'Start do wypłaty: ' + doS); ek('plan'); prawda(q('#v-plan .kn').textContent.endsWith(doS), 'Plan do tego samego dnia');
+      // ręczny wpływ ze Startu; okno z wpisanymi danymi nie znika od kliknięcia obok
+      ek('start'); q('#addBtn').click(); q('#dlgB [data-a=cash]').click(); { const x = f.contentDocument.activeElement; prawda(q('#dlgB').contains(x) && x.getClientRects().length, 'fokus w oknie: ' + x.id); }; q('#mRodz [data-r=inc]').click(); prawda(qq('#mCat option').some(o => o.value === 'Wynagrodzenie') && !qq('#mCat option').some(o => /Podróże/.test(o.value)), 'kategorie wpływów');
+      wpisz('#mTitle', 'Premia testowa'); wpisz('#mAmt', '1000'); q('#mCat').value = 'Wynagrodzenie'; q('#dlg').click(); prawda(okno() && /niezapisane/.test(q('#dlgErr').textContent), 'ostrzeżenie'); guzik('Dodaj').click(); await czekaj(60); prawda(!okno(), 'zamknięte'); await zapis('wpływ', d => premia(d).amount === 1000);
+      // poprawianie wpisu
+      ek('wyd'); q('#wWpl').click(); prawda(/wpływy/.test(q('#wSuma').textContent), 'suma listy'); qq('#v-wyd [data-tx]').find(b => /Premia testowa/.test(b.innerText)).click(); rowne(q('#dAmt').value, '1000', 'kwota w oknie'); wpisz('#dAmt', '1200,'); wpisz('#dAmt', '1200'); wpisz('#dTitle', 'Premia poprawiona'); guzik('Zapisz').click(); await czekaj(60); await zapis('poprawka', d => premia(d).amount === 1200 && premia(d).title === 'Premia poprawiona');
+      qq('#v-wyd [data-tx]').find(b => /Premia poprawiona/.test(b.innerText)).click(); q('#dRodz [data-r=exp]').click(); guzik('Zapisz').click(); await czekaj(60); await zapis('zmiana na wydatek', d => premia(d).amount === -1200);
+      // wydatek zapisany z kategorią wpływu trafia na Start do poprawienia
+      ek('start'); 
+      // „Tylko ten raz”
+      const rg = async () => (await dane()).rules.filter(r => !r.deleted && String(r.id).startsWith('u')).length, r0 = await rg(); for (let i = 0; i < 12 && !q('#sprawa [data-kat]:not(.primary)'); i++) q('#sprawa [data-pozniej]').click();
+      const kt = q('#sprawa [data-kat]:not(.primary)'); if (kt) { kt.click(); const raz = qq('#toast button').find(b => b.textContent === 'Tylko ten raz'); prawda(raz && /Zapamiętam/.test(q('#toast').textContent), 'informacja o zasadzie'); raz.click(); await czekaj(1200); rowne(await rg(), r0, 'bez nowej zasady'); }
+      // okres i cofanie zatwierdzenia
+      ek('wyd'); q('#wFil').click(); q('#perSel').value = 'all'; q('#perSel').dispatchEvent(new W.Event('change')); prawda(q('#month').classList.contains('hidden') && /cała historia/.test(q('#txSum').textContent), 'cała historia'); const todo = () => qq('#txList [data-ok]').length, t0 = todo();
+      if (t0) { q('#selAll').click(); q('#bulkOk').click(); rowne(todo(), 0, 'zatwierdzone'); q('#toast button').click(); rowne(todo(), t0, 'cofnięte zatwierdzenie'); }
+      q('#perSel').value = 'month'; q('#perSel').dispatchEvent(new W.Event('change')); prawda(!q('#month').classList.contains('hidden'), 'powrót do miesiąca');
+      // dzień poza zakresem i zamknięcie bez zapisu za drugim razem
+      ek('plan'); q('#plStale').click(); q('#fixAdd').click(); wpisz('#fxN', 'Test'); wpisz('#fxA', '10'); wpisz('#fxD', '99'); guzik('Zapisz').click(); await czekaj(60); prawda(okno() && /od 1 do 31/.test(q('#dlgErr').textContent), 'dzień 99'); wpisz('#fxD', '9'); const esc1 = () => f.contentDocument.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Escape' })); esc1(); prawda(okno(), 'pierwszy Escape'); esc1(); prawda(!okno(), 'drugi Escape');
     } finally { await sprzataj(); }
   });
 

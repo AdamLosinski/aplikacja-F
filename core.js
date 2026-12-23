@@ -842,7 +842,7 @@
     if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name: partner ? 'Płaci: ' + ((db.settings.partner || {}).label || 'druga osoba') : 'Gotówka / ręczne', cur: 'PLN', scope: 'prywatne' };
     const t = {
       id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), acc: id, date: o.date, book: o.date,
-      title: o.title || '', cp: '', cpAcc: '', amount: -Math.abs(amt(o.amount)), cur: 'PLN', src: 'manual', manual: true, by: 'manual',
+      title: o.title || '', cp: '', cpAcc: '', amount: (o.inc ? 1 : -1) * Math.abs(amt(o.amount)), cur: 'PLN', src: 'manual', manual: true, by: 'manual',
       cat: o.cat, scope: o.scope || 'prywatne', payer: partner ? 'partner' : 'me', split: o.split ?? (partner ? 0.5 : null), upd: Date.now()
     };
     db.tx[t.id] = t; return t;
@@ -1341,7 +1341,7 @@
       if (t.deleted || t.xfer || t.date < from || t.date > asOf) continue;
       const k = kindOf(db, t.cat); if (k === 'tr' || k === 'sav') continue;
       if (t.amount > 0 && k === 'exp') continue;
-      if (taxCatType(db, t.cat)) continue; // ZUS, PIT, VAT – zmienne kwoty, liczone osobno (taxAverages)
+      if (taxCatType(db, t.cat) && (taxOfTx(db, t) || taxKind(t))) continue; // ZUS, PIT, VAT – zmienne kwoty, liczone osobno (taxAverages)
       const key = fixedKey(t), e = g[key] = g[key] || { key, txs: [] };
       e.txs.push(t);
     }
@@ -1395,11 +1395,16 @@
     const c = catOf(db, cat); if (!c || c.kind !== 'exp' || (c.scope !== 'firma' && !/^firma/i.test(c.name))) return '';
     const n = norm(c.name); return /\bzus\b/.test(n) ? 'zus' : /\bpit\b|ryczalt|dochodow/.test(n) ? 'pit' : /\bvat\b/.test(n) ? 'vat' : '';
   }
+  // rodzaj podatku dla transakcji; w kategorii wspólnej z księgowością (np. „Firma: ZUS i księgowość”) biuro rachunkowe nie jest składką
+  function taxOfTx(db, t) {
+    const k = taxCatType(db, t.cat); if (!k || !/ksiegow/.test(norm(t.cat))) return k;
+    const r = taxKind(t); return r === 'us' ? '' : r;
+  }
   // średnia miesięczna z n pełnych miesięcy przed asOf (tylko miesiące, w których są jakiekolwiek transakcje)
   function monthsWithData(db, from, to) { const ms = new Set(); for (const t of Object.values(db.tx)) if (!t.deleted && t.date >= from && t.date < to) ms.add(t.date.slice(0, 7)); return Math.max(1, ms.size); }
   function taxAverages(db, asOf, n) {
     n = n || 6; const cur = asOf.slice(0, 7) + '-01', from = addM(asOf.slice(0, 7), -n) + '-01', s = { zus: 0, pit: 0, vat: 0 };
-    for (const t of Object.values(db.tx)) { if (t.deleted || t.xfer || t.date < from || t.date >= cur) continue; const k = taxCatType(db, t.cat); if (k) s[k] -= pln(db, t); }
+    for (const t of Object.values(db.tx)) { if (t.deleted || t.xfer || t.date < from || t.date >= cur) continue; const k = taxOfTx(db, t); if (k) s[k] -= pln(db, t); }
     const m = monthsWithData(db, from, cur); return { zus: Math.max(0, s.zus / m), pit: Math.max(0, s.pit / m), vat: Math.max(0, s.vat / m), months: m };
   }
   // przeciętne wypłaty z firmy na konta prywatne (przelewy firmowe → bieżące prywatne, netto)
@@ -2022,12 +2027,14 @@
     return ownList(db).map(o => { const f = balanceFn(db, o), bal = f ? f(asOf) : null, cur = accCur(db, o), r = cur === 'PLN' ? 1 : ((db.settings || {}).rates || {})[cur];
       return { o, bal, cur, rate: r || null, pl: bal == null ? null : r ? Math.round(bal * r * 100) / 100 : null }; }).filter(x => x.bal != null);
   }
-  function freeCash(db, asOf) {
+  // doWyplaty: dzień wypłaty z ustawień; sama wypłata (także kilka dni wcześniej) to już pieniądze na następny okres, więc jej nie doliczam
+  function freeCash(db, asOf, doWyplaty) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
-    const endM = monthEndIso(asOf), bals = accBalances(db, asOf).filter(x => x.o.type === 'personal');
-    const bal = bals.reduce((s, x) => s + (x.pl || 0), 0), up = upcoming(db, asOf, 40).filter(u => u.date <= endM && u.scope !== 'firma');
+    const przed = doWyplaty ? new Date(new Date(doWyplaty + 'T12:00').getTime() - 4 * 864e5).toISOString().slice(0, 10) : '';
+    const endM = doWyplaty || monthEndIso(asOf), bals = accBalances(db, asOf).filter(x => x.o.type === 'personal');
+    const bal = bals.reduce((s, x) => s + (x.pl || 0), 0), up = upcoming(db, asOf, 40).filter(u => u.date <= endM && u.scope !== 'firma' && !(przed && u.kind === 'inc' && u.date > przed));
     const out = up.filter(u => u.kind !== 'inc').reduce((s, u) => s + (u.amount || 0), 0), inn = up.filter(u => u.kind === 'inc').reduce((s, u) => s + (u.amount || 0), 0);
-    return { has: bals.length > 0, bal, out, inn, free: bal - out + inn, items: up, accs: bals };
+    return { has: bals.length > 0, bal, out, inn, free: bal - out + inn, items: up, accs: bals, end: endM };
   }
   const monthEndIso = d => { const x = new Date(+d.slice(0, 4), +d.slice(5, 7), 0); return x.getFullYear() + '-' + pad2(x.getMonth() + 1) + '-' + pad2(x.getDate()); };
   // ile można wypłacić z firmy: saldo − zobowiązania płatne do końca miesiąca (z rozbiciem na pozycje)
@@ -2052,8 +2059,9 @@
         if (u.date <= endN) { const zn = u.amount != null, sr = zn ? 0 : Math.round(avg[type] || 0); next.push({ type, name: u.name, date: u.date, amount: zn ? u.amount : sr, src: zn ? (u.src === 'infakt' ? 'infakt' : 'est') : sr ? 'avg' : 'none', est: u.est }); }
         continue;
       }
-      if (!u.amount) unknown++;
-      items.push({ type, name: u.name, date: u.date, amount: u.amount || 0, src: u.src === 'infakt' ? 'infakt' : u.src === 'est' ? 'est' : 'none', overdue: !!u.overdue, est: u.est });
+      // bez znanej kwoty odkładam średnią z 6 miesięcy – tak samo jak przy następnym miesiącu i na liście terminów
+      const zn = u.amount != null, sr = zn ? 0 : Math.round(avg[type] || 0); if (!zn && !sr) unknown++;
+      items.push({ type, name: u.name, date: u.date, amount: zn ? u.amount : sr, src: zn ? (u.src === 'infakt' ? 'infakt' : 'est') : sr ? 'avg' : 'none', overdue: !!u.overdue, est: u.est });
     }
     // 2) VAT za bieżący miesiąc (płatny 25. następnego) – tylko informacyjnie albo gdy opt.accrued
     let accrued = null;
@@ -2087,6 +2095,6 @@
   const DF = { inView, loanCapsReset, overpays, overpay, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, changedKeys, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxOfTx, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);

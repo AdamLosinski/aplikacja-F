@@ -8,7 +8,7 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 2. **Google Cloud** – zgoda na to, żeby aplikacja mogła czytać i zapisywać pliki na Twoim Dysku.
 3. **Pierwsze uruchomienie** na komputerze i na telefonie.
 
-> Chcesz najpierw tylko zobaczyć, jak działa? Otwórz `index.html` w Chrome/Edge, wpisz dowolne hasło i kliknij **Tryb lokalny**. Wczytaj CSV: Wydatki → Dodaj → Wyciąg z banku. Dane zostaną wtedy tylko w tej przeglądarce.
+> Chcesz najpierw tylko zobaczyć, jak działa? Otwórz `index.html` w Chrome/Edge, wpisz dowolne hasło i kliknij **Otwórz z tego urządzenia**. Wczytaj CSV: Wydatki → Dodaj → Wyciąg z banku. Dane zostaną wtedy tylko w tej przeglądarce.
 
 ---
 
@@ -70,7 +70,7 @@ Konfiguracja jest jednorazowa i zajmuje ok. 20 minut. Składa się z trzech czę
 
 ## Co gdzie jest
 
-- **Start** – jedna sprawa do zrobienia naraz, wolne środki do końca miesiąca, kwota do wypłaty z firmy i podsumowanie miesiąca.
+- **Start** – jedna sprawa do zrobienia naraz, wolne środki do wypłaty albo do końca miesiąca, kwota do wypłaty z firmy i podsumowanie miesiąca.
 - **Wydatki** – na co poszły pieniądze: miesiąc wybierasz na wykresie, potem kategorię. Tu jest też **Dodaj** (wyciąg, gotówka, wspólny wydatek, licznik).
 - **Plan** – rachunki, budżety, prognoza, czynsz i media.
 - **Majątek** – konta, oszczędności, inwestycje i kredyt.

@@ -27,15 +27,16 @@
         <label for="pw2" id="pw2L">Nie ma tu jeszcze danych, więc to nowe hasło. Powtórz je i zapisz, bo nie da się go odzyskać</label>
         <input id="pw2" type="password" autocomplete="new-password">
       </div>
+      <label class="chkl"><input type="checkbox" id="pokazPw1"> Pokaż hasło</label>
       <p id="pwUwaga" class="uwaga hidden"><b>Zapisz to hasło w bezpiecznym miejscu.</b> Nie da się go odzyskać, a bez niego nie otworzysz swoich danych.</p>
       <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--ink);margin-top:14px"><input type="checkbox" id="trustChk" style="width:auto;min-height:0"> Zapamiętaj to urządzenie na
-        <select id="trustDays" aria-label="Na jak długo zapamiętać" style="width:auto;min-height:36px;padding:4px 8px"><option value="1">1 dzień</option><option value="7">7 dni</option><option value="14" selected>14 dni</option><option value="30">30 dni</option></select></label>
+        <select id="trustDays" aria-label="Na jak długo zapamiętać" style="width:auto;padding:4px 8px"><option value="1">1 dzień</option><option value="7">7 dni</option><option value="14" selected>14 dni</option><option value="30">30 dni</option></select></label>
       <p class="small mute" style="margin:4px 0 0">Na zaufanym urządzeniu aplikacja otworzy się bez hasła. Nie zaznaczaj na cudzym ani wspólnym komputerze.</p>
       <p id="wTel" class="uwaga na-tel hidden"><b>Zaczynasz na telefonie?</b> Wyciąg z Erste i mBanku najłatwiej pobrać na komputerze. Wybierz wtedy Dysk Google, a te same dane otworzysz na obu urządzeniach. Do Revoluta wystarczy telefon.</p>
       <div class="err" id="lockErr" role="alert"></div>
       <div class="row" id="lockBtns" style="margin-top:16px">
         <button class="primary" id="btnDrive" type="submit">Otwórz z Dysku Google</button><small id="btnDriveO" class="mute hidden">Dane masz też na innych urządzeniach i nie znikną razem z telefonem. Google zapyta o zgodę; widzę tylko pliki, które sam utworzę.</small>
-        <button id="btnLocal" type="button">Tryb lokalny</button><small id="btnLocalO" class="mute hidden">Bez konta Google. Dane są tylko w tej przeglądarce i znikną, gdy wyczyścisz jej dane. Na Dysk możesz przejść później.</small>
+        <button id="btnLocal" type="button">Otwórz z tego urządzenia</button><small id="btnLocalO" class="mute hidden">Bez konta Google. Dane są tylko w tej przeglądarce i znikną, gdy wyczyścisz jej dane. Na Dysk możesz przejść później.</small>
       </div>
       <button class="link hidden" id="lockWroc" type="button">Wróć</button>
     </form>
@@ -81,7 +82,7 @@
  <div class="txwrap">
   <aside class="tree"><button class="tfold" id="treeFold" type="button"></button><details id="treeBox" open><summary id="treeSum">Kategorie</summary><div id="catTree"></div></details></aside>
   <div class="txmain">
-  <div class="per"><select id="perSel" aria-label="Okres"><option value="month">Miesiąc</option><option value="custom">Własny okres</option></select>
+  <div class="per"><select id="perSel" aria-label="Okres"><option value="month">Miesiąc</option><option value="custom">Własny okres</option><option value="all">Cała historia</option></select>
   <button id="mPrev" class="arr" aria-label="Poprzedni miesiąc">‹</button><input id="month" type="month" aria-label="Miesiąc"><button id="mNext" class="arr" aria-label="Następny miesiąc">›</button>
   <span id="perCustom" class="hidden"><input id="pFrom" type="date" aria-label="Od"> – <input id="pTo" type="date" aria-label="Do"></span></div>
   <div class="filters">
@@ -94,7 +95,7 @@
     <select id="fAcc" aria-label="Konto"></select>
     </div>
   <div class="row small" style="margin-bottom:10px">
-    <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fAll" style="width:auto;min-height:0"> cała historia</label>
+    <input type="checkbox" id="fAll" class="hidden" tabindex="-1" aria-hidden="true">
     <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fOther" style="width:auto;min-height:0"> tylko „Inne” do przejrzenia</label>
     <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="fShared" style="width:auto;min-height:0"> tylko wspólne</label>
   </div>
@@ -148,7 +149,7 @@
         <button class="primary" id="scan">Sprawdź folder teraz</button>
       </div>
       <div class="drop" id="drop">
-        <h3>Wczytaj plik z tego urządzenia</h3>
+        <h2>Wczytaj plik z tego urządzenia</h2>
         <p class="mute small">Plik CSV z Erste, mBanku albo Revoluta. Może być też ZIP z kilkoma wyciągami.<span class="z-mysza"> Możesz go tu przeciągnąć.</span></p>
         <label class="btn glowny"><input type="file" id="file" class="ukryte" accept=".csv,text/csv,.zip,application/zip" multiple>Wybierz plik</label>
       </div>
@@ -214,7 +215,7 @@
   </div></div>
   <div class="panel ifkR">
     <h2>Brakujące faktury kosztowe</h2>
-    <p class="note">Wydatki z zakresu „firma”, do których nie znalazłem dokumentu w kosztach inFaktu (po kwocie i dacie, nazwie sprzedawcy albo numerze konta). Dodaj fakturę w inFakcie albo oznacz, że jej nie potrzeba. Płatności podatków i ZUS pomijam.</p>
+    <p class="note">Wydatki z zakresu „firma”, do których nie znalazłem dokumentu w kosztach inFaktu (po kwocie i dacie, nazwie sprzedawcy albo numerze konta). Dodaj fakturę w inFakcie albo wybierz „Nie potrzeba”. Płatności podatków i ZUS pomijam.</p>
     <div class="list2" id="ifkMiss"></div>
     <div class="wiecej"><button id="ifkMissMore" class="hidden">Pokaż więcej</button></div>
       <p class="small" id="ifkNoInv"></p>
@@ -225,7 +226,7 @@
 <section id="v-set" class="hidden">
   <div class="sets">
     <div class="panel wide" data-sp="kat">
-      <p class="small mute">Zmień nazwę, typ<span class="nolite"> lub oznacz kategorię jako firmową</span>. Usunięta kategoria przenosi swoje transakcje i zasady do wybranej innej.</p>
+      <p class="small mute">Zmień nazwę, typ albo grupę<span class="nolite">, możesz też oznaczyć kategorię jako firmową</span>. Usunięta kategoria przenosi swoje transakcje i zasady do wybranej innej.</p>
       <div id="nc26" class="nolite"></div>
       <div class="scroll cards" id="catTbl"></div>
       <div class="row" style="margin-top:12px"><input id="newCat" aria-label="Nazwa nowej kategorii" placeholder="Nowa kategoria" style="flex:2;min-width:180px"><select id="newKind" aria-label="Typ nowej kategorii" style="flex:1;min-width:140px"><option value="exp">wydatek</option><option value="inc">wpływ</option><option value="sav">oszczędności</option><option value="tr">pomijana (przelew)</option></select><select id="newGrp" style="flex:1;min-width:150px" aria-label="Grupa"></select><button id="addCat">Dodaj</button></div>
@@ -236,7 +237,7 @@
       <div class="row" style="margin-top:10px"><input id="newGrpName" aria-label="Nazwa nowej grupy" placeholder="Nowa grupa, np. Dzieci" style="flex:2;min-width:180px"><select id="newGrpKind" aria-label="Typ nowej grupy" style="flex:1;min-width:140px"><option value="exp">wydatki</option><option value="inc">wpływy</option><option value="sav">oszczędności</option><option value="tr">pomijane</option></select><button id="addGrp">Dodaj grupę</button></div>
     </div>
     <div class="panel wide" id="ownPanel" data-sp="konta">
-      <p class="small mute">Przelewy między tymi kontami nie są wydatkami ani wpływami. Typ decyduje, jak się liczą: <b>oszczędnościowe / inwestycyjne</b> – „Odłożone” i ekran Majątek; ${BUDZET ? '' : '<b>firmowe</b> – widać je tylko na ekranie Firma, a przelew na Twoje konto to „Wypłata z firmy”; '}<b>bieżące prywatne</b> i <b>cele w banku</b> – neutralne. Konta z wczytanych wyciągów dodają się same.</p>
+      <p class="small mute">Przelewy między tymi kontami nie są wydatkami ani wpływami. Typ decyduje, jak się liczą: <b>oszczędnościowe / inwestycyjne</b> – „Odłożone” i ekran Majątek; ${BUDZET ? '' : '<b>firmowe</b> – widać je tylko na ekranie Firma, a przelew na Twoje konto to „Wypłata z firmy”; '}<b>bieżące prywatne</b> i <b>cele w banku</b> – przelewy na nie nie zmieniają żadnej sumy. Konta z wczytanych wyciągów dodają się same.</p>
       <div class="scroll cards" id="ownTbl"></div>
       <div class="row" style="margin-top:12px"><input id="ownNewNm" aria-label="Nazwa nowego konta" placeholder="Nazwa, np. Fundusz" style="flex:2;min-width:160px"><input id="ownNewIb" aria-label="Numer rachunku nowego konta (opcjonalnie)" placeholder="Numer rachunku (opcjonalnie)" style="flex:2;min-width:200px" spellcheck="false"><select id="ownNewTp" aria-label="Typ nowego konta" style="flex:1;min-width:150px"></select><button id="ownAdd">Dodaj konto</button></div>
     </div>
@@ -245,7 +246,7 @@
       <div class="row" id="typeNames"></div>
     </div>
     <div class="panel" data-sp="konta"><h2 id="revTitle">Do sprawdzenia</h2>
-      <p class="small mute">Przelewy, które wyglądają na przelewy między Twoimi kontami, ale rachunek nie jest jeszcze przypisany. Do czasu decyzji są neutralne.</p>
+      <p class="small mute">Przelewy, które wyglądają na przelewy między Twoimi kontami, ale rachunek nie jest jeszcze przypisany. Do czasu decyzji nie liczę ich ani do wydatków, ani do wpływów.</p>
       <div class="cands" id="revList"></div>
     </div>
     <div class="panel" data-sp="para"><h2>Druga osoba i wspólne wydatki</h2>
@@ -262,7 +263,7 @@
       <div id="pairBox"></div></div>
     <div class="panel wide" data-sp="sw" id="swPanel"></div>
     <div class="panel wide" data-sp="sw" id="proxyPanel"></div>
-    <div class="panel wide" data-sp="reg"><p class="small mute">Powstają, gdy zmieniasz kategorię i zostawiasz „zapamiętaj”. Sklep czy numer rachunku nie zawsze wystarczą – dodaj warunek: słowo w opisie i/lub zakres kwoty. Zasady z warunkami są sprawdzane najpierw. Kategorie nadane automatycznie są tylko propozycjami, dopóki ich nie zatwierdzisz.</p><div class="scroll cards" id="ruleTbl"></div>
+    <div class="panel wide" data-sp="reg"><p class="small mute">Powstają, gdy wybierzesz kategorię na Starcie albo zmienisz ją w transakcjach i zostawisz „zapamiętaj”. Sklep czy numer rachunku nie zawsze wystarczą – dodaj warunek: słowo w opisie i/lub zakres kwoty. Zasady z warunkami są sprawdzane najpierw. Kategorie nadane automatycznie są tylko propozycjami, dopóki ich nie zatwierdzisz.</p><div class="scroll cards" id="ruleTbl"></div>
       <div class="row" style="margin-top:12px"><button id="recat">Przelicz kategorie</button></div></div>
     <div class="panel" data-sp="ty"><h2>Ty</h2>
       <input id="ryc" type="hidden">
@@ -270,7 +271,7 @@
       <button id="saveMisc" style="margin-top:10px">Zapisz</button>
       <p class="small" id="todoHidden" style="margin-top:12px"></p></div>
     <div class="panel" data-sp="ty"><h2>Mój dzień miesiąca</h2>
-      <p class="small mute" style="margin-top:0">Np. dzień wypłaty. Ekran Plan pokaże rachunki do tego dnia, a nie do końca miesiąca.</p>
+      <p class="small mute" style="margin-top:0">Np. dzień wypłaty. Wolne środki na Starcie i rachunki w Planie policzę do tego dnia, a nie do końca miesiąca.</p>
       <label for="cycDay">Dzień miesiąca (puste = wyłączone)</label><input id="cycDay" type="number" min="1" max="28" step="1" inputmode="numeric" placeholder="np. 10">
       <label class="row" style="gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="cycPer" style="width:auto;min-height:0;margin-top:3px"> Licz też miesiąc od tego dnia (np. przy 10: „grudzień” to 10.12–9.01) – podsumowania i Wydatki</label>
       <button id="saveCyc" style="margin-top:10px">Zapisz</button></div>
@@ -288,25 +289,25 @@
       <button id="saveDrive">Zapisz</button></div>
     <div class="panel wide help" data-sp="pomoc">
       <p style="margin-top:0">Aplikacja czyta wyciągi z Twojego banku, przypisuje wydatki do kategorii i pokazuje, co masz do zrobienia i ile możesz wydać. Dane są zaszyfrowane Twoim hasłem i zapisane na tym urządzeniu, a jeśli chcesz, także na Twoim Dysku Google.</p>
-      <h3>Pierwsze kroki</h3>
+      <h2>Pierwsze kroki</h2>
       <ol>
         <li><b>Dodaj aplikację do ekranu głównego telefonu</b> (Chrome: menu ⋮ → „Dodaj do ekranu głównego”; Safari: Udostępnij → „Do ekranu początkowego”).</li>
         <li><b>Zapisz hasło w bezpiecznym miejscu.</b> Nie da się go odzyskać. Jeśli Google pokaże „Odmowa dostępu”, napisz do osoby, która udostępniła Ci aplikację<span id="helpContact"></span>.</li>
         <li><b>Wczytaj wyciąg.</b> W banku pobierz historię jako CSV, a tutaj wybierz Wydatki → Dodaj. Najlepiej od razu kilka miesięcy wstecz.</li>
         <li><b>Nadaj kategorie na Starcie.</b> Jedna decyzja obejmuje wszystkie podobne transakcje i zostaje zapamiętana na przyszłość.</li>
       </ol>
-      <h3>Co gdzie jest</h3>
+      <h2>Co gdzie jest</h2>
       <ul>
         <li><b>Start</b>: co masz zrobić, ile możesz wydać i jak wygląda miesiąc.</li>
-        <li><b>Wydatki</b>: na co poszły pieniądze. Wybierz miesiąc na wykresie, a potem kategorię. Tu dodasz wyciąg albo wydatek gotówką.</li>
+        <li><b>Wydatki</b>: na co poszły pieniądze. Wybierz miesiąc na wykresie, a potem kategorię. Przyciskiem „Dodaj” (także na Starcie) dodasz wyciąg, wydatek gotówką albo wpływ.</li>
         <li><b>Plan</b>: rachunki, budżety i prognoza.</li>
         <li><b>Majątek</b>: konta, oszczędności, inwestycje i kredyt.</li>
         <li class="nolite"><b>Dom</b>: czynsz, media i liczniki.</li>
         <li class="tylko-firma"><b>Firma</b>: ile możesz wypłacić, podatki i faktury. Pieniędzy firmy nie ma na innych ekranach.</li>
       </ul>
-      <h3>„Opłacone”</h3>
+      <h2>„Opłacone”</h2>
       <p>Oznaczenie rachunku tylko zdejmuje go z listy. Aplikacja niczego nie płaci. Kwotę odejmuję od wolnych środków, dopóki przelewu nie ma na wyciągu.</p>
-      <h3>Prywatność</h3>
+      <h2>Prywatność</h2>
       <p>Danych nie dostaje nikt poza Tobą. Szczegóły są w <a href="${BUDZET ? '../' : ''}prywatnosc.html" target="_blank" rel="noopener">polityce prywatności</a>.</p>
     </div>
     <div class="panel wide" id="ifkConn" data-sp="ifk"></div>
