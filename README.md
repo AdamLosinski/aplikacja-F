@@ -104,6 +104,7 @@ Gdy aplikacja uzna zwykły wydatek za stałą płatność, wybierz przy nim **To
 ## Jak liczone są kwoty
 
 - **Wydatki** – kategorie wydatków (spłata karty kredytowej liczy się jako wydatek, dopóki nie importujesz wyciągów samej karty).
+- **Nadpłata kredytu** – zmniejsza dług, więc nie jest wydatkiem. Liczona osobno na ekranach Start i Wydatki; rata zostaje w wydatkach. Gdy aplikacja źle rozpozna wpłatę, popraw to w szczegółach transakcji.
 - **Odłożone** – przelewy na cele, fundusze, konto maklerskie i oszczędnościowe (netto: wpłaty minus wypłaty).
 - **Przelew własny** – pomijany w sumach (np. doładowanie Revoluta, przelewy między Twoimi kontami).
 - Kwoty w EUR i innych walutach są przeliczane po kursie z Ustawienia → Moje konta (EUR uzupełnia się z wymian w Revolucie).

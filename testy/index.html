@@ -116,6 +116,31 @@
     rowne(koszt([371, 380, 389, 398, null]), [398], 'brak płatności w grudniu'); rowne(koszt([400, 400, 400, 400, 50]), [400], 'drobna opłata'); rowne(koszt([400, 400, 400, 400, 3000]), [400], 'duży zakup');
     const dod = [['2026-09-20', 300], ['2026-10-20', 300], ['2026-11-20', 300]]; rowne(koszt([400, 400, 400, 400, null], [...dod, ['2026-12-20', 300]]), [400], 'sama dodatkowa płatność'); rowne(koszt([400, 400, 400, 400, 410], [...dod, ['2026-12-20', 300]]), [], 'koszt i dodatkowa płatność');
   });
+  // kredyt: rata 2450 co miesiąc od lipca do grudnia i dowolne dodatkowe wpłaty [dzień, kwota, tytuł]
+  const kredyt = (wiecej = [], { loan = true, bezRaty = [], ln = {} } = {}) => {
+    const s = baza(), wz = Object.values(s.tx).find(t => t.amount < 0), dodaj = (id, d, kw, title) => { s.tx[id] = { ...wz, id, date: d, book: d, amount: -kw, title, cp: 'BANK HIPOTECZNY', cpAcc: '55555555555555555555555555', cat: '', manual: false, ok: false, by: undefined, xfer: undefined }; };
+    for (let m = 7; m <= 12; m++) if (!bezRaty.includes(m)) dodaj('r' + m, '2026-' + p2(m) + '-02', 2450, 'RATA KREDYTU');
+    wiecej.forEach(([d, kw, tyt], i) => dodaj('n' + i, d, kw, tyt || 'SPLATA KREDYTU'));
+    if (loan) s.loans.l = { id: 'l', name: 'Kredyt', key: 'acc:55555555555555555555555555-', amount: 0, start: '', total: 0, rates: [{ from: '2026-01', rate: 7 }], rate: 7, bal: 300000, balDate: '2026-06-30', inst: 0, months: 240, upd: 1, ...ln };
+    DF.loanCapsReset(s); DF.recategorize(s); return s;
+  };
+  const mies = (s, m) => DF.summary(s, Object.values(s.tx).filter(t => t.date.startsWith('2026-' + p2(m))), 'cash', 'prywatne'), kr = (s, m) => [Math.round(mies(s, m).cats.Kredyty || 0), Math.round(mies(s, m).over)];
+  await test('Nadpłata kredytu nie jest wydatkiem: liczona osobno, a „Reszta” się nie zmienia', () => {
+    const bez = kredyt(), s = kredyt([['2026-11-20', 3000]]), a = mies(bez, 11), b = mies(s, 11);
+    rowne(kr(s, 11), [2450, 3000], 'rata i nadpłata'); rowne([Math.round(b.exp - a.exp), Math.round(b.left - a.left)], [0, -3000], 'wydatki bez zmian, reszta mniejsza o nadpłatę'); rowne(Math.round(DF.loanSim(s, s.loans.l, '2026-12-28').paidExtra), 3000, 'ta sama kwota na stronie Kredyt');
+    const f = Object.values(s.tx).filter(t => t.date.startsWith('2026-11')).reduce((x, t) => x + DF.contrib(s, t, 'cash', 'prywatne'), 0); rowne(Math.round(f), Math.round(b.left), 'suma pojedynczych transakcji');
+  });
+  await test('Nadpłata: sama rata, zmieniona rata, rata razem z nadpłatą i wpłata przed ratą', () => {
+    rowne(kr(kredyt(), 11), [2450, 0], 'sama rata'); rowne(kr(kredyt([['2026-12-02', 2600]], { bezRaty: [12] }), 12), [2600, 0], 'rata po zmianie oprocentowania');
+    rowne(kr(kredyt([['2026-10-02', 5450]], { bezRaty: [10] }), 10), [2450, 3000], 'rata i nadpłata jednym przelewem'); rowne(kr(kredyt([['2026-12-01', 5000]], { bezRaty: [12] }), 12), [0, 5000], 'nadpłata, zanim przyszła rata');
+    rowne(kr(kredyt([['2026-08-15', 500], ['2026-09-15', 500], ['2026-10-15', 500], ['2026-11-15', 500]]), 10), [2450, 500], 'stała nadpłata co miesiąc');
+  });
+  await test('Nadpłata: tytuł przelewu, własne oznaczenie i kredyt na zakup', () => {
+    const s = kredyt([['2026-11-20', 2450, 'NADPLATA KREDYTU']]); rowne([DF.overpay(s, s.tx.n0), DF.overpay(s, s.tx.r11)], [1, 0], 'nadpłata równa racie, rozpoznana po tytule');
+    s.tx.n0.nadp = false; DF.loanCapsReset(s); rowne(DF.overpay(s, s.tx.n0), 0, 'oznaczenie „to nie nadpłata”'); s.tx.r11.nadp = true; DF.loanCapsReset(s); rowne(DF.overpay(s, s.tx.r11), 1, 'oznaczenie „to nadpłata”');
+    const b = kredyt([['2026-11-20', 4000, 'NADPŁATA KREDYTU']], { loan: false }); b.tx.n0.cat = 'Kredyty'; DF.loanCapsReset(b); rowne(DF.overpay(b, b.tx.n0), 1, 'kredyt nieustawiony w aplikacji');
+    const z = kredyt([['2026-11-20', 3000]], { ln: { purpose: 'purchase', amount: 300000 } }); rowne([Math.round(mies(z, 11).over), Math.round(mies(z, 11).cats.Kredyty || 0)], [0, 0], 'kredyt na zakup bez zmian');
+  });
   for (const nowy of [false, true]) await test('mBank, ' + (nowy ? 'nazwa sklepu na początku' : 'nazwa sklepu w tytule') + ': każdy sklep osobno', () => {
     const db = baza({ nowy }), k = [...new Set(Object.values(db.tx).filter(t => /KARTY/.test(t.title)).map(DF.merchantKey))].sort();
     rowne(k, ['biedronka', 'netflix', 'orlen'], 'sklepy');

@@ -279,7 +279,7 @@ addEventListener('online', () => {
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && notSent) { retryN = 0; sendNow(); } });
 const rebase = () => { const R = syncRoot(); syncBase = R ? DF.snapshot(R) : null; };
-function persist() { clearTimeout(saveTimer); syncState('Zapisywanie…'); saveTimer = setTimeout(flush, 1000); }
+function persist() { if (db) DF.loanCapsReset(db); clearTimeout(saveTimer); syncState('Zapisywanie…'); saveTimer = setTimeout(flush, 1000); }
 async function flush() {
   saveTimer = null;
   if (saving) { again = true; return; }
@@ -750,6 +750,7 @@ const pct = s => Math.round(s * 100) + '%';
 const XF_TYPES = new Proxy({ unknown: 'do sprawdzenia' }, { get: (o, k) => k === 'unknown' ? o.unknown : k === 'exchange' ? 'wymiana walut' : DF.typeName(db, k) });
 function render() {
   if (!db) return;
+  DF.loanCapsReset(db); // podział wpłat na kredyt liczę od nowa po każdej zmianie danych
   document.body.classList.toggle('bez-firmy', !mod.firma); document.body.classList.toggle('bez-wspolnych', !mod.wspolne);
   const v = ui.page, g = rodzic(v), ae = document.activeElement, sek = $('#v-' + ui.view), fid = ae && sek.contains(ae) ? slad(ae) : '';
   $('#ekrT').textContent = GLOWNE[v] || STRONY[v][0]; podtytul(v === 'fix' && ui.fixScope === 'firma' ? 'firma' : '');
@@ -962,11 +963,11 @@ function renderTx() {
 function txTotals(list, sc, ty) {
   if (!list.length) return '';
   if (ty === 'xfer') { const out = list.reduce((a, t) => a + (t.amount < 0 ? -DF.pln(db, t) : 0), 0), inn = list.reduce((a, t) => a + (t.amount > 0 ? DF.pln(db, t) : 0), 0); return `<span>wysłane <b>${zl0.format(out)}</b></span><span>otrzymane <b>${zl0.format(inn)}</b></span>`; }
-  const s = DF.summary(db, list, 'cash', sc || 'all'), net = s.inc - s.exp;
-  const exps = list.filter(t => !t.xfer && t.amount < 0 && DF.kindOf(db, t.cat) === 'exp');
-  const avg = exps.length ? exps.reduce((a, t) => a - DF.pln(db, t), 0) / exps.length : 0, mx = exps.length ? Math.max(...exps.map(t => -DF.pln(db, t))) : 0;
+  const s = DF.summary(db, list, 'cash', sc || 'all'), net = s.inc - s.exp - s.over;
+  const exps = list.filter(t => !t.xfer && DF.overpay(db, t) < 1 && t.amount < 0 && DF.kindOf(db, t.cat) === 'exp');
+  const wyd = t => -DF.pln(db, t) * (1 - DF.overpay(db, t)), avg = exps.length ? exps.reduce((a, t) => a + wyd(t), 0) / exps.length : 0, mx = exps.length ? Math.max(...exps.map(wyd)) : 0;
   const raw = list.reduce((a, t) => a + DF.pln(db, t), 0);
-  return `<span>wpływy <b class="num">${zl2.format(s.inc)}</b></span><span>wydatki <b class="num">${zl2.format(s.exp)}</b></span><span>saldo <b class="num ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : '−'}${zl2.format(Math.abs(net))}</b></span>` +
+  return `<span>wpływy <b class="num">${zl2.format(s.inc)}</b></span><span>wydatki <b class="num">${zl2.format(s.exp)}</b></span>${s.over >= 0.005 ? `<span>nadpłaty kredytu <b class="num">${zl2.format(s.over)}</b></span>` : ''}<span>saldo <b class="num ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : '−'}${zl2.format(Math.abs(net))}</b></span>` +
     (exps.length ? `<span>średni wydatek <b class="num">${zl2.format(avg)}</b></span><span>największy <b class="num">${zl2.format(mx)}</b></span>` : '') +
     (Math.abs(raw - net) > 0.5 ? `<span title="Suma wszystkich kwot z listy, także przelewów między Twoimi kontami i pozycji pomijanych">suma kwot z listy <b class="num">${zl2.format(raw)}</b></span>` : '');
 }
@@ -1117,17 +1118,20 @@ function txDialog(t) {
     return dialog(DF.label(t), body, btns);
   }
   if (t.by === 'sw') return swTxDialog(t, head);
+  const ln = DF.loanOfTx(db, t), np = DF.overpay(db, t), mozeNp = t.amount < 0 && (ln ? ln.purpose !== 'purchase' : t.cat === DF.resolve(db, 'Kredyty'));
   const sk = DF.fixedKey(t), stala = DF.fixedList(db, todayIso()).find(f => f.auto && f.key === sk);
   const body = head + `<label for="dCat">Kategoria</label><select id="dCat">${catOptions(t.cat)}</select>
     ${t.amount > 0 ? '<p class="small mute" id="dRef" style="margin-top:6px"></p>' : ''}
     <div${t.split == null ? ' class="dzielenie"' : ''}><label>Wspólny wydatek z: ${esc(partnerLabel())}</label>${splitPicker(t.split, defShare())}</div>
     ${t.sw ? '<p class="note" style="margin:6px 0 0">Połączone ze Splitwise – podział pochodzi stamtąd. Zmień go w Splitwise, a tu odśwież dane.</p>' : ''}
+    ${mozeNp ? `<label class="chkl"><input type="checkbox" id="dNadp"${np === 1 ? ' checked' : ''}> to nadpłata kredytu, nie licz jej w wydatkach</label>${np > 0 && np < 1 ? `<p class="small mute" style="margin:4px 0 0">To rata razem z nadpłatą. Jako nadpłatę liczę ${zl2.format(-DF.pln(db, t) * np)}, reszta to wydatek.</p>` : ''}` : ''}
     <label for="dNote">Notatka</label><input id="dNote" value="${esc(t.note || '')}" placeholder="np. prezent dla mamy">
     ${t.src === 'manual' ? '' : '<label class="chkl"><input type="checkbox" id="dSim"> zastosuj kategorię i podział do podobnych (pokażę listę)</label>'}
     ${t.cpAcc ? '<div class="row" style="margin-top:12px"><button type="button" id="dOwn">To przelew na moje konto…</button></div>' : ''}
     ${stala ? `<p class="small mute" style="margin:12px 0 0">Rozpoznana jako ${stala.kind === 'inc' ? 'stały wpływ' : 'stała płatność'}. <button type="button" class="link" id="dNst">${nieStalaTxt(stala)}</button></p>` : ''}`;
   const btns = [{ label: 'Zapisz', primary: true, onClick: () => {
     const root = $('#dlgB'), cat = $('#dCat').value, split = readSplit(root), c = DF.catOf(db, cat), sim = $('#dSim') && $('#dSim').checked;
+    if ($('#dNadp') && $('#dNadp').checked !== (np === 1)) t.nadp = $('#dNadp').checked;
     t.cat = cat; t.split = split; t.note = $('#dNote').value.trim(); t.manual = true; t.by = 'manual'; t.ok = true; if (c && c.scope) t.scope = c.scope; t.upd = Date.now();
     persist(); render();
     if (sim) {
@@ -2179,7 +2183,7 @@ function renderLoan() {
           <div><div class="l">Krócej niż w umowie o</div><div class="v">${r.monthsSaved != null ? yrs(r.monthsSaved) || '0 mies.' : '—'}</div></div>
           <div><div class="l">Odsetki zaoszczędzone</div><div class="v" style="color:var(--ok)">${r.baseInt > cost ? zl0.format(r.baseInt - Math.max(0, cost)) : '—'}</div></div></div></div><div class="dol"><div class="panel">
         <p class="verdict">Od ${esc(ml(r.start))} do ${esc(ml(r.paidOff))} na kredyt poszło ${zl0.format(r.paidTotal)} (w tym nadpłaty ok. ${zl0.format(r.paidExtra)}), ${cost < 0 ? 'mniej niż pożyczone. Na wyciągach brakuje więc części wpłat i kosztu nie policzę. Wczytaj starsze wyciągi' : `czyli <b>${zl0.format(cost)}</b> więcej niż pożyczone – to faktyczny koszt: odsetki i opłaty`}. Według umowy (${esc(String(l.total))} rat) spłata trwałaby do ${esc(ml(r.baseEnd))} i kosztowała ok. ${zl0.format(r.baseInt)} odsetek.</p>
-        <p class="note">Koszt liczony z wyciągów (wpłaty na rachunek kredytu minus kwota kredytu). ${l.purpose === 'purchase' ? `Kredyt na zakup: zakup jest w wydatkach, a w „Kredyty” liczy się tylko koszt${cost < 0 ? '' : ' ' + zl0.format(cost)} – pieniądze z kredytu i spłata kapitału są neutralne.` : 'Wszystkie wpłaty liczą się w wydatkach jako „Kredyty”, a wypłata kredytu nie jest przychodem. Jeśli to kredyt na zakup (np. samochód), który już jest w wydatkach, w „Edytuj” wybierz „Kredyt na zakup” – wtedy koszt nie liczy się podwójnie.'}</p></div></div></div>`; }
+        <p class="note">Koszt liczony z wyciągów (wpłaty na rachunek kredytu minus kwota kredytu). ${l.purpose === 'purchase' ? `Kredyt na zakup: zakup jest w wydatkach, a w „Kredyty” liczy się tylko koszt${cost < 0 ? '' : ' ' + zl0.format(cost)} – pieniądze z kredytu i spłata kapitału są neutralne.` : 'Raty liczą się w wydatkach jako „Kredyty”, nadpłaty osobno, a wypłata kredytu nie jest przychodem. Jeśli to kredyt na zakup (np. samochód), który już jest w wydatkach, w „Edytuj” wybierz „Kredyt na zakup” – wtedy koszt nie liczy się podwójnie.'}</p></div></div></div>`; }
     const from = r.full ? 'uruchomienia (' + ml(r.start) + ')' : fmtD(l.balDate);
     const rateTxt = (l.rates && l.rates.length > 1) ? `oprocentowanie ${l.rates.map(x => String(x.rate).replace('.', ',') + '% od ' + ml(x.from)).join(', ')}` : `stałe oprocentowanie ${String(r.rateNow).replace('.', ',')}%`;
     return `<div class="loan" data-id="${esc(l.id)}"><div class="gora"><div class="karta pelna"><div class="kn">${esc(l.name || 'Kredyt')}</div><div class="wielka">${zl0.format(r.bal)}</div><span>zostało do spłaty${r.calib ? '' : ' (szacunek)'}</span>
@@ -2209,9 +2213,9 @@ function loanDialog(l, guess) {
     <label for="lnK">Płatność z wyciągów (rata i nadpłaty)</label><select id="lnK"><option value="">— wybierz —</option><optgroup label="Stałe płatności teraz">${fx.map(f => `<option value="${esc(f.key)}"${f.key === l.key ? ' selected' : ''}>${esc(f.name)} · ${zl2.format(f.amount)}${f.extraAvg ? ' + nadpłaty' : ''}</option>`).join('')}</optgroup>${cands.length ? `<optgroup label="Inne, także zakończone (np. spłacony kredyt)">${cands.map(c => `<option value="${esc(c.key)}"${c.key === l.key ? ' selected' : ''}>${esc((c.name || '').slice(0, 40))} · ${c.n}× · razem ${zl0.format(c.sum)} · ${fmtD(c.first)}–${fmtD(c.last)}</option>`).join('')}</optgroup>` : ''}</select>
     ${DF.pairOn(ROOT) ? `<label for="lnP">Czyj kredyt</label><select id="lnP"><option value="me"${(l.person || (who === 'p' ? 'p' : 'me')) === 'me' ? ' selected' : ''}>Mój</option><option value="p"${(l.person || (who === 'p' ? 'p' : '')) === 'p' ? ' selected' : ''}>${esc(pLabel())}</option><option value="both"${l.person === 'both' ? ' selected' : ''}>Wspólny (pokazuj u obojga)</option></select>` : ''}
     <label for="lnU">Jak liczyć w wydatkach</label><select id="lnU">
-      <option value=""${l.purpose !== 'purchase' ? ' selected' : ''}>Raty i nadpłaty to wydatek</option>
+      <option value=""${l.purpose !== 'purchase' ? ' selected' : ''}>Raty to wydatek, nadpłaty osobno</option>
       <option value="purchase"${l.purpose === 'purchase' ? ' selected' : ''}>Kredyt na zakup: tylko odsetki i opłaty</option></select>
-    <p class="small mute" style="margin:4px 0 0">Przy kredycie na zakup (np. samochód) zakup jest już w wydatkach, więc pieniądze z kredytu i spłata kapitału są neutralne – inaczej koszt liczyłby się dwa razy. Potrzebna kwota kredytu z umowy.</p>
+    <p class="small mute" style="margin:4px 0 0">Nadpłata zmniejsza dług, więc nie liczę jej w wydatkach. Przy kredycie na zakup (np. samochód) zakup jest już w wydatkach, więc pieniądze z kredytu i spłata kapitału są neutralne – inaczej koszt liczyłby się dwa razy. Potrzebna kwota kredytu z umowy.</p>
     <h3 style="margin:16px 0 4px">Dane z umowy</h3>
     <p class="small mute" style="margin:0">Z umowy albo pierwszego harmonogramu – wtedy policzę wszystko od początku.</p>
     <div class="row"><div style="flex:1;min-width:150px"><label for="lnA">Kwota kredytu (zł)</label><input id="lnA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.amount || '')}"></div>

@@ -428,7 +428,43 @@
     }
     LC.set(db, m); return m;
   }
-  const loanCapsReset = db => LC.delete(db);
+  const loanCapsReset = db => { LC.delete(db); NP.delete(db); };
+  // Nadpłaty kredytu: zmniejszają dług, więc nie są wydatkiem (liczone osobno). Zwraca { id transakcji: jaka część kwoty to nadpłata, 0–1 }.
+  // Kolejno: Twoje oznaczenie (t.nadp), tytuł przelewu, a potem porównanie z ratą – tą z ustawień kredytu albo powtarzającą się w sąsiednich miesiącach.
+  const NP = new WeakMap(), RE_NADP = /nadp[łl]at|przedterminow|wcze[śs]niejsz\w*\s+sp[łl]at/i, RE_RATA = /\brat[aęy]\b/i;
+  function overpays(db) {
+    let m = NP.get(db); if (m) return m; m = {}; const wK = {}, all = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0);
+    const ost = all.reduce((a, t) => t.src !== 'manual' && t.date > a ? t.date : a, '').slice(0, 7), kred = resolve(db, 'Kredyty'), txt = t => (t.title || '') + ' ' + (t.cp || '');
+    const zTytulu = t => t.nadp != null ? (t.nadp ? 1 : 0) : RE_NADP.test(t.title || '') && !RE_RATA.test(t.title || '') ? 1 : null;
+    for (const t of all) {
+      const l = loanOfTx(db, t); if (l) { (wK[l.id] = wK[l.id] || { l, ts: [] }).ts.push(t); continue; }
+      const z = t.xfer ? null : zTytulu(t); if (z && t.cat === kred && (t.nadp || /kredyt|hipote|po[żz]ycz/i.test(txt(t)))) m[t.id] = z; // kredyt jeszcze nie ustawiony w aplikacji
+    }
+    const near = (a, b) => Math.abs(a - b) <= Math.max(5, Math.max(a, b) * 0.05);
+    for (const { l, ts } of Object.values(wK)) {
+      const byM = {}; for (const t of ts) (byM[t.date.slice(0, 7)] = byM[t.date.slice(0, 7)] || []).push(t);
+      const wolne = x => (byM[x] || []).filter(t => zTytulu(t) == null).sort((a, b) => a.date.localeCompare(b.date) || (a.id < b.id ? -1 : 1)), v = t => -pln(db, t); let prev = 0;
+      for (const mm of Object.keys(byM).sort()) {
+        for (const t of byM[mm]) { const z = zTytulu(t); if (z) m[t.id] = z; }
+        const w = wolne(mm); if (!w.length) continue;
+        // rata w tym czasie: kwota powtarzająca się w największej liczbie sąsiednich miesięcy (3 przed i 3 po)
+        const okno = [-3, -2, -1, 0, 1, 2, 3].map(k => wolne(addM(mm, k)).map(v)).filter(a => a.length); let best = null;
+        for (const x of okno.flat()) { const h = okno.filter(a => a.some(y => near(x, y))).length; if (!best || h > best.h || (h === best.h && x < best.x)) best = { x, h }; }
+        const refs = [best && best.h >= 2 ? best.x : 0, prev, +l.inst || 0].filter(x => x > 0); if (!refs.length) continue;
+        let rata = null;
+        for (const r of refs) { const c = w.filter(t => near(v(t), r) || Math.abs(v(t) - r) <= r * 0.15).sort((a, b) => Math.abs(v(a) - r) - Math.abs(v(b) - r))[0]; if (c) { rata = c; break; } }
+        if (rata) { prev = v(rata); for (const t of w) if (t !== rata) m[t.id] = 1; continue; }
+        if (byM[mm].some(t => t.nadp === false)) { for (const t of w) m[t.id] = 1; continue; }
+        // raty jeszcze nie było: w ostatnim miesiącu z wyciągów dopiero przyjdzie; w zamkniętym mieści się w większej wpłacie
+        if (mm === ost) { for (const t of w) m[t.id] = 1; continue; }
+        const big = w.reduce((a, t) => v(t) > v(a) ? t : a, w[0]), r = refs[0];
+        if (v(big) > r) for (const t of w) m[t.id] = t === big ? Math.round((v(t) - r) / v(t) * 1e6) / 1e6 : 1;
+      }
+    }
+    NP.set(db, m); return m;
+  }
+  // jaka część transakcji jest nadpłatą poza wydatkami; przy kredycie na zakup spłata kapitału i tak jest neutralna
+  const overpay = (db, t) => { const x = t.amount < 0 && !t.xfer && !t.deleted ? overpays(db)[t.id] || 0 : 0; return x && (loanOfTx(db, t) || {}).purpose === 'purchase' ? 0 : x; };
   function detectXfer(t, db) {
     if (t.xferOff || t.deleted) return null;
     const ln = loanOfTx(db, t);
@@ -825,11 +861,11 @@
 
   // view: 'all' | 'prywatne' | 'firma' – przelewy wewnętrzne liczą się różnie w zależności od widoku
   function summary(db, txs, mode, view) {
-    const s = { inc: 0, exp: 0, sav: 0, draw: 0, cats: {}, incCats: {} };
+    const s = { inc: 0, exp: 0, sav: 0, draw: 0, over: 0, cats: {}, incCats: {} };
     view = view || 'all';
     for (const t of txs) {
       if (t.deleted) continue;
-      const v = pln(db, t) * factor(t, mode || 'cash');
+      let v = pln(db, t) * factor(t, mode || 'cash');
       if (!v) continue;
       if (t.xfer) {
         const own = accType(db, t.acc), other = t.xfer.type;
@@ -846,15 +882,18 @@
       if (view === 'prywatne' && t.scope === 'firma' && own !== 'business') { s.inc += v; s.incCats[DRAW] = (s.incCats[DRAW] || 0) + v; s.firmPaid = (s.firmPaid || 0) - v; continue; }
       if (k === 'inc') { s.inc += v; s.incCats[t.cat] = (s.incCats[t.cat] || 0) + v; }
       else if (k === 'sav') s.sav -= v;
-      else { s.exp -= v; s.cats[t.cat] = (s.cats[t.cat] || 0) - v; }
+      else {
+        const np = view === 'firma' ? 0 : overpay(db, t); if (np) { s.over -= v * np; v *= 1 - np; } // nadpłata kredytu spłaca dług – osobno, poza wydatkami
+        if (np < 1) { s.exp -= v; s.cats[t.cat] = (s.cats[t.cat] || 0) - v; }
+      }
       // odsetki i podatek na koncie oszczędnościowym zostają na tym koncie – zwiększają/zmniejszają odłożone, nie „zostało”
       if (own === 'savings' || own === 'invest' || own === 'goal') s.sav += v;
     }
-    s.left = s.inc - s.exp - s.sav;
+    s.left = s.inc - s.exp - s.sav - s.over;
     return s;
   }
 
-  // Wkład jednej transakcji do „zostało” (dokładnie jak summary: wpływy − wydatki − odłożone)
+  // Wkład jednej transakcji do „zostało” (dokładnie jak summary: wpływy − wydatki − odłożone − nadpłaty kredytu)
   function contrib(db, t, mode, view) {
     if (t.deleted) return 0;
     const v = pln(db, t) * factor(t, mode || 'cash'); if (!v) return 0;
@@ -1536,7 +1575,7 @@
     let loanPaid = 0; for (const t of txs) if (!t.xfer && keys.has(fixedKey(t)) && kindOf(db, t.cat) === 'exp') loanPaid -= contrib(db, t, 'cash', 'prywatne');
     const L = loans.map(l => { const r = loanSim(db, l, asOf); return { id: l.id, name: l.name || 'Kredyt', bal: Math.max(0, r.bal || 0), inst: r.inst || 0, rate: r.rateNow != null ? +r.rateNow : +l.rate || 0, endM: r.endM }; }).filter(l => l.bal > 0);
     const savStart = accBalances(db, asOf).filter(x => ['savings', 'invest', 'goal'].includes(x.o.type)).reduce((a, x) => a + (x.pl || 0), 0);
-    return { months, from, to, inc: s.inc / months, exp: Math.max(0, (s.exp - loanPaid) / months), loanAvg: loanPaid / months, savAvg: s.sav / months, savStart: Math.round(savStart), loans: L };
+    return { months, from, to, inc: s.inc / months, exp: Math.max(0, (s.exp + s.over - loanPaid) / months), loanAvg: loanPaid / months, savAvg: s.sav / months, savStart: Math.round(savStart), loans: L };
   }
   // Symulacja miesiąc po miesiącu. share – część nadwyżki (wpływy − wydatki − raty) na nadpłatę kredytów (najpierw najwyżej oprocentowany);
   // nadpłata skraca okres (rata bez zmian), po spłacie kredytu cała nadwyżka idzie na oszczędności. events: [{ m:'2027-06', amt:-40000 }]
@@ -1924,7 +1963,7 @@
     const done = !!(loan.paidOff && loan.paidOff <= asOf.slice(0, 7)); // kredyt spłacony – liczę do miesiąca spłaty
     const keys = [loan.key, ...(loan.extraKeys || [])].filter(Boolean), aM = done ? loan.paidOff : asOf.slice(0, 7);
     const pays = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0 && t.date <= asOf && keys.includes(fixedKey(t))).sort((a, b) => a.date.localeCompare(b.date));
-    const byM = {}; for (const t of pays) (byM[month(t)] = byM[month(t)] || []).push(-pln(db, t));
+    const np = overpays(db), kwoty = m => (byM[m] || []).map(x => x[0]), byM = {}; for (const t of pays) (byM[month(t)] = byM[month(t)] || []).push([-pln(db, t), np[t.id] || 0]);
     const dataFrom = Object.values(db.tx).filter(t => !t.deleted && !t.manual && !t.xfer).map(t => t.date).sort()[0]?.slice(0, 7) || aM;
     const near = (a, b) => Math.abs(a - b) <= Math.max(5, Math.max(a, b) * 0.05);
     const rates = (loan.rates || []).filter(x => x && x.from && +x.rate >= 0).sort((x, y) => x.from.localeCompare(y.from));
@@ -1932,25 +1971,19 @@
     const annu = (b, r, n) => n <= 0 ? b : r ? b * r / (1 - Math.pow(1 + r, -n)) : b / n;
     // rata: z ustawień → najczęstsza kwota w wyciągach → kwota stałej płatności
     let inst = +loan.inst || 0;
-    if (!inst) { let best = null; for (const v of Object.values(byM).flat()) { const h = Object.values(byM).filter(a => a.some(x => near(x, v))).length; if (!best || h > best.h || (h === best.h && v < best.v)) best = { v, h }; } if (best && best.h >= 2) inst = best.v; }
+    if (!inst) { let best = null; const W = Object.keys(byM).map(kwoty); for (const v of W.flat()) { const h = W.filter(a => a.some(x => near(x, v))).length; if (!best || h > best.h || (h === best.h && v < best.v)) best = { v, h }; } if (best && best.h >= 2) inst = best.v; }
     if (!inst && loan.key) { const f = fixedList(db, asOf).find(f => f.key === loan.key); if (f) inst = f.amount; }
     const proj = (b, pay, r) => { let n = 0, ii = 0; if (pay <= b * r + 0.005) return { n: Infinity, int: Infinity }; while (b > 0.005 && n < 1200) { const x = b * r; ii += x; b = b + x - Math.min(pay, b + x); n++; } return { n, int: ii }; };
     const mDiff = (a, b) => (+a.slice(0, 4) - +b.slice(0, 4)) * 12 + (+a.slice(5, 7) - +b.slice(5, 7));
     const full = +loan.amount > 0 && loan.start && +loan.total > 0;
     const S = full ? loan.start.slice(0, 7) : (loan.balDate || asOf).slice(0, 7);
-    let bal = full ? +loan.amount : +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0, assumed = 0, calib = null, k = 0, prevI = 0;
+    let bal = full ? +loan.amount : +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0, assumed = 0, calib = null, k = 0;
     const hist = [];
     for (let m = addM(S, 1); m <= aM && bal > 0.005; m = addM(m, 1), k++) {
       const r = rateAt(m), int = bal * r, left = full ? +loan.total - k : 0;
       let i = 0, ex = 0, est = false;
       if (m >= dataFrom || !full) {
-        // rata = wpłata najbliższa racie z ustawień, poprzedniej racie albo wyliczonej z harmonogramu (bank zmienia ratę przy zmianie oprocentowania)
-        const vs = byM[m] || [], refs = [inst, prevI, full ? annu(bal, r, Math.max(1, left)) : 0].filter(x => x > 0);
-        let idx = -1, bd = Infinity;
-        vs.forEach((v, j) => { for (const ref of refs) { const d = Math.abs(v - ref); if ((near(v, ref) || d <= ref * 0.15) && d < bd) { bd = d; idx = j; } } });
-        if (idx < 0 && !refs.length && vs.length) idx = 0;
-        vs.forEach((v, j) => { if (j === idx) i += v; else ex += v; });
-        if (i > 0) prevI = i;
+        for (const [v, p] of byM[m] || []) { ex += v * p; i += v * (1 - p); } // ten sam podział na ratę i nadpłatę co w wydatkach
       }
       else { i = Math.min(bal + int, inst && m >= dataFrom ? inst : annu(bal, r, left)); est = true; assumed++; }
       interest += int; bal = bal + int - i - ex; paidInst += i; paidExtra += ex;
@@ -1974,7 +2007,7 @@
     const principal = full ? +loan.amount : +loan.bal || 0;
     return { full, start: S, bal, inst, rateNow: rNow * 1200, interest, paidInst, paidExtra, hist, left: fut.n, futInt: fut.int, endM, baseEnd: base.end, baseInt: base.int, basePay: base.pay,
       saved, monthsSaved, passed: hist.length, assumed, dataFrom, calib, principal, paid: Math.max(0, principal - bal),
-      paidOff: done ? loan.paidOff : null, paidTotal: Object.values(byM).flat().reduce((a, v) => a + v, 0) };
+      paidOff: done ? loan.paidOff : null, paidTotal: Object.values(byM).flat().reduce((a, x) => a + x[0], 0) };
   }
 
   // ---------- wolne środki i „ile mogę wypłacić” ----------
@@ -2051,7 +2084,7 @@
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { inView, loanCapsReset, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { inView, loanCapsReset, overpays, overpay, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, changedKeys, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
