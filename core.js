@@ -340,7 +340,7 @@
     R('wynagrodzenie|pensja', 'Wynagrodzenie', 1),
     R('zwrot z podatku|zwrot przelewu|zwrot blednego|refund', 'Zwroty', 1),
     R('infakt|\\bzus\\b|ksiegow', 'Firma: ZUS i księgowość', -1),
-    R('splata kredytu|wczesn czesc spl|czesc mobile|pakiet ubezp|ubezp.*hipote|alior bank|\\bblp\\d', 'Kredyty', -1),
+    R('splata (raty )?kredytu|rat[ay] kredyt|kredyt (hipotecz|mieszkan)|rat[ay] (kapital|pozyczk|hipote)|splata pozyczk|wczesn czesc spl|czesc mobile|pakiet ubezp|ubezp.*hipote|alior bank|\\bblp\\d', 'Kredyty', -1),
     R('splata (zadluzenia )?karty|centrum kart', 'Karta kredytowa', -1),
     R('netflix|spotify|xbox|disney|hbo|^max\\b|youtube|anthropic|openai|chatgpt|apple\\.com|icloud|google \\*|microsoft', 'Subskrypcje', -1),
     R('uber \\*eats|bolt ?\\.?food|bolt\\.eu\\/o|pyszne|wolt|glovo|restaurac|sushi|mcdonald|kebap|kebab|doner|burger|pizz|pastrami|\\bbar\\b|bistro|dziki bill|maremma|old man|delikatnie|kfc|starbucks|cafe|kawiarn', 'Restauracje', -1),
@@ -583,7 +583,7 @@
     if (/Zakupy mobilne moBILET/i.test(t.title)) return 'moBILET';
     if (t.cp) return t.cp.replace(/\s+(UL\.|ul\.|ELIXIR).*$/, '').trim();
     if (t.src === 'mbank') { const s = mbShop(t.title); if (s) return s; }
-    return t.title || '—';
+    return t.title || (t.src === 'manual' && t.cat) || '—';
   }
   // mBank: „ZAKUP PRZY UŻYCIU KARTY · BIEDRONKA … DATA TRANSAKCJI: …” albo „BIEDRONKA  ZAKUP PRZY UŻYCIU KARTY W KRAJU …” → sama nazwa sklepu
   function mbShop(title) {
@@ -855,6 +855,8 @@
   const setCycle = d => { CYC = d > 1 && d <= 28 ? d | 0 : 1; };
   const cycM = date => { if (CYC <= 1 || +date.slice(8, 10) >= CYC) return date.slice(0, 7); const y = +date.slice(0, 4), m = +date.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0'); };
   const month = t => cycM(t.date);
+  // pierwszy i ostatni dzień miesiąca rozliczeniowego
+  const cycRange = m => CYC <= 1 ? [m + '-01', monthEndIso(m + '-01')] : [m + '-' + pad2(CYC), addM(m, 1) + '-' + pad2(CYC - 1)];
   // korekta ze Splitwise nie jest ruchem pieniędzy – liczy się tylko w „Mój udział”
   const factor = (t, mode) => t.deleted ? 0 : (t.lc != null ? t.lc : 1) * factorP(t, mode);
   const factorP = (t, mode) => t.swCorr ? (mode === 'share' ? 1 : 0) : mode === 'share' ? (t.split != null ? t.split : (t.payer === 'partner' ? 0.5 : 1)) : (t.payer === 'partner' ? 0 : 1);
@@ -1341,7 +1343,7 @@
       if (t.deleted || t.xfer || t.date < from || t.date > asOf) continue;
       const k = kindOf(db, t.cat); if (k === 'tr' || k === 'sav') continue;
       if (t.amount > 0 && k === 'exp') continue;
-      if (taxCatType(db, t.cat) && (taxOfTx(db, t) || taxKind(t))) continue; // ZUS, PIT, VAT – zmienne kwoty, liczone osobno (taxAverages)
+      if ((taxCatType(db, t.cat) && (taxOfTx(db, t) || taxKind(t))) || taxFirm(db, t)) continue; // ZUS, PIT, VAT – zmienne kwoty, liczone osobno (taxAverages)
       const key = fixedKey(t), e = g[key] = g[key] || { key, txs: [] };
       e.txs.push(t);
     }
@@ -1349,7 +1351,7 @@
     const near = (a, b) => Math.abs(a - b) <= Math.max(5, Math.max(a, b) * 0.05);
     for (const e of Object.values(g)) {
       const byM = {};
-      for (const t of e.txs) (byM[month(t)] = byM[month(t)] || []).push(t);
+      for (const t of e.txs) (byM[t.date.slice(0, 7)] = byM[t.date.slice(0, 7)] || []).push(t); // rachunki zawsze po kalendarzu, także przy własnym dniu miesiąca
       const ms = Object.keys(byM).sort(), full = ms.filter(m => m < cur);
       if (full.length < 3) continue;
       const last4 = [1, 2, 3, 4].map(k => addM(cur, -k));
@@ -1400,11 +1402,17 @@
     const k = taxCatType(db, t.cat); if (!k || !/ksiegow/.test(norm(t.cat))) return k;
     const r = taxKind(t); return r === 'us' ? '' : r;
   }
+  // podatek firmy także wtedy, gdy przelew trafił do innej kategorii: poznaję go po rachunku albo tytule
+  function taxFirm(db, t) {
+    const k = taxOfTx(db, t); if (k) return k; if (t.amount >= 0 || t.xfer || !(t.scope === 'firma' || accType(db, t.acc) === 'business')) return '';
+    const r = taxKind(t); if (r === 'us' || !r) return '';
+    return r === 'pit' && digits(t.cpAcc).slice(2, 10) !== '10100071' && !/\bppe\b|ryczalt|\bpit\b/.test(norm((t.title || '') + ' ' + (t.cp || ''))) ? '' : r; // sama „zaliczka” może być dla dostawcy
+  }
   // średnia miesięczna z n pełnych miesięcy przed asOf (tylko miesiące, w których są jakiekolwiek transakcje)
   function monthsWithData(db, from, to) { const ms = new Set(); for (const t of Object.values(db.tx)) if (!t.deleted && t.date >= from && t.date < to) ms.add(t.date.slice(0, 7)); return Math.max(1, ms.size); }
   function taxAverages(db, asOf, n) {
     n = n || 6; const cur = asOf.slice(0, 7) + '-01', from = addM(asOf.slice(0, 7), -n) + '-01', s = { zus: 0, pit: 0, vat: 0 };
-    for (const t of Object.values(db.tx)) { if (t.deleted || t.xfer || t.date < from || t.date >= cur) continue; const k = taxOfTx(db, t); if (k) s[k] -= pln(db, t); }
+    for (const t of Object.values(db.tx)) { if (t.deleted || t.xfer || t.date < from || t.date >= cur) continue; const k = taxFirm(db, t); if (k) s[k] -= pln(db, t); }
     const m = monthsWithData(db, from, cur); return { zus: Math.max(0, s.zus / m), pit: Math.max(0, s.pit / m), vat: Math.max(0, s.vat / m), months: m };
   }
   // przeciętne wypłaty z firmy na konta prywatne (przelewy firmowe → bieżące prywatne, netto)
@@ -1422,71 +1430,96 @@
   function fixedList(db, asOf) {
     const ov = db.fixed || {}, res = [];
     for (const f of detectFixed(db, asOf)) { if (doPytania(db, f)) continue; const o = ov[f.key]; if (o && o.deleted) continue; res.push(o ? { ...f, ...o, auto: true, key: f.key, paidThis: f.paidThis, last: f.last, lastAcc: f.lastAcc, lastCp: f.lastCp, tk: f.tk } : f); }
-    for (const o of Object.values(ov)) if (o.manual && !o.deleted) res.push({ ...o, auto: false });
+    for (const o of Object.values(ov)) if (o.manual && !o.deleted && !(o.raz && o.start < addM((asOf || new Date().toISOString()).slice(0, 7), -1))) res.push({ ...o, auto: false });
     return res.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'inc' ? 1 : -1) || a.day - b.day || a.name.localeCompare(b.name));
   }
-  const dueIn = (f, m) => { const k = Math.max(1, f.every || 1); if (!f.start) return k === 1; const d = (+m.slice(0, 4) - +f.start.slice(0, 4)) * 12 + (+m.slice(5, 7) - +f.start.slice(5, 7)); return d >= 0 && d % k === 0; };
+  // raz: rachunek jednorazowy, tylko w miesiącu f.start
+  const dueIn = (f, m) => { if (f.raz) return m === f.start; const k = Math.max(1, f.every || 1); if (!f.start) return k === 1; const d = (+m.slice(0, 4) - +f.start.slice(0, 4)) * 12 + (+m.slice(5, 7) - +f.start.slice(5, 7)); return d >= 0 && d % k === 0; };
   const dayIn = (m, d) => { const last = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(); return m + '-' + pad2(Math.min(d, last)); };
   const workday = iso => { const d = new Date(iso + 'T12:00'); while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
-  // stałe płatności po terminie (do 31 dni wstecz), których nie ma na wyciągu. Tylko wykryte automatycznie:
-  // ręcznie dodanych nie da się powiązać z przelewem. Bez wpływów – spóźniona wypłata nie może powiększać wolnych środków.
+  // termin płatności f w miesiącu rozliczeniowym m albo ''
+  const terminM = (f, m) => { const [od, kon] = cycRange(m); for (const mm of [m, addM(m, 1)]) { const d = dayIn(mm, f.day || 1); if (d >= od && d <= kon && dueIn(f, mm)) return d; } return ''; };
+  // do którego dnia sięgają wyciągi z kont firmowych albo bieżących prywatnych
+  function stmtDay(db, biz) { let m = ''; for (const t of Object.values(db.tx)) if (!t.deleted && t.src !== 'manual' && t.date > m && accType(db, t.acc) === (biz ? 'business' : 'personal')) m = t.date; return m; }
+  // „Opłacone” zaznaczone, a wyciąg sięga już kilka dni dalej: pieniądze zeszły z konta, choć przelewu nie rozpoznałem
+  const rozliczone = (db, k, date, stm) => { const z = ((db.settings || {}).oplacone || {})[k + '|' + date]; if (!z) return false; const d = new Date(z + 3 * 864e5); return stm >= d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  // stałe płatności po terminie (do 31 dni wstecz), których nie ma na wyciągu. Dodane ręcznie tylko wtedy, gdy są jednorazowe
+  // albo zaznaczono, że jeszcze nie zapłacone (niezapl = miesiąc), bo nie da się ich powiązać z przelewem. Bez wpływów – spóźniona wypłata nie może powiększać wolnych środków.
   function lateFixed(db, asOf, list) {
     const back = n => { const x = new Date(asOf + 'T12:00'); x.setDate(x.getDate() - n); return x.toISOString().slice(0, 10); };
     const minus20 = d => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() - 20); return x.toISOString().slice(0, 10); };
-    const paid = {}, from = back(31), since = back(62), out = [];
+    const paid = {}, from = back(31), since = back(62), out = [], stm = [stmtDay(db), stmtDay(db, true)];
     for (const t of Object.values(db.tx)) if (!t.deleted && t.date <= asOf && t.date >= since) (paid[fixedKey(t)] = paid[fixedKey(t)] || []).push(t.date);
     for (const f of list || fixedList(db, asOf)) {
-      if (f.off || !f.auto || f.kind === 'inc') continue;
+      if (f.off || f.kind === 'inc') continue;
       for (const m of [addM(asOf.slice(0, 7), -1), asOf.slice(0, 7)]) {
         const date = dayIn(m, f.day || 1);
         if (!dueIn(f, m) || date >= asOf || date < from) continue;
+        if (!f.auto) { if ((f.raz || f.niezapl === m) && !rozliczone(db, f.key, date, stm[f.scope === 'firma' ? 1 : 0])) out.push({ f, date }); continue; }
         if ((paid[f.key] || []).some(d => d.slice(0, 7) === m || d > minus20(date))) continue;
         out.push({ f, date });
       }
     }
     return out;
   }
-  // nadchodzące płatności (stałe + terminy firmowe) w oknie dni; stałe po terminie mają overdue: true
+  // niezapłacone stałe płatności do dnia endIso: najpierw po terminie, potem nadchodzące. Z tej samej listy korzysta prognoza
+  function fixedDue(db, asOf, endIso, fxl) {
+    const m0 = asOf.slice(0, 7), out = [], byKey = {}, od = dAdd(asOf, -60), stm = [stmtDay(db), stmtDay(db, true)];
+    for (const t of Object.values(db.tx)) if (!t.deleted && t.date <= asOf && t.date >= od) (byKey[fixedKey(t)] = byKey[fixedKey(t)] || []).push(t.date);
+    for (const { f, date } of lateFixed(db, asOf, fxl)) out.push({ f, date, overdue: true });
+    for (const f of fxl) {
+      if (f.off) continue;
+      for (let k = 0; k <= 2; k++) {
+        const m = addM(m0, k), date = dayIn(m, f.day || 1);
+        if (!dueIn(f, m) || date < asOf || date > endIso || (m === m0 && f.paidThis)) continue;
+        if ((byKey[f.key] || []).some(d => d > dAdd(date, -20))) continue; // zapłacone do 20 dni przed terminem
+        if (!f.auto && rozliczone(db, f.key, date, stm[f.scope === 'firma' ? 1 : 0])) continue;
+        out.push({ f, date });
+      }
+    }
+    return out;
+  }
+  // terminy ZUS, PIT i VAT, za które jest przelew: każdy przelew należy do najbliższego terminu
+  function taxDone(db, asOf, dues) { // dues: { zus: [daty], pit: […], vat: […] } rosnąco
+    const pay = { zus: [], pit: [], vat: [], us: [] }, od = dAdd(asOf, -95), done = new Set(), dni = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
+    for (const t of Object.values(db.tx)) if (!t.deleted && !t.xfer && t.amount < 0 && t.date <= asOf && t.date >= od) { const k = taxOfTx(db, t) || taxKind(t); if (k) pay[k].push(t.date); }
+    const bliski = (D, d) => D.reduce((b, x, i) => dni(x, d) < dni(D[b], d) ? i : b, 0);
+    for (const ty of ['zus', 'pit', 'vat']) { const D = dues[ty] || [], pier = {}; for (const d of pay[ty].sort()) { if (!D.length) break; let i = bliski(D, d);
+      if (pier[i] && dni(pier[i], d) > 5 && D[i + 1] && d > dAdd(D[i + 1], -20)) i++; // ten termin już zapłacony, więc to wpłata na następny
+      if (d <= dAdd(D[i], -20)) continue; pier[i] = pier[i] || d; done.add(ty + D[i]); } }
+    // przelew do urzędu bez opisu: PIT albo VAT, którego jeszcze brakuje
+    for (const d of pay.us.sort()) { const x = ['pit', 'vat'].flatMap(ty => (dues[ty] || []).map(D => ({ ty, D }))).filter(x => !done.has(x.ty + x.D) && dni(x.D, d) <= 15).sort((a, b) => dni(a.D, d) - dni(b.D, d))[0]; if (x) done.add(x.ty + x.D); }
+    return done;
+  }
+  // nadchodzące płatności (stałe + terminy firmowe) w oknie dni; niezapłacone po terminie mają overdue: true
   function upcoming(db, asOf, days) {
     asOf = asOf || new Date().toISOString().slice(0, 10); days = days || 45;
     const end = new Date(asOf + 'T12:00'); end.setDate(end.getDate() + days); const endIso = end.toISOString().slice(0, 10);
     const out = [], m0 = asOf.slice(0, 7), shift = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
-    // już zapłacone: płatność od tego odbiorcy (albo podatek tego rodzaju) w ciągu 20 dni przed terminem, do dziś
-    const byKey = {}, taxPaid = {};
-    for (const t of Object.values(db.tx)) { if (t.deleted || t.date > asOf || t.date < shift(asOf, -60)) continue; (byKey[fixedKey(t)] = byKey[fixedKey(t)] || []).push(t.date); if (t.amount < 0) { const tk = taxKind(t); if (tk) (taxPaid[tk] = taxPaid[tk] || []).push(t.date); } }
-    const paidNear = (dates, due) => (dates || []).some(d => d > shift(due, -20) && d <= asOf);
-    const fxl = fixedList(db, asOf);
-    for (const { f, date } of lateFixed(db, asOf, fxl)) out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key, overdue: true });
-    for (const f of fxl) {
-      if (f.off) continue;
-      for (let k = 0; k <= 2; k++) {
-        const m = addM(m0, k); if (!dueIn(f, m)) continue;
-        const date = dayIn(m, f.day || 1);
-        if (date < asOf || date > endIso) continue;
-        if (m === m0 && f.paidThis) continue;
-        if (paidNear(byKey[f.key], date)) continue;
-        out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key });
-      }
-    }
+    for (const { f, date, overdue } of fixedDue(db, asOf, endIso, fixedList(db, asOf))) out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key, ...(overdue ? { overdue: true } : {}), ...(f.auto ? {} : { recz: true }) });
+    const stF = stmtDay(db, true);
     const tax = (db.settings || {}).taxDates, ifTax = db.infakt && db.infakt.tax && Object.keys(db.infakt.tax).length ? Object.values(matchTaxes(db)) : [];
     const covered = new Set(ifTax.map(x => x.type + ':' + (x.due || '').slice(0, 7)));
     for (const x of ifTax) {
       if (!x.due || x.due > endIso || x.state === 'zero') continue;
       const done = x.state === 'paid' || x.state === 'paidInfakt' || (x.state === 'diff' && x.paid);
       if (done) continue; // zapłacone – nie pokazuję w najbliższych
-      if (x.due < addM(m0, -2) + '-01') continue;
+      if (x.due < addM(m0, -2) + '-01' || rozliczone(db, x.name, x.due, stF)) continue;
       out.push({ date: x.due, name: x.name, amount: x.amount, src: 'infakt', kind: 'exp', scope: 'firma', state: x.state, overdue: x.due < asOf && !done, txDate: x.txDate, txAmount: x.txAmount, type: x.type });
     }
     if (!tax || tax.on !== false) {
-      for (let k = 0; k <= 2; k++) {
+      const avg = taxAverages(db, asOf, 6), dues = d => [-3, -2, -1, 0, 1, 2, 3].map(k => workday(dayIn(addM(m0, k), d))), done = taxDone(db, asOf, { zus: dues(20), pit: dues(20), vat: dues(25) });
+      for (let k = -1; k <= 2; k++) {
         const m = addM(m0, k), pm0 = addM(m, -1), pm = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'][+pm0.slice(5) - 1] + ' ' + pm0.slice(0, 4);
         const items = [[20, 'ZUS – składki za ' + pm], [20, 'PIT – ryczałt za ' + pm]];
         if (!tax || tax.vat !== false) items.push([25, 'VAT (JPK_V7) za ' + pm]);
         for (const [d, name] of items) { const date = workday(dayIn(m, d)), ty = /^ZUS/.test(name) ? 'zus' : /^PIT/.test(name) ? 'pit' : 'vat';
           if (covered.has(ty + ':' + date.slice(0, 7))) continue;
-          if (paidNear(taxPaid[ty], date)) continue;
+          if (date > endIso || done.has(ty + date) || rozliczone(db, name, date, stF)) continue;
           const est = ty === 'vat' ? vatEstimate(db, pm0) : null;
-          if (date >= asOf && date <= endIso) out.push({ date, name, src: est ? 'est' : 'tax', kind: 'exp', scope: 'firma', amount: est ? Math.max(0, est.due) : undefined, est }); }
+          // po terminie zostaje na liście, dopóki nie zobaczę przelewu (do 31 dni) – ale tylko podatek, który naprawdę płacisz
+          const po = date < asOf; if (po && (date < shift(asOf, -31) || !(est ? est.due > 0 : avg[ty] > 0.5))) continue;
+          out.push({ date, name, src: est ? 'est' : 'tax', kind: 'exp', scope: 'firma', amount: est ? Math.max(0, est.due) : undefined, est, type: ty, sr: est ? 0 : Math.round(avg[ty] || 0), ...(po ? { overdue: true } : {}) }); }
       }
     }
     return out.sort((a, b) => a.date.localeCompare(b.date) || (a.src === 'tax' ? -1 : 1));
@@ -1512,54 +1545,59 @@
     const n = 6, h = catHistory(db, m, n, view), nMonths = h.__months || 0; delete h.__months;
     const txs = Object.values(db.tx).filter(t => !t.deleted && month(t) === m && t.date <= asOf && inView(db, t, view));
     const act = summary(db, txs, 'cash', view);
-    const curM = asOf.slice(0, 7), past = m < curM, future = m > curM;
-    const dim = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
-    const frac = past ? 1 : future ? 0 : Math.min(1, +asOf.slice(8, 10) / dim);
-    const fx = fixedList(db, asOf).filter(f => !f.off && dueIn(f, m) && (view === 'all' || f.scope === view));
-    const late = new Set(m === curM ? lateFixed(db, asOf, fx).filter(x => x.date.slice(0, 7) === m).map(x => x.f.key) : []);
+    const curM = cycM(asOf), past = m < curM, future = m > curM, [od, kon] = cycRange(m), dni = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5) + 1;
+    const frac = past ? 1 : future ? 0 : Math.min(1, dni(od, asOf) / dni(od, kon));
+    const fx = fixedList(db, asOf).filter(f => !f.off && terminM(f, m) && (view === 'all' || f.scope === view));
+    const czeka = new Set(m === curM ? fixedDue(db, asOf, kon, fx).map(x => x.f.key + '|' + x.date) : []), stm = [stmtDay(db), stmtDay(db, true)];
     const rows = {};
-    const row = (c, kind) => rows[c] = rows[c] || { cat: c, kind, est: 0, actual: 0, fixed: 0, fixedLeft: 0, budget: null };
+    const row = (c, kind) => rows[c] = rows[c] || { cat: c, kind, est: 0, actual: 0, fixed: 0, fixedLeft: 0, raz: 0, budget: null };
     for (const [c, e] of Object.entries(h)) { const vals = e.exp.slice(0, Math.max(nMonths, 1)); row(c, e.kind).est = Math.round(median(vals)); }
-    const hFrom = addM(m, -n) + '-01', hTo = addM(m, -1) + '-31', cnt = {};
+    const hFrom = cycRange(addM(m, -n))[0], hTo = cycRange(addM(m, -1))[1], cnt = {};
     for (const t of Object.values(db.tx)) if (!t.deleted && !t.xfer && t.date >= hFrom && t.date <= hTo && (view === 'all' || t.scope === view)) cnt[t.cat] = (cnt[t.cat] || 0) + 1;
     for (const [c, v] of Object.entries(act.cats)) row(c, 'exp').actual = v;
     for (const [c, v] of Object.entries(act.incCats)) row(c, 'inc').actual = v;
     for (const f of fx) {
-      const r = row(f.cat, f.kind); r.fixed += f.amount;
-      const due = dayIn(m, f.day || 1), paid = m === curM ? f.paidThis : past;
-      if (!paid && (due >= (m === curM ? asOf : m + '-01') || late.has(f.key))) r.fixedLeft += f.amount;
+      const r = row(f.cat, f.kind), due = terminM(f, m), left = future || czeka.has(f.key + '|' + due);
+      if (f.raz) { if (left) r.raz += f.amount; continue; } // jednorazowy: dochodzi do zwykłych wydatków, nie zastępuje ich
+      // dodany ręcznie, termin minął i wyciąg go obejmuje, a w kategorii nie ma takiej kwoty: nie dopisuję wydatku, którego nigdzie nie widać
+      if (!f.auto && f.kind !== 'inc' && m === curM && !left && stm[f.scope === 'firma' ? 1 : 0] > due && r.actual < f.amount * 0.9) continue;
+      r.fixed += f.amount; if (left) r.fixedLeft += f.amount;
     }
     for (const [c, b] of Object.entries(db.budgets || {})) if (b && b.amt > 0 && !b.deleted && (rows[c] || catOf(db, c))) { const r = row(c, kindOf(db, c)); r.budget = b.amt; }
     for (const r of Object.values(rows)) {
-      r.plan = r.budget != null ? r.budget : Math.max(r.est, r.fixed);
+      r.plan = r.budget != null ? r.budget : Math.max(r.est, r.fixed) + r.raz;
       const varEst = Math.max(0, r.est - r.fixed), varAct = Math.max(0, r.actual - (r.fixed - r.fixedLeft));
       const lump = r.kind === 'inc' || (cnt[r.cat] || 0) / Math.max(nMonths, 1) <= 2.5;   // płatność raz w miesiącu (wypłata, spłata karty)
       if (past) r.proj = r.actual;
       else if (lump) r.proj = Math.round(r.actual >= varEst * 0.6 + (r.fixed - r.fixedLeft) && r.actual > 0 ? r.actual + r.fixedLeft : Math.max(r.actual, r.est, r.fixed));
       else if (!frac) r.proj = Math.round(Math.max(r.actual, 0) + r.fixedLeft + varEst);
       else { const pace = varAct / frac, projVar = Math.max(varAct, frac * pace + (1 - frac) * varEst); r.proj = Math.round(r.actual + r.fixedLeft + projVar - varAct); }
+      if (!past) r.proj += Math.round(r.raz);
       r.left = r.plan - r.actual;
       r.usage = r.plan > 0 ? r.actual / r.plan : null;
     }
-    const list = Object.values(rows).filter(r => r.est || r.actual || r.fixed || r.budget != null);
+    const list = Object.values(rows).filter(r => r.est || r.actual || r.fixed || r.raz || r.budget != null);
     const tot = k => list.filter(r => r.kind === k).reduce((a, r) => ({ plan: a.plan + r.plan, actual: a.actual + r.actual, proj: a.proj + r.proj }), { plan: 0, actual: 0, proj: 0 });
     return { m, frac, months: nMonths, rows: list.sort((a, b) => b.plan - a.plan || b.actual - a.actual), exp: tot('exp'), inc: tot('inc'), sav: act.sav };
   }
   // prognoza na kolejne miesiące: szacunek z mediany + stałe
   function forecastRange(db, asOf, k, view) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
-    const out = [], m0 = asOf.slice(0, 7);
+    const out = [], m0 = cycM(asOf);
     for (let i = 0; i < k; i++) {
       const m = addM(m0, i), f = forecastMonth(db, i === 0 ? m : m0, asOf, view);
       if (i === 0) { out.push({ m, inc: f.inc.proj, exp: f.exp.proj, cur: true }); continue; }
-      const fx = fixedList(db, asOf).filter(x => !x.off && (view === 'all' || !view || x.scope === view));
+      const fa = fixedList(db, asOf).filter(x => !x.off && (view === 'all' || !view || x.scope === view)), fx = fa.filter(x => !x.raz), jest = {};
       let inc = 0, exp = 0;
       for (const r of f.rows) {
-        const fixedNow = fx.filter(x => x.cat === r.cat && dueIn(x, m0)).reduce((a, x) => a + x.amount, 0);
-        const fixedThen = fx.filter(x => x.cat === r.cat && dueIn(x, m)).reduce((a, x) => a + x.amount, 0);
+        jest[r.cat] = r;
+        const fixedNow = fx.filter(x => x.cat === r.cat && terminM(x, m0)).reduce((a, x) => a + x.amount, 0);
+        const fixedThen = fx.filter(x => x.cat === r.cat && terminM(x, m)).reduce((a, x) => a + x.amount, 0);
         const base = r.budget != null ? r.budget : Math.max(r.est - fixedNow, 0) + fixedThen;
         if (r.kind === 'inc') inc += base; else exp += base;
       }
+      // jednorazowe i takie, których kategorii nie ma jeszcze w tym miesiącu
+      for (const x of fa) { const r = jest[x.cat]; if ((x.raz ? r && r.budget != null : r) || !terminM(x, m)) continue; if (x.kind === 'inc') inc += x.amount; else exp += x.amount; }
       out.push({ m, inc: Math.round(inc), exp: Math.round(exp) });
     }
     for (const r of out) r.left = r.inc - r.exp;
@@ -1968,7 +2006,7 @@
     const done = !!(loan.paidOff && loan.paidOff <= asOf.slice(0, 7)); // kredyt spłacony – liczę do miesiąca spłaty
     const keys = [loan.key, ...(loan.extraKeys || [])].filter(Boolean), aM = done ? loan.paidOff : asOf.slice(0, 7);
     const pays = Object.values(db.tx).filter(t => !t.deleted && t.amount < 0 && t.date <= asOf && keys.includes(fixedKey(t))).sort((a, b) => a.date.localeCompare(b.date));
-    const np = overpays(db), kwoty = m => (byM[m] || []).map(x => x[0]), byM = {}; for (const t of pays) (byM[month(t)] = byM[month(t)] || []).push([-pln(db, t), np[t.id] || 0]);
+    const np = overpays(db), kwoty = m => (byM[m] || []).map(x => x[0]), byM = {}; for (const t of pays) (byM[t.date.slice(0, 7)] = byM[t.date.slice(0, 7)] || []).push([-pln(db, t), np[t.id] || 0, t.date]);
     const dataFrom = Object.values(db.tx).filter(t => !t.deleted && !t.manual && !t.xfer).map(t => t.date).sort()[0]?.slice(0, 7) || aM;
     const near = (a, b) => Math.abs(a - b) <= Math.max(5, Math.max(a, b) * 0.05);
     const rates = (loan.rates || []).filter(x => x && x.from && +x.rate >= 0).sort((x, y) => x.from.localeCompare(y.from));
@@ -1984,6 +2022,9 @@
     const S = full ? loan.start.slice(0, 7) : (loan.balDate || asOf).slice(0, 7);
     let bal = full ? +loan.amount : +loan.bal || 0, interest = 0, paidInst = 0, paidExtra = 0, assumed = 0, calib = null, k = 0;
     const hist = [];
+    // wpłaty z miesiąca podanego salda, ale po jego dacie: rata spłaca też odsetki za ten miesiąc, nadpłata tylko kapitał
+    const poSaldzie = (b, r) => { let i = 0, ex = 0; for (const [v, p, d] of byM[loan.balDate.slice(0, 7)] || []) if (d > loan.balDate) { ex += v * p; i += v * (1 - p); } const int = i > 0 ? b * r : 0; return { i, ex, int, bal: Math.max(0, b + int - i - ex) }; };
+    if (!full && loan.balDate && bal > 0 && S <= aM) { const x = poSaldzie(bal, rateAt(S)); if (x.i || x.ex) { bal = x.bal; interest += x.int; paidInst += x.i; paidExtra += x.ex; hist.push({ m: S, bal, inst: x.i, extra: x.ex, int: x.int, est: false, rate: rateAt(S) * 1200 }); } }
     for (let m = addM(S, 1); m <= aM && bal > 0.005; m = addM(m, 1), k++) {
       const r = rateAt(m), int = bal * r, left = full ? +loan.total - k : 0;
       let i = 0, ex = 0, est = false;
@@ -1992,7 +2033,7 @@
       }
       else { i = Math.min(bal + int, inst && m >= dataFrom ? inst : annu(bal, r, left)); est = true; assumed++; }
       interest += int; bal = bal + int - i - ex; paidInst += i; paidExtra += ex;
-      if (full && loan.bal > 0 && loan.balDate && m === loan.balDate.slice(0, 7)) { calib = { diff: +loan.bal - bal, date: loan.balDate }; bal = +loan.bal; }
+      if (full && loan.bal > 0 && loan.balDate && m === loan.balDate.slice(0, 7)) { calib = { diff: poSaldzie(+loan.bal, r).bal - bal, date: loan.balDate }; bal = poSaldzie(+loan.bal, r).bal; }
       hist.push({ m, bal: Math.max(0, bal), inst: i, extra: ex, int, est, rate: r * 1200 });
     }
     bal = done ? 0 : Math.max(0, bal);
@@ -2071,14 +2112,18 @@
     }
     if (accrued && opt.accrued) items.push(accrued);
     // 3) stałe koszty firmy: jeden raz, tylko jeszcze niezapłacone w tym miesiącu; bez podatków, przelewów własnych i wypłat
-    for (const f of fixedList(db, asOf)) {
-      if (f.off || f.kind === 'inc' || f.paidThis || !dueIn(f, m0)) continue;
+    const stF = stmtDay(db, true), fxl = fixedList(db, asOf), stale = fxl.filter(f => !f.paidThis && dueIn(f, m0)).map(f => ({ f, date: dayIn(m0, f.day || 1) }));
+    for (const x of lateFixed(db, asOf, fxl)) if (x.date < m0 + '-01') stale.push({ ...x, overdue: true }); // zaległe z poprzedniego miesiąca nie znikają 1. dnia nowego
+    for (const { f, date, overdue } of stale) {
+      if (f.off || f.kind === 'inc') continue;
+      // dodany ręcznie: zaznaczony jako zapłacony, a wyciąg sięga już dalej, więc saldo go uwzględnia
+      if (!f.auto && ((f.zaplM === date.slice(0, 7) && date < asOf && stF > date) || rozliczone(db, f.key, date, stF))) continue;
       const biz = f.lastAcc ? bizAcc.has(f.lastAcc) : f.scope === 'firma';
       if (!biz) continue;
       if (f.tk || /zus|\bpit\b|\bppe\b|ryczał|\bvat\b|urz[aą]d skarb/i.test(f.name || '')) continue;
       if (f.cat === DRAW || f.cat === XFER || (f.lastCp && own.has(f.lastCp))) continue;
       const k = kindOf(db, f.cat); if (k === 'tr' || k === 'sav') continue;
-      items.push({ type: 'fixed', name: f.name, date: dayIn(m0, f.day || 1), amount: f.amount || 0, src: 'fixed', key: f.key });
+      items.push({ type: 'fixed', name: f.name, date, amount: f.amount || 0, src: 'fixed', key: f.key, overdue: !!overdue || (date < asOf && (f.auto || f.raz || f.niezapl === m0)) });
     }
     items.sort((a, b) => a.date.localeCompare(b.date));
     const sum = t => items.filter(i => i.type === t).reduce((s, i) => s + i.amount, 0);
@@ -2095,6 +2140,6 @@
   const DF = { inView, loanCapsReset, overpays, overpay, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, changedKeys, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxOfTx, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxOfTx, taxAverages, taxFirm, terminM, cycRange, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);

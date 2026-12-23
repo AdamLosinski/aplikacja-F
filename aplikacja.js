@@ -9,6 +9,7 @@ const zl0 = kwotaF({ currency: 'PLN', maximumFractionDigits: 0 }), zl2 = kwotaF(
 const money = (v, cur) => kwotaF({ currency: cur || 'PLN' }).format(v);
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const MONTHS = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+const MIESIACE = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'], mPelny = m => MIESIACE[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
 const mLabel = m => MONTHS[+m.slice(5) - 1] + ' ' + m.slice(2, 4);
 // własny dzień miesiąca (np. wypłata): settings.cycle = { day, mode: 'until' – nadchodzące do tego dnia | 'period' – także miesiąc rozliczeniowy }
 const cyc = () => (db && db.settings && db.settings.cycle) || {};
@@ -104,6 +105,7 @@ const Trust = {
   async clear() { try { Drive.keepOn(false); } catch (e) {} try { const d = await this.open(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete('trust'); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
   async save(days) { try { Drive.keepOn(true); } catch (e) {} return this.put({ key, saltBytes: salt, salt: b64(salt), it: keyIt, days, exp: Date.now() + days * 864e5, mode }); }
 };
+const NAZWA_APL = document.title;
 const ui = { view: 'start', month: today(), per: 'month', from: '', to: '', limit: 150, cats: new Set(), todo: false, picked: new Set(), openGrp: new Set() };
 
 // undo – funkcja cofająca; dodaje przycisk „Cofnij”
@@ -333,10 +335,16 @@ function ustawWejscie(k) {
   $('#pwL').textContent = nowe ? `Wymyśl hasło (co najmniej ${MIN_HASLO} znaków)` : 'Hasło do danych'; $('#pw2L').textContent = 'Powtórz hasło'; $('#pw').autocomplete = nowe ? 'new-password' : 'current-password';
   $('#btnDrive').textContent = nowe ? 'Zapisuj na moim Dysku Google' : 'Otwórz z Dysku Google'; $('#btnLocal').textContent = nowe ? 'Zapisuj tylko na tym urządzeniu' : 'Otwórz z tego urządzenia';
   $('#btnDrive').classList.toggle('primary', !lok); $('#btnLocal').classList.toggle('primary', lok); $('#lockBtns').classList.toggle('nowe', nowe);
-  $('#lockErr').textContent = ''; $('#pw').value = $('#pw2').value = ''; $('#pokazPw1').checked = false; $('#pw').type = $('#pw2').type = 'password'; if (nowe || k === 'mam') $('#pw').focus();
+  krok(nowe ? 1 : 0); $('#lockErr').textContent = ''; $('#pw').value = $('#pw2').value = ''; $('#pokazPw1').checked = false; $('#pw').type = $('#pw2').type = 'password'; if (nowe || k === 'mam') $('#pw').focus();
 }
+// pierwszy raz: najpierw hasło, potem miejsce zapisu, żeby nie pytać o wszystko naraz
+function krok(n) {
+  const f = $('#lockForm'); f.dataset.krok = n || ''; $('#lockDalej').classList.toggle('hidden', n !== 1); $('#krokT').classList.toggle('hidden', n !== 2);
+  if (n === 2) { $('#lockErr').textContent = ''; $('#krokT').focus(); }
+}
+$('#lockDalej').onclick = () => { $('#lockErr').textContent = ''; pw = $('#pw').value; if (needConfirm()) krok(2); };
 if (LITE) {
-  $('#wNowe').onclick = () => ustawWejscie('nowe'); $('#wMam').onclick = () => { ustawWejscie('mam'); initGoogle(); }; $('#lockWroc').onclick = () => { ustawWejscie('witaj'); $('#wNowe').focus(); };
+  $('#wNowe').onclick = () => ustawWejscie('nowe'); $('#wMam').onclick = () => { ustawWejscie('mam'); initGoogle(); }; $('#lockWroc').onclick = () => { if ($('#lockForm').dataset.krok === '2' && !$('#lockErr').textContent) { krok(1); return $('#pw').focus(); } ustawWejscie('witaj'); $('#wNowe').focus(); };
   ostTryb = store.get('df-tryb') || 'drive';
   Local.get().then(l => { ustawWejscie(l.blob ? '' : 'witaj'); if (l.blob && ostTryb === 'drive') initGoogle(); }, () => ustawWejscie('witaj'));
 }
@@ -354,7 +362,7 @@ async function startWith(text, newDb) {
   DF.migrate(db); rebase();
 }
 
-$('#lockForm').onsubmit = async e => { e.preventDefault(); await unlock(LITE && !wejscie && ostTryb === 'local' ? 'local' : 'drive'); };
+$('#lockForm').onsubmit = async e => { e.preventDefault(); if ($('#lockForm').dataset.krok === '1') return $('#lockDalej').click(); await unlock(LITE && !wejscie && ostTryb === 'local' ? 'local' : 'drive'); };
 $('#btnLocal').onclick = () => unlock('local');
 $('#pokazPw1').onchange = e => { $('#pw').type = $('#pw2').type = e.target.checked ? 'text' : 'password'; };
 
@@ -419,9 +427,9 @@ function startWizard() {
   const done = () => { db.settings.wizard = 1; db.settings.upd = Date.now(); persist(); };
   dialog('Witaj w Budżecie domowym', `<p>Dwa krótkie pytania, potem wczytasz pierwszy wyciąg.</p>
     <label for="wzN">Twoje imię i nazwisko (tak jak w przelewach)</label><input id="wzN" placeholder="np. Anna Kowalska" value="${esc((db.settings.owners || []).join(', '))}">
-    <p class="small mute" style="margin:4px 0 0">Dzięki temu przelewy między Twoimi kontami nie liczą się jako wydatki.</p>
+    <p class="small mute opis">Dzięki temu przelewy między Twoimi kontami nie liczą się jako wydatki.</p>
     <label for="wzD">Dzień wypłaty, od 1 do 28 (opcjonalnie)</label><input id="wzD" type="number" min="1" max="28" inputmode="numeric" placeholder="np. 10">
-    <p class="small mute" style="margin:4px 0 0">Ekran Plan pokaże rachunki do tego dnia. Możesz to zmienić w Ustawieniach.</p>`,
+    <p class="small mute opis">Ekran Plan pokaże rachunki do tego dnia. Możesz to zmienić w Ustawieniach.</p>`,
     [{ label: 'Dalej', primary: true, onClick: () => {
       const n = $('#wzN').value.split(',').map(x => x.trim()).filter(Boolean), d = parseInt($('#wzD').value);
       if ($('#wzD').value && !(d >= 1 && d <= 28)) { toast('Wpisz dzień od 1 do 28. Jeśli wypłata przychodzi później, wpisz 28.'); return false; }
@@ -432,16 +440,16 @@ function startWizard() {
 }
 function wizardImport() {
   // Erste i mBank dają plik CSV na stronie, najwygodniej na komputerze: na telefonie od razu mówię, jak połączyć jedno z drugim
-  const naTel = b => b === 'revolut' || !matchMedia('(pointer:coarse),(max-width:700px)').matches ? '' : mode === 'drive'
+  const naTel = b => b === 'revolut' || !matchMedia('(pointer:coarse),(max-width:699px)').matches ? '' : mode === 'drive'
     ? '<p class="uwaga">Najłatwiej tak: otwórz tę aplikację na komputerze, wybierz „Mam już dane na Dysku Google” i tam wczytaj plik. Na telefonie zobaczysz wynik.</p>'
-    : '<p class="uwaga">Twoje dane są tylko na tym telefonie. Plik z komputera trzeba tu przesłać, np. mailem do siebie. Wygodniej zapisywać na Dysku Google: wtedy wczytasz plik na komputerze, a wynik zobaczysz też tutaj.</p><button type="button" id="wzDysk" style="margin-top:12px">Zapisuj na Dysku Google</button>';
+    : '<p class="uwaga">Twoje dane są tylko na tym telefonie. Plik z komputera trzeba tu przesłać, np. mailem do siebie. Wygodniej zapisywać na Dysku Google: wtedy wczytasz plik na komputerze, a wynik zobaczysz też tutaj.</p><button type="button" id="wzDysk" class="g12">Zapisuj na Dysku Google</button>';
   dialog('W jakim banku masz konto?', `<div class="splits" id="wzB">${Object.entries(BANKI).map(([k, [n]]) => `<button type="button" data-b="${k}" aria-pressed="false">${n}</button>`).join('')}<button type="button" data-b="" aria-pressed="false">Inny</button></div>
     <div id="wzI" aria-live="polite"><p class="small mute">Pokażę, jak pobrać z niego wyciąg.</p></div>`,
     [{ label: 'Mam już plik', primary: true, onClick: () => { show('imp'); setTimeout(() => $('#file').click(), 50); } }, { label: 'Później' }],
     r => r.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
       r.querySelectorAll('[data-b]').forEach(x => x.setAttribute('aria-pressed', x === b)); const x = BANKI[b.dataset.b];
       r.querySelector('#wzI').innerHTML = x ? `<ol class="small">${x[1]}</ol><p class="small mute">Najlepiej od razu kilka miesięcy wstecz. Potem wróć tutaj i wczytaj plik.</p>${naTel(b.dataset.b)}`
-        : '<p>Wyciągów z innych banków jeszcze nie czytam. Możesz dopisywać wydatki ręcznie albo wczytać wyciąg z drugiego konta, jeśli masz je w Erste, mBanku lub Revolucie.</p><button type="button" id="wzR">Dodaj wydatek ręcznie</button>';
+        : '<p>Wyciągów z innych banków jeszcze nie czytam. <b>Poproś osobę, od której masz tę aplikację, o dodanie Twojego banku.</b> Potrzebny będzie przykładowy wyciąg. Do tego czasu możesz dopisywać wydatki ręcznie albo wczytać wyciąg z drugiego konta, jeśli masz je w Erste, mBanku lub Revolucie.</p><button type="button" id="wzR">Dodaj wydatek ręcznie</button>';
       if (r.querySelector('#wzDysk')) r.querySelector('#wzDysk').onclick = () => { closeDlg(); setTimeout(() => show('set:dysk'), 0); };
       if (!x) r.querySelector('#wzR').onclick = () => { closeDlg(); setTimeout(() => manualDialog('me'), 0); };
     }));
@@ -458,7 +466,7 @@ async function autoUnlock() {
     rec.exp = Date.now() + (rec.days || 30) * 864e5; Trust.put(rec); // termin liczony od ostatniego użycia
     openApp();
     Drive.keepOn(true);
-    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncWait(); if (!pendCount()) syncState('Połączę z Dyskiem przy pierwszym kliknięciu', true); } }
+    if (mode === 'drive') { if (Drive.restore()) connectDrive(true); else { syncWait(); if (!pendCount()) syncState('Połączę z Dyskiem po kliknięciu'); } }
   } catch (e) { await Trust.clear(); $('#lockErr').textContent = 'Zapamiętanie wygasło – wpisz hasło.'; }
 }
 // Jedno kliknięcie: logowanie Google (zwykle tylko mignie okienko), pobranie zmian, import wyciągów
@@ -552,7 +560,7 @@ const swOn = () => { const s = db.settings.sw || {}; return !!((s.key && s.frien
 function zlyPlik(e) {
   if (!/Nie rozpoznano formatu/.test(e)) return '';
   if (/\.pdf\b/i.test(e)) return '<p style="margin:8px 0 0">To plik PDF. Pobierz ten sam wyciąg w formacie <b>CSV</b>. Niżej jest instrukcja dla każdego banku.</p>';
-  return '<p style="margin:8px 0 0">Jeśli to wyciąg z jednego z tych banków, pobierz go jeszcze raz jako CSV i nie zmieniaj pliku w Excelu. Wyciągów z innych banków jeszcze nie czytam, ale wydatki możesz dopisać ręcznie.</p><button type="button" data-reczny style="margin-top:10px">Dodaj wydatek ręcznie</button>';
+  return '<p style="margin:8px 0 0">Jeśli to wyciąg z jednego z tych banków, pobierz go jeszcze raz jako CSV i nie zmieniaj pliku w Excelu. Wyciągów z innych banków jeszcze nie czytam. O dodanie swojego poproś osobę, od której masz tę aplikację, a do tego czasu dopisuj wydatki ręcznie.</p><button type="button" data-reczny class="g10">Dodaj wydatek ręcznie</button>';
 }
 const BANK = b => b === 'erste' ? 'Erste' : b === 'mbank' ? 'mBank' : 'Revolut';
 function showResults(res) {
@@ -705,10 +713,12 @@ window.addEventListener('popstate', e => {
 $('#addBtn').onclick = () => dialog('Dodaj', `<div class="wybor">
     <button data-a="imp"><b>Wyciąg z banku</b><small>plik CSV z Erste, mBanku lub Revoluta${mod.wspolne ? ' albo eksport ze Splitwise' : ''}</small></button>
     <button data-a="cash"><b>Wydatek albo wpływ</b><small>gotówka lub konto, którego nie wczytujesz</small></button>
+    <button data-a="ra"><b>Rachunek do zapłaty</b><small>jednorazowy albo stały, z terminem</small></button>
     ${mod.wspolne ? `<button data-a="sh"><b>Wspólny wydatek</b><small>zapłacony przez ${esc(partnerLabel())} albo gotówką przez Ciebie</small></button>` : ''}
     <button data-a="mt"><b>Odczyt licznika</b><small>prąd, woda, gaz</small></button></div>`, [{ label: 'Zamknij' }], root => {
   root.querySelector('[data-a=imp]').onclick = () => { closeDlg(); show('imp'); };
   root.querySelector('[data-a=cash]').onclick = () => { closeDlg(); manualDialog('me'); };
+  root.querySelector('[data-a=ra]').onclick = () => { closeDlg(); rachunekDialog(); };
   if (mod.wspolne) root.querySelector('[data-a=sh]').onclick = () => { closeDlg(); sharedDialog(); };
   root.querySelector('[data-a=mt]').onclick = () => { closeDlg(); const ms = Object.values(db.meters || {}).filter(x => !x.deleted);
     if (!ms.length) return meterDialog(null); if (ms.length === 1) return readingDialog(ms[0]);
@@ -722,7 +732,7 @@ const fmtD = d => d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4);
 function per() {
   if (ui.per === 'custom' && ui.from && ui.to && ui.from <= ui.to) return { from: ui.from, to: ui.to, label: fmtD(ui.from) + ' – ' + fmtD(ui.to), month: false };
   const r = mRange(ui.month);
-  return { ...r, label: mLabel(ui.month) + (cycDay() > 1 ? ` (${fmtD(r.from).slice(0, 5)}–${fmtD(r.to).slice(0, 5)})` : ''), month: true };
+  return { ...r, label: mPelny(ui.month) + (cycDay() > 1 ? ` (${fmtD(r.from).slice(0, 5)}–${fmtD(r.to).slice(0, 5)})` : ''), month: true };
 }
 const inP = p => t => t.date >= p.from && t.date <= p.to;
 function syncPer() {
@@ -755,10 +765,10 @@ function render() {
   DF.loanCapsReset(db); // podział wpłat na kredyt liczę od nowa po każdej zmianie danych
   document.body.classList.toggle('bez-firmy', !mod.firma); document.body.classList.toggle('bez-wspolnych', !mod.wspolne);
   const v = ui.page, g = rodzic(v), ae = document.activeElement, sek = $('#v-' + ui.view), fid = ae && sek.contains(ae) ? slad(ae) : '';
-  $('#ekrT').textContent = GLOWNE[v] || STRONY[v][0]; podtytul(v === 'fix' && ui.fixScope === 'firma' ? 'firma' : '');
+  $('#ekrT').textContent = GLOWNE[v] || STRONY[v][0]; document.title = $('#ekrT').textContent + ' – ' + NAZWA_APL; podtytul(v === 'fix' && ui.fixScope === 'firma' ? 'firma' : '');
   for (const b of $$('nav.tabs button[data-v]')) b.setAttribute('aria-current', b.dataset.v === g ? 'page' : 'false');
   $('#gearBtn').setAttribute('aria-current', g === 'ust' ? 'page' : 'false');
-  $('#backBtn').classList.toggle('hidden', !!GLOWNE[v] && v !== 'ust'); $('#addBtn').classList.toggle('hidden', v !== 'wyd' && v !== 'start'); $('#addBtn').classList.toggle('primary', v === 'wyd');
+  $('#backBtn').classList.toggle('hidden', !!GLOWNE[v] && v !== 'ust'); $('#addBtn').classList.toggle('hidden', v !== 'wyd' && v !== 'start' && v !== 'plan'); $('#addBtn').classList.toggle('primary', v === 'wyd');
   syncPer(); renderWho(); widoki[ui.view](); paski();
   // synchronizacja w tle odświeża ekran – nie zabieram kursora z pola, w którym ktoś pisze
   if (fid && !ae.isConnected && bezFokusu()) fokusNa(fid);
@@ -795,7 +805,7 @@ function niezapisane() {
   if (!dlgZm || dlgOstrz || $('#dlg').classList.contains('hidden')) return false;
   dlgOstrz = true; $('#dlgErr').textContent = 'Masz tu niezapisane zmiany. Zapisz je albo zamknij okno jeszcze raz, żeby je porzucić.'; return true;
 }
-$('#dlgB').addEventListener('input', () => { dlgZm = true; if (dlgOstrz) { dlgOstrz = false; $('#dlgErr').textContent = ''; } });
+$('#dlgB').addEventListener('input', () => { dlgZm = true; dlgOstrz = false; $('#dlgErr').textContent = ''; }); // komunikat znika, gdy ktoś poprawia dane
 $('#dlgB').addEventListener('click', e => { if (e.target.closest('[aria-pressed]')) dlgZm = true; });
 let dlgOd = null, dlgSl = ''; // element, z którego otwarto okno – po zamknięciu fokus tam wraca
 // opis elementu, po którym znajdę jego odpowiednik po przerysowaniu ekranu
@@ -829,6 +839,16 @@ document.addEventListener('keydown', e => {
   if (!p.contains(x) || (e.shiftKey ? i === 0 || x === p : i === L.length - 1)) { e.preventDefault(); (e.shiftKey ? L[L.length - 1] : L[0]).focus(); }
 });
 
+// skróty z Alt, więc nie przeszkadzają w pisaniu ani czytnikom ekranu; prawy Alt (polskie litery) wysyła też Ctrl i jest pomijany
+document.addEventListener('keydown', e => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.getModifierState('AltGraph') || !db || $('#app').classList.contains('hidden') || !$('#dlg').classList.contains('hidden')) return;
+  const n = /^Digit([1-9])$/.exec(e.code), ek = n && $$('nav.tabs button[data-v]').filter(b => b.getClientRects().length)[n[1] - 1];
+  if (ek) { e.preventDefault(); ek.click(); $('#ekrT').focus({ preventScroll: true }); }
+  else if (e.code === 'KeyN') { e.preventDefault(); if ($('#addBtn').classList.contains('hidden')) show('wyd'); $('#addBtn').click(); }
+  else if (e.code === 'KeyS') { e.preventDefault(); if (ui.page !== 'tx') show('wyd'); const p = $(ui.page === 'tx' ? '#fQ' : '#wSz'); if (p) p.focus(); }
+});
+$$('[data-idz]').forEach(b => b.onclick = () => { if (b.dataset.idz === 'tx') doFiltrow('', ''); else show(b.dataset.idz); });
+
 // ---------- TRANSAKCJE ----------
 const KORDER = ['exp', 'inc', 'sav', 'tr'];
 const catsSorted = kind => db.categories.filter(c => c.kind === kind && !DF.LOCKED.includes(c.name)).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
@@ -851,7 +871,7 @@ function cats2026Dialog() {
     .map(([to, n, from]) => `<tr><td><b>${esc(to)}</b><div class="small mute">${Object.entries(from).map(([f, k]) => esc(f) + ' ' + k).join(' · ')}${prev.samples[to] && prev.samples[to].length ? `<br>np. ${prev.samples[to].map(esc).join(', ')}` : ''}</div></td><td style="vertical-align:top;text-align:right">${n}</td></tr>`).join('');
   dialog('Nowy podział kategorii', `<p class="small">Grupy: <b>Mieszkanie</b> (Czynsz i media, Utrzymanie i remonty, Zakupy do domu), <b>Samochód i dojazdy</b> (Paliwo, Utrzymanie samochodu, Parking, Taksówki, Komunikacja i inne przejazdy), <b>Codzienne</b> (Zakupy spożywcze, Zakupy osobiste, Usługi osobiste, Zdrowie i sport, Zwierzęta, Subskrypcje), <b>Zobowiązania</b> (Kredyty, Podatki i urzędy, Ubezpieczenia). Przyjemności, Firma i Pozostałe zostają.</p>
     <p class="small">Zmieni kategorię <b>${prev.n}</b> transakcji. Przy kolejnych wyciągach: wydatki w obcej walucie → Podróże (poza subskrypcjami i firmą), Virgin 30–31 zł → Czynsz i media.</p>
-    <div class="scroll" style="max-height:45vh"><table><thead><tr><th>Nowa kategoria · skąd</th><th style="text-align:right">Liczba</th></tr></thead><tbody>${rows || '<tr><td colspan="2">Brak zmian</td></tr>'}</tbody></table></div>`,
+    <div class="scroll" style="max-height:45vh"><table><thead><tr><th>Nowa kategoria · skąd</th><th class="dop">Liczba</th></tr></thead><tbody>${rows || '<tr><td colspan="2">Brak zmian</td></tr>'}</tbody></table></div>`,
     [{ label: 'Pobierz kopię i zastosuj', primary: true, onClick: () => applyCats2026(true) }, { label: 'Zastosuj bez kopii', onClick: () => applyCats2026(false) }, { label: 'Anuluj' }]);
 }
 async function applyCats2026(bk) {
@@ -921,6 +941,11 @@ function renderTree(base) {
 // zwinięte rodzaje i typy w drzewie kategorii – zapamiętane na tym urządzeniu
 const treeClosed = new Set((() => { try { return JSON.parse(store.get('df-tree') || '[]'); } catch (e) { return []; } })());
 function saveTree() { store.set('df-tree', JSON.stringify([...treeClosed])); }
+// opis z banku bez tego, co już widać w wierszu: nazwy odbiorcy, daty i formułek o karcie. Pełny tekst jest w szczegółach
+function krotkiOpis(t) {
+  const s = (t.title || '').replace(/zakup przy użyciu karty( w kraju| za granicą)?|płatność kartą( nr)?( [\dx*]{4,})?|data transakcji:?\s*[\d.-]+|transakcja nierozliczona/gi, ' ').replace(/\s+/g, ' ').trim(), n = x => DF.norm(x).replace(/[^a-z0-9]+/g, ' ').trim(), a = n(s), b = n(DF.label(t));
+  return !a || b.includes(a) ? '' : a.startsWith(b + ' ') && s.toLowerCase().startsWith(DF.label(t).toLowerCase()) ? s.slice(DF.label(t).length).replace(/^[\s,.·-]+/, '') : s;
+}
 let lastList = [];
 function renderTx() {
   syncPer();
@@ -955,14 +980,14 @@ function renderTx() {
     const fv = (ui.invMap || {})[t.id];
     const chips = (fv ? fv.map(f => `<span class="chip fv" title="Faktura z inFaktu (dopasowana: ${esc(f.how)})">FV ${esc(f.number)}</span>`).join('') : '') + (t.payer === 'partner' ? `<span class="chip sh">płaci ${esc(partnerLabel())}</span>` : '') + (t.split != null ? `<span class="chip sh">wspólne · Twoje ${pct(t.split)}</span>` : '') + (t.sw ? '<span class="chip swc" title="Połączone ze Splitwise">Splitwise</span>' : '') + (t.amount > 0 && k === 'exp' && !t.xfer ? '<span class="chip sh" title="Wpływ w kategorii wydatku – zmniejsza wydatki tej kategorii">zwrot · obniża wydatki</span>' : '');
     const mine = t.split != null || t.payer === 'partner' ? `<small>Twoje: ${money(t.amount * (t.split ?? 0.5), t.cur)}</small>` : '';
-    const what = (todo ? `<button class="chip ok" data-ok title="Kategoria nadana automatycznie${t.by === 'learned' ? ' (nauczona z Twoich decyzji)' : t.by === 'rule' ? ' (z zapamiętanej zasady)' : ''} – kliknij, aby zatwierdzić">propozycja ✓</button><span class="chip pr">propozycja</span> ` : '') + esc(t.note ? t.note + ' · ' : '') + esc(t.title);
+    const what = (todo ? `<button class="chip ok" data-ok title="Kategoria nadana automatycznie${t.by === 'learned' ? ' (nauczona z Twoich decyzji)' : t.by === 'rule' ? ' (z zapamiętanej zasady)' : ''} – kliknij, aby zatwierdzić">propozycja ✓</button><span class="chip pr">propozycja</span> ` : '') + esc([t.note, krotkiOpis(t)].filter(Boolean).join(' · '));
     const mid = t.xfer ? `<span class="xf${t.xfer.review ? ' rv' : ''}" title="Przelew między Twoimi kontami">${esc(xfDesc(t))}${t.xfer.review ? ' · sprawdź' : ''}</span>${LITE ? '' : '<span></span>'}` :
-      `<select aria-label="Kategoria"${todo ? ' class="todo" title="Propozycja – zmień albo zatwierdź"' : ''}>${catOptions(t.cat)}</select>${todo ? `<button class="okm" data-ok aria-label="Zatwierdź kategorię ${esc(t.cat)}">OK</button>` : ''}
+      `<select aria-label="Kategoria"${todo ? ' class="todo" title="Propozycja – zmień albo zatwierdź"' : ''}><option selected>${esc(t.cat)}</option></select>${todo ? `<button class="okm" data-ok aria-label="Zatwierdź kategorię ${esc(t.cat)}">OK</button>` : ''}
       ${LITE ? '' : `<button class="sc${t.scope === 'firma' ? ' f' : ''}" title="Prywatne / firma" aria-label="Zakres: ${t.scope}">${t.scope === 'firma' ? 'F' : 'P'}</button>`}`;
     return `<div class="tx${t.xfer || k === 'tr' ? ' tr' : ''}${on ? ' on' : ''}" data-id="${esc(t.id)}">
       <label class="pkl"><input type="checkbox" class="pk" aria-label="Zaznacz: ${esc(DF.label(t))}"${on ? ' checked' : ''}></label>
       <span class="dt small mute">${esc(fmtD(t.date))}</span>
-      <div class="wh" style="cursor:pointer"><button class="whb" style="border:0;background:none;padding:0;min-height:0;text-align:left;width:100%" title="Szczegóły, podział, notatka"><div class="who">${esc(DF.label(t))}<span class="chip">${esc(acc.name || '')}</span>${chips}</div></button><div class="what">${what}</div></div>
+      <div class="wh"><button class="whb" title="Szczegóły, podział, notatka"><div class="who">${esc(DF.label(t))}<span class="chip">${esc(acc.name || '')}</span>${chips}</div></button>${what ? `<div class="what">${what}</div>` : ''}</div>
       ${mid}
       <span class="a num ${t.amount > 0 ? 'pos' : 'neg'}">${money(t.amount, t.cur)}${mine}</span></div>`;
   }).join('') : `<p class="mute" style="padding:14px 0">${allTx().length ? 'Brak transakcji dla tych filtrów.' : 'Nie ma jeszcze transakcji. Pojawią się po wczytaniu wyciągu.'}</p>`;
@@ -985,7 +1010,7 @@ function txTotals(list, sc, ty) {
   const exps = list.filter(t => !t.xfer && DF.overpay(db, t) < 1 && t.amount < 0 && DF.kindOf(db, t.cat) === 'exp');
   const wyd = t => -DF.pln(db, t) * (1 - DF.overpay(db, t)), avg = exps.length ? exps.reduce((a, t) => a + wyd(t), 0) / exps.length : 0, mx = exps.length ? Math.max(...exps.map(wyd)) : 0;
   const raw = list.reduce((a, t) => a + DF.pln(db, t), 0);
-  return `<span>wpływy <b class="num">${zl2.format(s.inc)}</b></span><span>wydatki <b class="num">${zl2.format(s.exp)}</b></span>${s.over >= 0.005 ? `<span>nadpłaty kredytu <b class="num">${zl2.format(s.over)}</b></span>` : ''}<span>saldo <b class="num ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : '−'}${zl2.format(Math.abs(net))}</b></span>` +
+  return `<span>wpływy <b class="num">${zl2.format(s.inc)}</b></span><span>wydatki <b class="num">${zl2.format(s.exp)}</b></span>${s.over >= 0.005 ? `<span>nadpłaty kredytu <b class="num">${zl2.format(s.over)}</b></span>` : ''}<span title="Wpływy minus wydatki${s.over >= 0.005 ? ' i nadpłaty kredytu' : ''}. To nie stan konta.">różnica <b class="num ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : '−'}${zl2.format(Math.abs(net))}</b></span>` +
     (exps.length || Math.abs(raw - net) > 0.5 ? `<button type="button" class="link wsu" aria-expanded="${!!ui.txSumy}">${ui.txSumy ? 'Mniej' : 'Więcej'}</button>` : '') +
     (exps.length ? `<span class="dod">średni wydatek <b class="num">${zl2.format(avg)}</b></span><span class="dod">największy <b class="num">${zl2.format(mx)}</b></span>` : '') +
     (Math.abs(raw - net) > 0.5 ? `<span class="dod" title="Suma wszystkich kwot z listy, także przelewów między Twoimi kontami i pozycji pomijanych">suma kwot z listy <b class="num">${zl2.format(raw)}</b></span>` : '');
@@ -997,7 +1022,7 @@ function renderBulk() {
   $('#bulk').classList.toggle('hidden', !n);
   $('#bulkN').textContent = n;
   if (n) { let inn = 0, out = 0; for (const id of ui.picked) { const t = db.tx[id]; if (!t) continue; const v = DF.pln(db, t); if (v > 0) inn += v; else out -= v; }
-    $('#bulkSum').innerHTML = `Suma zaznaczonych: wpływy <b>${zl2.format(inn)}</b> · wydatki <b>${zl2.format(out)}</b> · saldo <b>${inn - out >= 0 ? '+' : '−'}${zl2.format(Math.abs(inn - out))}</b>`; }
+    $('#bulkSum').innerHTML = `Suma zaznaczonych: wpływy <b>${zl2.format(inn)}</b> · wydatki <b>${zl2.format(out)}</b> · różnica <b>${inn - out >= 0 ? '+' : '−'}${zl2.format(Math.abs(inn - out))}</b>`; }
   const sa = $('#selAll'); sa.checked = n > 0 && n === lastList.length; sa.indeterminate = n > 0 && n < lastList.length;
   if (n && !$('#bulkCat').options.length) $('#bulkCat').innerHTML = catOptions('', 'Wybierz kategorię…');
   paski();
@@ -1026,15 +1051,18 @@ $('#bulkOk').onclick = () => {
 };
 $('#advClr').onclick = () => { for (const id of ['#fD1', '#fD2', '#fA1', '#fA2', '#fIb']) $(id).value = ''; ui.limit = 150; renderTx(); };
 ['#fQ', '#fScope', '#fType', '#fAll', '#fOther', '#fShared', '#fAcc', '#fD1', '#fD2', '#fA1', '#fA2', '#fIb'].forEach(s => $(s).addEventListener('input', () => { ui.limit = 150; renderTx(); }));
-if (matchMedia('(max-width:900px)').matches) $('#treeBox').open = false;
+// na szerokim ekranie drzewo jest zawsze otwarte (nie ma czym go otworzyć), na wąskim zwinięte
+{ const w = matchMedia('(max-width:899px)'), f = () => { $('#treeBox').open = !w.matches; }; f(); w.addEventListener('change', f); }
 $('#more').onclick = () => { ui.limit += 300; renderTx(); };
+// pełną listę kategorii wstawiam dopiero, gdy ktoś sięga po pole – przy setkach wierszy to najwięcej elementów strony
+for (const ev of ['pointerdown', 'focusin']) $('#txList').addEventListener(ev, e => { const s = e.target.closest('select'); if (s && s.options.length < 2) s.innerHTML = catOptions(s.value); });
 
 // Zmiana kategorii: podgląd podobnych z polami wyboru i opcjonalnym warunkiem
 function similarList(t, rk, cat) { return allTx().filter(x => x !== t && !x.xfer && (x.amount < 0) === (t.amount < 0) && DF.matchesKey(x, rk) && x.cat !== cat && !(x.manual && x.by === 'manual')); }
 const txNorm = x => DF.norm([x.title, x.cp, x.type].filter(Boolean).join(' '));
 function simHtml(similar, off) {
   return `<label for="simTxt" class="simtxt">Tylko gdy opis zawiera (opcjonalnie)</label><input id="simTxt" placeholder="np. prezent, paliwo, faktura">
-    <p class="small mute" style="margin:4px 0 0">Sklep albo numer rachunku nie zawsze wystarcza – wpisz słowo z tytułu, a zasada zadziała tylko dla takich transakcji.</p>` +
+    <p class="small mute opis">Sklep albo numer rachunku nie zawsze wystarcza – wpisz słowo z tytułu, a zasada zadziała tylko dla takich transakcji.</p>` +
     (!similar.length ? '<p class="small mute">Brak innych podobnych transakcji.</p>' :
     `<p class="small" id="simHead">Podobne transakcje (${similar.length}) – odznacz te, które nie pasują:</p><div class="simlist">${similar.slice(0, 150).map(x =>
     `<label class="sim" data-t="${esc(txNorm(x))}"><input type="checkbox" data-id="${esc(x.id)}"${off ? '' : ' checked'}><span class="small mute">${esc(fmtD(x.date))}</span><span class="nm">${esc(DF.label(x))}<small>${esc(x.cat)} · ${esc(x.title.slice(0, 60))}</small></span><b class="num">${esc(money(x.amount, x.cur))}</b></label>`).join('')}</div>` +
@@ -1091,7 +1119,7 @@ function splitPicker(cur, def) {
     .filter((o, i, a) => a.findIndex(x => x[0] === o[0]) === i);
   const curS = cur == null ? '' : String(cur), known = opts.some(o => o[0] === curS);
   return `<div class="splits" id="spl">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${(known ? curS === v : v === 'custom')}">${l}</button>`).join('')}</div>
-    <div id="splC" class="${known ? 'hidden' : ''}" style="margin-top:8px"><label for="splP" style="margin-top:0">Twój udział (%)</label><input id="splP" type="number" min="0" max="100" step="5" value="${cur != null ? Math.round(cur * 100) : 50}"></div>`;
+    <div id="splC" class="${known ? 'hidden' : ''}" style="margin-top:8px"><label for="splP" class="g0">Twój udział (%)</label><input id="splP" type="number" min="0" max="100" step="5" value="${cur != null ? Math.round(cur * 100) : 50}"></div>`;
 }
 function bindSplit(root) {
   root.querySelectorAll('#spl button').forEach(b => b.onclick = () => { root.querySelectorAll('#spl button').forEach(x => x.setAttribute('aria-pressed', x === b)); root.querySelector('#splC').classList.toggle('hidden', b.dataset.v !== 'custom'); });
@@ -1129,8 +1157,8 @@ const czyWplyw = id => { const b = $(`#${id} [data-r=inc]`); return !!b && b.get
 function bindRodzaj(id, katSel, po) {
   $$(`#${id} button`).forEach(b => b.onclick = () => { $$(`#${id} button`).forEach(x => x.setAttribute('aria-pressed', x === b)); const inc = czyWplyw(id); $(katSel).innerHTML = catOptions(DF.resolve(db, inc ? 'Inne wpływy' : 'Jedzenie'), '', RODZAJE(inc)); if (po) po(inc); });
 }
-const poleKwotaData = (id, kwota, data) => `<div class="row"><div style="flex:1;min-width:140px"><label for="${id}Amt">Kwota (zł)</label><input id="${id}Amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(kwota)}"></div>
-    <div style="flex:1;min-width:140px"><label for="${id}Date">Data</label><input id="${id}Date" type="date" value="${esc(data)}"></div></div>`;
+const poleKwotaData = (id, kwota, data) => `<div class="row"><div class="pp"><label for="${id}Amt">Kwota (zł)</label><input id="${id}Amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(kwota)}"></div>
+    <div class="pp"><label for="${id}Date">Data</label><input id="${id}Date" type="date" value="${esc(data)}"></div></div>`;
 // poprawiony ręczny wpis; false, gdy czegoś brakuje
 function zapiszReczny(t) {
   if (!$('#dAmt')) return true;
@@ -1159,10 +1187,10 @@ function txDialog(t) {
     ${t.amount > 0 && !recz ? '<p class="small mute" id="dRef" style="margin-top:6px"></p>' : ''}
     <div id="dDziel"${t.split == null ? ' class="dzielenie' + (recz && t.amount > 0 ? ' hidden' : '') + '"' : ''}><label>Wspólny wydatek z: ${esc(partnerLabel())}</label>${splitPicker(t.split, defShare())}</div>
     ${t.sw ? '<p class="note" style="margin:6px 0 0">Połączone ze Splitwise – podział pochodzi stamtąd. Zmień go w Splitwise, a tu odśwież dane.</p>' : ''}
-    ${mozeNp ? `<label class="chkl"><input type="checkbox" id="dNadp"${np === 1 ? ' checked' : ''}> to nadpłata kredytu, nie licz jej w wydatkach</label>${np > 0 && np < 1 ? `<p class="small mute" style="margin:4px 0 0">To rata razem z nadpłatą. Jako nadpłatę liczę ${zl2.format(-DF.pln(db, t) * np)}, reszta to wydatek.</p>` : ''}` : ''}
+    ${mozeNp ? `<label class="chkl"><input type="checkbox" id="dNadp"${np === 1 ? ' checked' : ''}> to nadpłata kredytu, nie licz jej w wydatkach</label>${np > 0 && np < 1 ? `<p class="small mute opis">To rata razem z nadpłatą. Jako nadpłatę liczę ${zl2.format(-DF.pln(db, t) * np)}, reszta to wydatek.</p>` : ''}` : ''}
     <label for="dNote">Notatka</label><input id="dNote" value="${esc(t.note || '')}" placeholder="np. prezent dla mamy">
     ${t.src === 'manual' ? '' : '<label class="chkl"><input type="checkbox" id="dSim"> zastosuj kategorię i podział do podobnych (pokażę listę)</label>'}
-    ${t.cpAcc ? '<div class="row" style="margin-top:12px"><button type="button" id="dOwn">To przelew na moje konto…</button></div>' : ''}
+    ${t.cpAcc ? '<div class="row g12"><button type="button" id="dOwn">To przelew na moje konto…</button></div>' : ''}
     ${stala ? `<p class="small mute" style="margin:12px 0 0">Rozpoznana jako ${stala.kind === 'inc' ? 'stały wpływ' : 'stała płatność'}. <button type="button" class="link" id="dNst">${nieStalaTxt(stala)}</button></p>` : ''}`;
   const btns = [{ label: 'Zapisz', primary: true, onClick: () => {
     if (!zapiszReczny(t)) return false;
@@ -1251,10 +1279,10 @@ const todayIso = () => isoD(new Date());
 const DOW = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
 // transakcje kategorii w miesiącu (Prognoza i budżety) – kliknięcie wiersza otwiera szczegóły transakcji
 function catTxDialog(cat, m, view) {
-  const ts = allTx().filter(t => !t.deleted && t.date.slice(0, 7) === m && t.cat === cat && DF.inView(db, t, view)).sort((a, b) => a.date < b.date ? 1 : -1);
+  const ts = allTx().filter(t => !t.deleted && DF.cycM(t.date) === m && t.cat === cat && DF.inView(db, t, view)).sort((a, b) => a.date < b.date ? 1 : -1);
   const tot = ts.reduce((s, t) => s + DF.pln(db, t) * DF.factor(t, 'cash'), 0), accN = id => ((db.accounts || {})[id] || {}).name || '';
-  dialog(`${cat} – ${mLabel(m)}`, ts.length ? `<p class="small" style="margin-top:0">${ts.length} ${ts.length === 1 ? 'transakcja' : ts.length < 5 ? 'transakcje' : 'transakcji'} · razem <b>${zl2.format(tot)}</b></p>
-    <div class="scroll" style="max-height:60vh"><table class="small"><tbody>${ts.map(t => `<tr data-id="${esc(t.id)}" style="cursor:pointer"><td style="white-space:nowrap">${fmtD(t.date)}</td><td><button type="button" class="wb">${esc((t.cp || t.title || '').slice(0, 70))}<span class="mute">${esc(accN(t.acc))}${t.title && t.cp ? ' · ' + esc(t.title.slice(0, 60)) : ''}</span></button></td><td class="num" style="white-space:nowrap">${zl2.format(DF.pln(db, t))}${DF.factor(t, 'cash') !== 1 ? `<div class="mute">liczone ${zl2.format(DF.pln(db, t) * DF.factor(t, 'cash'))}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>
+  dialog(`${cat} – ${mPelny(m)}`, ts.length ? `<p class="small g0">${ts.length} ${ts.length === 1 ? 'transakcja' : ts.length < 5 ? 'transakcje' : 'transakcji'} · razem <b>${zl2.format(tot)}</b></p>
+    <div class="scroll" style="max-height:60vh"><table class="small"><tbody>${ts.map(t => `<tr data-id="${esc(t.id)}" class="klik"><td style="white-space:nowrap">${fmtD(t.date)}</td><td><button type="button" class="wb">${esc((t.cp || t.title || '').slice(0, 70))}<span class="mute">${esc(accN(t.acc))}${t.title && t.cp ? ' · ' + esc(t.title.slice(0, 60)) : ''}</span></button></td><td class="num" style="white-space:nowrap">${zl2.format(DF.pln(db, t))}${DF.factor(t, 'cash') !== 1 ? `<div class="mute">liczone ${zl2.format(DF.pln(db, t) * DF.factor(t, 'cash'))}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>
     <p class="small mute">Kliknij transakcję, żeby zmienić kategorię.</p>` : '<p class="mute">Brak transakcji w tej kategorii w tym miesiącu.</p>',
     [{ label: 'Zamknij', primary: true }],
     b => b.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => { const t = ts.find(x => x.id === tr.dataset.id); if (t) { closeDlg(); txDialog(t); } }));
@@ -1265,7 +1293,7 @@ function budgetDialog(cat, r, view) {
     <label for="bAmt">Kwota miesięcznie (zł)</label><input id="bAmt" type="number" min="0" step="10" inputmode="decimal" value="${esc(cur)}" placeholder="${r ? Math.round(r.est) : ''}">`,
     [{ label: 'Zapisz', primary: true, onClick: () => { const v = parseFloat($('#bAmt').value); if (!(v > 0)) { toast('Wpisz kwotę większą od zera'); return false; } db.budgets[cat] = { amt: v, upd: Date.now() }; persist(); render(); toast('Zapisano budżet'); } },
      ...(cur !== '' ? [{ label: 'Usuń budżet', usun: true, onClick: () => { db.budgets[cat] = { amt: 0, deleted: true, upd: Date.now() }; persist(); render(); usunieto('Usunięto budżet: ' + cat, () => { db.budgets[cat] = { amt: cur, upd: Date.now() }; }); } }] : []),
-     ...(view ? [{ label: 'Pokaż transakcje', onClick: () => { setTimeout(() => catTxDialog(cat, todayIso().slice(0, 7), view), 0); } }] : []), { label: 'Anuluj' }]);
+     ...(view ? [{ label: 'Pokaż transakcje', onClick: () => { setTimeout(() => catTxDialog(cat, curMonth(), view), 0); } }] : []), { label: 'Anuluj' }]);
 }
 
 // ---------- WSPÓLNE (rozliczenia w parze) ----------
@@ -1321,11 +1349,11 @@ function renderShared() {
     .sort((a, c) => c.date.localeCompare(a.date) || c.id.localeCompare(a.id));
   $('#shList').innerHTML = list.length ? list.slice(0, ui.shLimit).map(t => {
     const e = shEffect(t), isSet = t.cat === sc, it = t.swCorr ? ((db.sw || {}).items || {})[t.sw] : null;
-    if (it) return `<div data-id="${esc(t.id)}" style="cursor:pointer"><span class="dd">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7))}<small>${esc(t.date.slice(0, 4))}</small></span>
+    if (it) return `<div data-id="${esc(t.id)}" class="klik"><span class="dd">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7))}<small>${esc(t.date.slice(0, 4))}</small></span>
       <span class="nm"><button type="button" class="wb">${esc(it.desc || 'Splitwise')}<small>płacisz Ty · rozliczone zbiorczo (bez pary w wyciągu) · ${esc(t.cat)}</small></button></span>
       <span class="am">${zl2.format(it.cost)}<small style="color:var(--ok)">do zwrotu Tobie +${zl2.format(e)}</small></span></div>`;
     const who = isSet ? (t.amount > 0 ? `zwrot do Ciebie, od: ${L}` : `Twój zwrot, dla: ${L}`) : t.payer === 'partner' ? 'płaci ' + L : 'płacisz Ty';
-    return `<div data-id="${esc(t.id)}" style="cursor:pointer"><span class="dd">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7))}<small>${esc(t.date.slice(0, 4))}</small></span>
+    return `<div data-id="${esc(t.id)}" class="klik"><span class="dd">${esc(t.date.slice(8, 10) + '.' + t.date.slice(5, 7))}<small>${esc(t.date.slice(0, 4))}</small></span>
       <span class="nm"><button type="button" class="wb">${esc(isSet ? 'Rozliczenie' + (t.title ? ' · ' + t.title : '') : (t.title && t.src === 'manual' ? t.title : DF.label(t)))}<small>${esc(who)}${isSet ? '' : ' · ' + esc(splitText(t)) + ' · ' + esc(t.cat)}</small></button></span>
       <span class="am">${zl2.format(Math.abs(DF.pln(db, t)))}<small style="color:${e > 0 ? 'var(--ok)' : e < 0 ? 'var(--ink)' : 'var(--mute)'}">${Math.abs(e) < 0.01 ? '—' : isSet ? (t.amount > 0 ? 'do zwrotu Tobie −' : 'Twój dług −') + zl2.format(Math.abs(e)) : e > 0 ? 'do zwrotu Tobie +' + zl2.format(e) : 'Twój dług +' + zl2.format(-e)}</small></span></div>`;
   }).join('') : '<p class="mute" style="padding:8px 0">Brak wspólnych wydatków. Dodaj pierwszy albo oznacz transakcję z wyciągu.</p>';
@@ -1338,12 +1366,12 @@ function sharedDialog() {
   const body = `<label>Kto zapłacił</label><div class="seg" id="shPay" role="group" aria-label="Kto zapłacił"><button type="button" data-p="partner" aria-pressed="true">${esc(L)}</button><button type="button" data-p="me" aria-pressed="false">Ja (gotówka albo konto bez wyciągu)</button></div>
     <p class="note hidden" id="shMeNote" style="margin:8px 0 0">Płatność kartą lub przelewem jest już na wyciągu. Otwórz ją w Wydatkach i ustaw podział, żeby nie liczyć jej podwójnie.</p>
     <label for="mTitle">Na co</label><input id="mTitle" placeholder="np. zakupy na weekend">
-    <div class="row"><div style="flex:1;min-width:140px"><label for="mAmt">Kwota (zł)</label><input id="mAmt" type="number" min="0" step="0.01" inputmode="decimal"></div>
-    <div style="flex:1;min-width:140px"><label for="mDate">Data</label><input id="mDate" type="date" value="${iso}"></div></div>
+    <div class="row"><div class="pp"><label for="mAmt">Kwota (zł)</label><input id="mAmt" type="number" min="0" step="0.01" inputmode="decimal"></div>
+    <div class="pp"><label for="mDate">Data</label><input id="mDate" type="date" value="${iso}"></div></div>
     <label for="mCat">Kategoria</label><select id="mCat">${catOptions(DF.resolve(db, 'Jedzenie'), '', ['exp'])}</select>
     <label>Jak dzielicie</label><div class="shopt" id="shSpl">${opts.map(([v, l], i) => `<button type="button" data-v="${v}" aria-pressed="${i === 0}">${esc(l)}</button>`).join('')}</div>
-    <div id="shC" class="hidden" style="margin-top:8px"><label for="shP" style="margin-top:0">Twój udział (%)</label><input id="shP" type="number" min="0" max="100" step="5" value="${Math.round(def * 100)}"></div>
-    <p class="note" id="shPrev" style="margin-top:10px"></p>`;
+    <div id="shC" class="hidden g8"><label for="shP" class="g0">Twój udział (%)</label><input id="shP" type="number" min="0" max="100" step="5" value="${Math.round(def * 100)}"></div>
+    <p class="note g10" id="shPrev"></p>`;
   dialog('Wspólny wydatek', body, [{ label: 'Dodaj', primary: true, onClick: () => {
     const a = parseFloat($('#mAmt').value); if (!(a > 0)) { toast('Wpisz kwotę większą od zera'); return false; }
     const pay = $('#shPay button[aria-pressed=true]').dataset.p, sp = shSplitVal();
@@ -1366,8 +1394,8 @@ function settleDialog(bal) {
   const L = partnerLabel(), iso = todayIso();
   dialog('Rozliczenie', `<p class="small">Jeśli oddajecie sobie przelewem z konta, którego wyciągi wczytujesz, <b>nie zapisuj go tutaj</b>. Po wczytaniu wyciągu policzy się sam. Tutaj zapisz gotówkę albo przelew z innego konta.</p>
     <label for="sDir">Kto komu oddaje</label><select id="sDir"><option value="in"${bal > 0 ? ' selected' : ''}>${esc(L)} oddaje mnie</option><option value="out"${bal <= 0 ? ' selected' : ''}>Ja oddaję: ${esc(L)}</option></select>
-    <div class="row"><div style="flex:1;min-width:140px"><label for="sAmt">Kwota (zł)</label><input id="sAmt" type="number" min="0" step="0.01" inputmode="decimal" value="${Math.abs(bal).toFixed(2)}"></div>
-    <div style="flex:1;min-width:140px"><label for="sDate">Data</label><input id="sDate" type="date" value="${iso}"></div></div>
+    <div class="row"><div class="pp"><label for="sAmt">Kwota (zł)</label><input id="sAmt" type="number" min="0" step="0.01" inputmode="decimal" value="${Math.abs(bal).toFixed(2)}"></div>
+    <div class="pp"><label for="sDate">Data</label><input id="sDate" type="date" value="${iso}"></div></div>
     <label for="sNote">Notatka</label><input id="sNote" placeholder="np. gotówka">`, [{ label: 'Zapisz rozliczenie', primary: true, onClick: () => {
       const a = parseFloat($('#sAmt').value); if (!(a > 0)) { toast('Wpisz kwotę większą od zera'); return false; }
       const id = 'manual-settle'; if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name: 'Rozliczenia ręczne', cur: 'PLN', scope: 'prywatne', upd: Date.now() };
@@ -1389,7 +1417,7 @@ function renderFix() {
   // firma: ZUS, PIT i VAT mają zmienne kwoty – średnia z 6 mies.; prywatne: z firmy liczy się tylko to, co wypłacasz na konto prywatne
   const ta = DF.taxAverages(db, asOf, 6), taxRows = sc === 'prywatne' || LITE ? [] : [['ZUS', ta.zus, 20], ['PIT (ryczałt / zaliczka)', ta.pit, 20], ['VAT', ta.vat, 25]].filter(x => x[1] > 0.5).map(([n, v, d]) => est(n + ' – średnio', v, 'exp', d, `średnia z ${ta.months} mies.`));
   const dA = sc === 'prywatne' && !LITE ? DF.drawAverage(db, asOf, 6) : 0, drawRows = dA > 0.5 ? [est('Wypłaty z firmy – średnio', dA, 'inc', '–', 'przelewy z konta firmowego na prywatne, średnia z 6 mies.')] : [];
-  const expRows = on.filter(f => f.kind === 'exp').concat(taxRows), incRows = on.filter(f => f.kind === 'inc' && (sc !== 'prywatne' || f.scope !== 'firma')).concat(drawRows);
+  const czest = f => f.raz ? 'jednorazowo' : EVERY[f.every || 1] || 'co ' + f.every + ' mies.', expRows = on.filter(f => f.kind === 'exp' && !f.raz).concat(taxRows), incRows = on.filter(f => f.kind === 'inc' && (sc !== 'prywatne' || f.scope !== 'firma')).concat(drawRows);
   const perM = rows => rows.reduce((a, f) => a + f.amount / Math.max(1, f.every || 1), 0);
   // do końca miesiąca: stałe płatności + terminy podatków w tym miesiącu (kwota z inFaktu/faktur albo średnia), jeśli przelewu jeszcze nie ma
   // firma: ta sama lista zobowiązań, którą odejmuję od kwoty „Możesz wypłacić”
@@ -1404,21 +1432,21 @@ function renderFix() {
   const ms = Object.values(db.meters || {}).filter(x => !x.deleted), mCost = ms.reduce((a, x) => a + (DF.meterStats(x, asOf).monthCost || 0), 0);
   $('#fixScopeNote').textContent = { all: 'Firma i prywatne razem. Przychody firmy liczone w całości, a wypłaty z firmy pominięte – to przelew między Twoimi kontami.', prywatne: 'Tylko konta prywatne. Z firmy liczy się to, co realnie wpływa na konto prywatne (wypłaty z firmy).', firma: 'Tylko firma: stałe koszty, ZUS, PIT i VAT oraz przychody firmy.' }[sc];
   $('#fixKpis').innerHTML = [['Stałe koszty / mies.', perM(expRows), plPoz(expRows.length) + ' (roczne i kwartalne w przeliczeniu na miesiąc' + (taxRows.length ? ', podatki i ZUS – średnio' : '') + ')'], ['Stałe wpływy / mies.', perM(incRows), plPoz(incRows.length)], ['Do zapłaty do końca miesiąca', leftNow, 'stałe płatności' + (taxLeft.length ? ' i podatki' : '') + ', które jeszcze nie wyszły', 'hero']]
-    .map(([l, v, d, c], i) => `<div class="kpi ${c || ''}"${i < 3 ? ` data-kp="${i}" role="button" tabindex="0" style="cursor:pointer" title="Pokaż, z czego to wynika"` : ''}><div class="l">${esc(l)}${i < 3 ? ' <span class="mute">›</span>' : ''}</div><div class="v">${zl0.format(v)}</div><div class="d">${esc(d)}${i < 3 ? ' · <u>pokaż listę</u>' : ''}</div></div>`).join('');
+    .map(([l, v, d, c], i) => `<div class="kpi ${c || ''}"${i < 3 ? ` data-kp="${i}" role="button" tabindex="0" class="klik" title="Pokaż, z czego to wynika"` : ''}><div class="l">${esc(l)}${i < 3 ? ' <span class="mute">›</span>' : ''}</div><div class="v">${zl0.format(v)}</div><div class="d">${esc(d)}${i < 3 ? ' · <u>pokaż listę</u>' : ''}</div></div>`).join('');
   // rozbicie kart: które pozycje składają się na kwotę
   const kpList = i => {
     const rows = i === 2 ? leftRows : (i === 1 ? incRows : expRows).slice().sort((a, b) => b.amount / (b.every || 1) - a.amount / (a.every || 1));
     const val = f => i === 2 ? f.amount : f.amount / Math.max(1, f.every || 1), tot = rows.reduce((a, f) => a + val(f), 0);
     dialog(['Stałe koszty – w przeliczeniu na miesiąc', 'Stałe wpływy – w przeliczeniu na miesiąc', 'Do zapłaty do końca miesiąca'][i] + ` · ${{ all: 'wszystko', prywatne: 'prywatne', firma: 'firma' }[sc]}`,
       (i === 2 ? `<p class="small mute">Stałe płatności${taxLeft.length ? ' i terminy podatków' : ''} z tego miesiąca, których przelewu jeszcze nie widać na wyciągach (także po terminie). Oznaczonych jako opłacone już tu nie liczę.</p>` : `<p class="small mute">Płatności wykryte jako cykliczne (lub dodane ręcznie). Roczne i kwartalne są podzielone na miesiące.${taxRows.length || drawRows.length ? ' Pozycje „średnio” to średnia z ostatnich miesięcy – ich kwoty się zmieniają.' : ''}</p>`) +
-      (rows.length ? `<table><thead><tr><th>Dzień</th><th>Pozycja</th><th style="text-align:right">Kwota</th></tr></thead><tbody>${rows.map(f => `<tr${f.est ? '' : ` data-k="${esc(f.key)}" style="cursor:pointer"`}><td>${f.day}${f.day === '–' ? '' : '.'}</td><td>${f.est ? '' : '<button type="button" class="wb">'}${esc(f.name)}${f.est ? '' : '</button>'}<div class="small mute">${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.est ? '' : ' · ' + esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}${i !== 2 && (f.every || 1) > 1 ? ' · ' + zl2.format(f.amount) + ' za raz' : ''}</div></td><td style="text-align:right;white-space:nowrap">${zl2.format(val(f))}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td><b>Razem</b></td><td style="text-align:right"><b>${zl2.format(tot)}</b></td></tr></tfoot></table>
+      (rows.length ? `<table><thead><tr><th>Dzień</th><th>Pozycja</th><th class="dop">Kwota</th></tr></thead><tbody>${rows.map(f => `<tr${f.est ? '' : ` data-k="${esc(f.key)}" class="klik"`}><td>${f.day}${f.day === '–' ? '' : '.'}</td><td>${f.est ? '' : '<button type="button" class="wb">'}${esc(f.name)}${f.est ? '' : '</button>'}<div class="small mute">${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.est ? '' : ' · ' + esc(czest(f))}${i !== 2 && (f.every || 1) > 1 ? ' · ' + zl2.format(f.amount) + ' za raz' : ''}</div></td><td style="text-align:right;white-space:nowrap">${zl2.format(val(f))}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td><b>Razem</b></td><td class="dop"><b>${zl2.format(tot)}</b></td></tr></tfoot></table>
       <p class="small mute">Kliknij pozycję, aby poprawić kwotę, dzień lub ją wyłączyć.</p>` : '<p class="mute">Brak pozycji.</p>'),
       [{ label: 'Zamknij', primary: true }], () => $$('#dlgB tr[data-k]').forEach(tr => tr.onclick = () => { const f = fx.find(x => x.key === tr.dataset.k); closeDlg(); if (f) fixDialog(f); }));
   };
   $$('#fixKpis [data-kp]').forEach(el => { el.onclick = () => kpList(+el.dataset.kp); el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kpList(+el.dataset.kp); } }; });
   const mByFix = {}; for (const x of Object.values(db.meters || {})) if (!x.deleted && x.fixKey) mByFix[x.fixKey] = x;
   const mInfo = f => { const x = mByFix[f.key]; if (!x) return ''; const st = DF.meterStats(x, asOf); return ` · licznik ${esc(x.name)}${st.perDay != null ? ': ~' + (st.perDay * 30.4).toLocaleString('pl-PL', { maximumFractionDigits: 1 }) + ' ' + esc(x.unit || '') + '/mies.' : ''}`; };
-  const item = f => `<div data-k="${esc(f.key)}" class="${f.off ? 'off' : ''}" style="cursor:pointer"><span class="dd">${f.day}.<small>${esc(EVERY[f.every || 1] || 'co ' + f.every + ' mies.')}</small></span>
+  const item = f => `<div data-k="${esc(f.key)}" class="${f.off ? 'off' : ''}" style="cursor:pointer"><span class="dd">${f.day}.<small>${esc(czest(f))}</small></span>
     <span class="nm"><button type="button" class="wb">${esc(f.name)}<small>${esc(f.cat || '')}${f.scope === 'firma' ? ' · firma' : ''}${f.off ? ' · wyłączone' : f.paidThis && DF.dueIn(f, m0) ? (f.kind === 'inc' ? ' · wpłynęło w tym mies. ✓' : ' · zapłacone w tym mies. ✓') : ozn(f) && f.kind === 'exp' ? ' · oznaczone jako opłacone ✓' : ''}${f.auto ? '' : ' · dodane ręcznie'}${mInfo(f)}${f.extraAvg ? ' · poza tym dodatkowe wpłaty, śr. ' + zl0.format(f.extraAvg) + '/mies. (np. nadpłaty)' : ''}</small></button></span>
     <span class="am">${f.kind === 'inc' ? '+' : ''}${zl2.format(f.amount)}</span>${f.auto ? `<button type="button" class="link nst" data-nst="${esc(f.key)}">${nieStalaTxt(f)}</button>` : ''}</div>`;
   const ex = fx.filter(f => f.kind === 'exp'), inc = fx.filter(f => f.kind === 'inc' && (sc !== 'prywatne' || f.scope !== 'firma'));
@@ -1456,23 +1484,51 @@ function nieStale() {
   const w = DF.detectFixed(db, todayIso());
   return l.map(o => { const f = o.niestala || w.find(x => x.key === o.key); return f && { key: o.key, name: f.name, amount: f.amount, every: f.every || 1, kind: f.kind, scope: f.scope }; }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
+// rachunek z terminem: jednorazowy (raz) albo pierwszy z powtarzających się
+function rachunekDialog(f) {
+  const dz = todayIso(), min = (d => { d.setDate(d.getDate() - 31); return isoD(d); })(new Date(dz + 'T12:00')), dniM = m => +monthEnd(m).slice(8);
+  const bylo = f ? f.start + '-' + String(Math.min(dniM(f.start), f.day)).padStart(2, '0') : '';
+  const btns = [{ label: 'Zapisz', primary: true, onClick: () => {
+    const n = $('#raN').value.trim(), a = parseFloat($('#raA').value), d = $('#raD').value, ev = f ? 0 : +$('#raE').value;
+    if (!n) { toast('Wpisz nazwę'); return false; } if (!(a > 0)) { toast('Wpisz kwotę większą od zera'); return false; }
+    if (!d) { toast('Podaj termin'); return false; } if (d < min && d !== bylo) { toast('Termin minął ponad miesiąc temu. Dodaj to jako wydatek.'); return false; }
+    const key = f ? f.key : 'fx' + Date.now().toString(36), m = d.slice(0, 7), stary = db.fixed[key];
+    db.fixed[key] = { key, manual: true, name: n, amount: a, day: +d.slice(8), start: m, kind: 'exp', scope: $('#raP').value, cat: $('#raC').value, off: false, ...(ev ? { every: ev, ...(d < dz ? { niezapl: m } : {}) } : { raz: true, every: 1 }), upd: Date.now() };
+    persist(); render(); if (f) return toast('Zapisano');
+    toast('Dodano rachunek: ' + n, 7000, () => { db.fixed[key] = { ...(stary || db.fixed[key]), deleted: true, upd: Date.now() }; persist(); render(); });
+  } }];
+  if (f) btns.push({ label: 'Usuń', usun: true, onClick: () => { db.fixed[f.key] = { ...db.fixed[f.key], deleted: true, upd: Date.now() }; persist(); render(); usunieto('Usunięto: ' + f.name, () => { db.fixed[f.key] = { ...db.fixed[f.key], deleted: false, upd: Date.now() }; }); } });
+  btns.push({ label: 'Anuluj' });
+  dialog(f ? f.name : 'Rachunek do zapłaty', `<label for="raN">Nazwa</label><input id="raN" value="${esc(f ? f.name : '')}" placeholder="np. Ubezpieczenie auta">
+    <div class="row"><div class="pp"><label for="raA">Kwota (zł)</label><input id="raA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(f ? f.amount : '')}"></div>
+    <div class="pp"><label for="raD">Termin</label><input id="raD" type="date" min="${min}" value="${bylo || dz}"></div></div>
+    ${f ? '' : `<label for="raE">Jak często</label><select id="raE"><option value="0">jednorazowo</option>${Object.entries(EVERY).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>`}
+    <div class="nolite"><label for="raP">Zakres</label><select id="raP"><option value="prywatne">prywatne</option><option value="firma"${f && f.scope === 'firma' ? ' selected' : ''}>firma</option></select></div>
+    <label for="raC">Kategoria</label><select id="raC">${catOptions(f ? f.cat : DF.resolve(db, 'Inne wydatki'), '', ['exp'])}</select>
+    <p class="small mute">Aplikacja niczego nie płaci. Przypomnę o terminie i odejmę kwotę od wolnych środków.</p>`, btns);
+}
 function fixDialog(f) {
+  if (f && f.raz) return rachunekDialog(f);
   const isNew = !f; f = f || { name: '', amount: '', day: +todayIso().slice(8, 10), every: 1, start: todayIso().slice(0, 7), cat: DF.resolve(db, 'Mieszkanie i media'), scope: 'prywatne', kind: 'exp', manual: true };
   const body = `${f.auto ? `<p class="small mute">Wykryte z wyciągów: ${f.months} mies., ostatnio ${esc(fmtD(f.last))}. Twoje zmiany nadpisują wykryte wartości.</p>` : ''}
     <label for="fxN">Nazwa</label><input id="fxN" value="${esc(f.name)}" placeholder="np. Czynsz">
-    <div class="row"><div style="flex:1;min-width:130px"><label for="fxA">Kwota (zł)</label><input id="fxA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(f.amount)}"></div>
+    <div class="row"><div class="pp poz"><label for="fxA">Kwota (zł)</label><input id="fxA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(f.amount)}"></div>
     <div style="flex:1;min-width:100px"><label for="fxD">Dzień miesiąca</label><input id="fxD" type="number" min="1" max="31" value="${esc(f.day)}"></div></div>
-    <div class="row"><div style="flex:1;min-width:130px"><label for="fxE">Jak często</label><select id="fxE">${Object.entries(EVERY).map(([k, l]) => `<option value="${k}"${+k === (f.every || 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-    <div style="flex:1;min-width:130px"><label for="fxS">Pierwsza płatność (miesiąc)</label><input id="fxS" type="month" value="${esc(f.start || todayIso().slice(0, 7))}"></div></div>
-    <div class="row"><div style="flex:1;min-width:130px"><label for="fxK">Rodzaj</label><select id="fxK"><option value="exp"${f.kind !== 'inc' ? ' selected' : ''}>koszt</option><option value="inc"${f.kind === 'inc' ? ' selected' : ''}>wpływ</option></select></div>
-    <div class="nolite" style="flex:1;min-width:130px"><label for="fxP">Zakres</label><select id="fxP"><option value="prywatne">prywatne</option><option value="firma"${f.scope === 'firma' ? ' selected' : ''}>firma</option></select></div></div>
+    <div class="row"><div class="pp poz"><label for="fxE">Jak często</label><select id="fxE">${Object.entries(EVERY).map(([k, l]) => `<option value="${k}"${+k === (f.every || 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="pp poz"><label for="fxS">Pierwsza płatność (miesiąc)</label><input id="fxS" type="month" value="${esc(f.start || todayIso().slice(0, 7))}"></div></div>
+    <div class="row"><div class="pp poz"><label for="fxK">Rodzaj</label><select id="fxK"><option value="exp"${f.kind !== 'inc' ? ' selected' : ''}>koszt</option><option value="inc"${f.kind === 'inc' ? ' selected' : ''}>wpływ</option></select></div>
+    <div class="nolite pp poz"><label for="fxP">Zakres</label><select id="fxP"><option value="prywatne">prywatne</option><option value="firma"${f.scope === 'firma' ? ' selected' : ''}>firma</option></select></div></div>
+    ${f.auto ? '' : `<div id="fxZw" class="hidden"><label for="fxZ"></label><select id="fxZ"><option value="tak"${f.niezapl === todayIso().slice(0, 7) ? '' : ' selected'}>Tak, już zapłacony</option><option value="nie"${f.niezapl === todayIso().slice(0, 7) ? ' selected' : ''}>Nie, jeszcze do zapłaty</option></select></div>`}
     <label for="fxC">Kategoria</label><select id="fxC">${catOptions(f.cat)}</select>
-    ${isNew ? '' : `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:14px"><input type="checkbox" id="fxO" style="width:auto;min-height:0"${f.off ? ' checked' : ''}> Wyłącz na jakiś czas: zostaje na liście, ale nie liczę jej w rachunkach i prognozie</label>`}`;
+    ${isNew ? '' : `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:14px"><input type="checkbox" id="fxO" class="auto"${f.off ? ' checked' : ''}> Wyłącz na jakiś czas: zostaje na liście, ale nie liczę jej w rachunkach i prognozie</label>`}`;
+  // rachunek dodany ręcznie, którego dzień w tym miesiącu już minął: tylko Ty wiesz, czy jest zapłacony
+  const minal = () => { const d = +$('#fxD').value, dz = todayIso(), m = dz.slice(0, 7); return !f.auto && $('#fxK').value !== 'inc' && d >= 1 && Math.min(d, +monthEnd(m).slice(8)) < +dz.slice(8) && DF.dueIn({ every: +$('#fxE').value, start: $('#fxS').value || m }, m); };
   const save = () => {
     const a = parseFloat($('#fxA').value), d = +$('#fxD').value, n = $('#fxN').value.trim();
     if (!n) { toast('Wpisz nazwę'); return false; } if (!(a > 0)) { toast('Wpisz kwotę większą od zera'); return false; }
     if (!(Number.isInteger(d) && d >= 1 && d <= 31)) { toast('Dzień miesiąca to liczba od 1 do 31'); return false; }
     const o = { name: n, amount: a, day: d, every: +$('#fxE').value, start: $('#fxS').value || todayIso().slice(0, 7), kind: $('#fxK').value, scope: $('#fxP').value, cat: $('#fxC').value, off: !!($('#fxO') && $('#fxO').checked), upd: Date.now() };
+    if (minal()) o[$('#fxZ').value === 'nie' ? 'niezapl' : 'zaplM'] = todayIso().slice(0, 7);
     if (f.auto) db.fixed[f.key] = { ...o, key: f.key };
     else { const key = f.key || 'fx' + Date.now().toString(36); db.fixed[key] = { ...o, key, manual: true }; }
     persist(); render(); toast('Zapisano');
@@ -1481,7 +1537,7 @@ function fixDialog(f) {
   if (f.auto) btns.push({ label: nieStalaTxt(f), onClick: () => nieStala(f) });
   if (!isNew && !f.auto) btns.push({ label: 'Usuń', usun: true, onClick: () => { db.fixed[f.key] = { ...db.fixed[f.key], deleted: true, upd: Date.now() }; persist(); render(); usunieto('Usunięto: ' + f.name, () => { db.fixed[f.key] = { ...db.fixed[f.key], deleted: false, upd: Date.now() }; }); } });
   btns.push({ label: 'Anuluj' });
-  dialog(isNew ? 'Nowy stały koszt' : f.name, body, btns);
+  dialog(isNew ? 'Nowy stały koszt' : f.name, body, btns, r => { if (f.auto) return; const pyt = () => { r.querySelector('#fxZw').classList.toggle('hidden', !minal()); r.querySelector('[for=fxZ]').textContent = `Czy rachunek za ${MIESIACE[+todayIso().slice(5, 7) - 1]} jest już zapłacony?`; }; pyt(); for (const i of ['#fxD', '#fxE', '#fxS', '#fxK']) r.querySelector(i).addEventListener('input', pyt); });
 }
 function renderMeters(asOf) {
   const ms = Object.values(db.meters || {}).filter(x => !x.deleted).sort((a, b) => a.name.localeCompare(b.name));
@@ -1489,7 +1545,7 @@ function renderMeters(asOf) {
   $('#mtList').innerHTML = ms.length ? ms.map(x => {
     const s = DF.meterStats(x, asOf), u = x.unit || '', m0 = asOf.slice(0, 7), months = []; for (let k = 11; k >= 0; k--) months.push(DF.addM(m0, -k));
     const vals = months.map(m => s.monthly[m] || 0), mx = Math.max(...vals, 0.0001);
-    return `<div class="panel meter" data-id="${esc(x.id)}"><div class="row" style="justify-content:space-between"><h3>${esc(x.name)}</h3><span class="tag">${esc((MKINDS[x.kind] || MKINDS.other)[0])}</span></div>
+    return `<div class="panel meter" data-id="${esc(x.id)}"><div class="row boki"><h3>${esc(x.name)}</h3><span class="tag">${esc((MKINDS[x.kind] || MKINDS.other)[0])}</span></div>
       <div class="kv"><span>Ostatni odczyt</span><span>${s.last ? nf(s.last.value, 3) + ' ' + esc(u) + ' · ' + esc(fmtD(s.last.date)) : 'brak'}</span>
       <span>Średnio dziennie</span><span>${s.perDay != null ? nf(s.perDay, 2) + ' ' + esc(u) : 'potrzebne 2 odczyty'}</span>
       <span>Zużycie 12 mies.</span><span>${s.year ? nf(s.year) + ' ' + esc(u) : '—'}</span>
@@ -1497,7 +1553,7 @@ function renderMeters(asOf) {
       ${s.yearCost ? `<span>Koszt 12 mies.</span><span>${zl0.format(s.yearCost)}</span>` : ''}
       ${(() => { const f = x.fixKey && DF.fixedList(db, asOf).find(f => f.key === x.fixKey); return f ? `<span>Płacisz</span><span>${zl2.format(f.amount)} ${esc(EVERY[f.every || 1] || '')} · ${esc(f.name)}</span>` : ''; })()}</div>
       ${s.year ? `<div class="mbars" role="img" aria-label="Zużycie w ostatnich 12 miesiącach">${vals.map((v, i) => `<i class="${i === 11 ? 'cur' : ''}" style="height:${(v / mx * 100).toFixed(1)}%" title="${mLabel(months[i])}: ${nf(v)} ${esc(u)}"></i>`).join('')}</div><div class="mlab">${months.map(m => `<span>${MONTHS[+m.slice(5) - 1].slice(0, 1)}</span>`).join('')}</div>` : ''}
-      <div class="row" style="margin-top:12px"><button class="primary" data-a="read">+ Odczyt</button><button data-a="hist">Historia</button><button data-a="edit" class="link">Edytuj</button></div></div>`;
+      <div class="row g12"><button class="primary" data-a="read">+ Odczyt</button><button data-a="hist">Historia</button><button data-a="edit" class="link">Edytuj</button></div></div>`;
   }).join('') : '<p class="mute">Nie masz jeszcze liczników. Dodaj np. prąd, wodę i gaz.</p>';
   $$('#mtList .meter').forEach(el => { const x = db.meters[el.dataset.id];
     el.querySelector('[data-a=read]').onclick = () => readingDialog(x);
@@ -1525,8 +1581,8 @@ function meterDialog(x) {
 function readingDialog(x) {
   const rd = [...(x.readings || [])].sort((a, b) => a.date.localeCompare(b.date)), last = rd[rd.length - 1];
   dialog('Odczyt: ' + x.name, `${last ? `<p class="small mute">Poprzedni: ${last.value.toLocaleString('pl-PL')} ${esc(x.unit || '')} (${esc(fmtD(last.date))})</p>` : '<p class="small mute">Pierwszy odczyt to punkt startowy – zużycie policzę od drugiego.</p>'}
-    <div class="row"><div style="flex:1;min-width:140px"><label for="rdD">Data</label><input id="rdD" type="date" value="${todayIso()}"></div>
-    <div style="flex:1;min-width:140px"><label for="rdV">Stan licznika (${esc(x.unit || '')})</label><input id="rdV" type="number" min="0" step="0.001" inputmode="decimal"></div></div>`,
+    <div class="row"><div class="pp"><label for="rdD">Data</label><input id="rdD" type="date" value="${todayIso()}"></div>
+    <div class="pp"><label for="rdV">Stan licznika (${esc(x.unit || '')})</label><input id="rdV" type="number" min="0" step="0.001" inputmode="decimal"></div></div>`,
     [{ label: 'Zapisz odczyt', primary: true, onClick: () => {
       const d = $('#rdD').value, v = parseFloat($('#rdV').value);
       if (!d || !(v >= 0)) { toast('Podaj datę i stan licznika'); return false; }
@@ -1644,15 +1700,15 @@ function renderFw() {
 }
 function renderFirmTab() {
   const s = db.settings.infakt || {}, d = db.infakt || {}, has = !!s.key, fetched = d.fetched ? new Date(d.fetched).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' }) : 'jeszcze nie';
-  const proxyHelp = `<details style="margin-top:12px"${d.cors ? ' open' : ''}><summary class="small" style="cursor:pointer">Pośrednik (gdy przeglądarka blokuje połączenie)</summary>
+  const proxyHelp = `<details class="g12"${d.cors ? ' open' : ''}><summary class="small klik">Pośrednik (gdy przeglądarka blokuje połączenie)</summary>
     <p class="small">Jeśli inFakt nie pozwala łączyć się prosto ze strony, potrzebny jest mały pośrednik na darmowym koncie Cloudflare: Workers &amp; Pages → Create → Worker → wklej poniższy kod → Deploy, a adres Workera (np. https://infakt.twoja-nazwa.workers.dev) wpisz poniżej. Pośrednik przepuszcza tylko odczyt faktur, kosztów i zobowiązań, tylko z Twojej aplikacji i niczego nie zapisuje.</p>
     <pre class="small" style="white-space:pre-wrap;background:var(--soft);padding:10px;border-radius:8px;max-height:220px;overflow:auto">${esc(IFK_PROXY)}</pre>
     <button id="ifkCopy">Kopiuj kod</button>
     <label for="ifkProxy">Adres pośrednika (opcjonalnie)</label><input id="ifkProxy" placeholder="https://….workers.dev" value="${esc(s.proxy || '')}" spellcheck="false" autocomplete="off"></details>`;
-  $('#ifkConn').innerHTML = has ? `<div class="row" style="justify-content:space-between"><h2 style="margin:0">inFakt</h2><span class="tag ${d.err ? 'tax' : 'ok'}">${d.err ? 'błąd połączenia' : 'połączono'}</span></div>
+  $('#ifkConn').innerHTML = has ? `<div class="row boki"><h2 class="m0">inFakt</h2><span class="tag ${d.err ? 'tax' : 'ok'}">${d.err ? 'błąd połączenia' : 'połączono'}</span></div>
       <p class="small mute" style="margin:6px 0 0">Ostatnio pobrano: ${esc(fetched)}${d.inv ? ` · faktur: ${Object.keys(d.inv).length} · kosztów: ${Object.keys(d.cost || {}).length} · zobowiązań: ${Object.keys(d.tax || {}).length}` : ''}. Odświeżam sam co 6 godzin przy otwarciu aplikacji.</p>
-      ${d.err ? `<p class="verdict" style="margin-top:10px">${esc(d.err)}</p>` : ''}${(d.warn || []).length ? `<p class="note">Bez dostępu: ${esc(d.warn.join(', '))}. Możesz dodać uprawnienia do klucza w inFakcie.</p>` : ''}
-      <div class="row" style="margin-top:12px"><button class="primary" id="ifkRef"${ui.ifkBusy ? ' disabled' : ''}>${ui.ifkBusy ? 'Pobieram…' : 'Odśwież teraz'}</button><button id="ifkKeyB">Zmień klucz</button><button class="link" id="ifkOff">Odłącz inFakt</button></div>${proxyHelp}`
+      ${d.err ? `<p class="verdict g10">${esc(d.err)}</p>` : ''}${(d.warn || []).length ? `<p class="note">Bez dostępu: ${esc(d.warn.join(', '))}. Możesz dodać uprawnienia do klucza w inFakcie.</p>` : ''}
+      <div class="row g12"><button class="primary" id="ifkRef"${ui.ifkBusy ? ' disabled' : ''}>${ui.ifkBusy ? 'Pobieram…' : 'Odśwież teraz'}</button><button id="ifkKeyB">Zmień klucz</button><button class="link" id="ifkOff">Odłącz inFakt</button></div>${proxyHelp}`
     : `<h2>Połącz z inFaktem</h2>
       <ol class="small" style="padding-left:18px;margin:6px 0 10px"><li>W inFakcie wejdź w Ustawienia → Konto inFakt → Klucze API i utwórz nowy klucz.</li><li>Zaznacz tylko <b>odczyt</b>: faktury, koszty, księgowość. Zapisu nie potrzebuję – aplikacja nic w inFakcie nie zmienia.</li><li>Skopiuj klucz i wklej go poniżej. Nikomu go nie wysyłaj, także mnie w czacie.</li></ol>
       <label for="ifkKey">Klucz API inFakt</label><input id="ifkKey" type="password" autocomplete="off" spellcheck="false" placeholder="wklej klucz">
@@ -1717,15 +1773,18 @@ function spark(fn, endM) {
 function pointDialog(o) {
   const inv = o.type === 'invest', pts = (o.points || []).slice().sort((a, b) => b.date.localeCompare(a.date));
   dialog((inv ? 'Wycena: ' : 'Stan konta: ') + o.name, `<p class="small mute">${inv ? 'Wpisz aktualną wartość portfela. Aplikacja doliczy kolejne wpłaty i wypłaty, a przy następnej wycenie pokaże wynik inwestycji.' : 'Wpisz saldo z banku na wybrany dzień. Aplikacja doliczy przelewy z Twoich kont bieżących.'}</p>
-    <div class="row"><div style="flex:1;min-width:140px"><label for="ptD">Dzień</label><input id="ptD" type="date" value="${isoD(new Date())}"></div>
-    <div style="flex:1;min-width:140px"><label for="ptA">Kwota (zł)</label><input id="ptA" type="number" step="0.01" inputmode="decimal"></div></div>
+    <div class="row"><div class="pp"><label for="ptD">Dzień</label><input id="ptD" type="date" value="${isoD(new Date())}"></div>
+    <div class="pp"><label for="ptA">Kwota (zł)</label><input id="ptA" type="number" step="0.01" inputmode="decimal"></div></div>
     ${pts.length ? `<h3 style="margin-top:14px">Wpisane wcześniej</h3><table class="mini"><tbody>${pts.map(x => `<tr><td>${esc(fmtD(x.date))}</td><td class="num">${zl0.format(x.amount)}</td><td><button class="link" data-d="${esc(x.date)}">usuń</button></td></tr>`).join('')}</tbody></table>` : ''}`, [
     { label: 'Zapisz', primary: true, onClick: () => {
       const d = $('#ptD').value, a = parseFloat($('#ptA').value);
       if (!d || isNaN(a)) { toast('Podaj dzień i kwotę'); return false; }
       o.points = (o.points || []).filter(x => x.date !== d); o.points.push({ date: d, amount: a }); o.upd = Date.now(); persist(); render(); toast('Zapisano');
     } }, { label: 'Anuluj' }], root => {
-    root.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => { o.points = o.points.filter(x => x.date !== b.dataset.d); o.upd = Date.now(); persist(); render(); closeDlg(); pointDialog(o); });
+    root.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => {
+      const p = o.points.find(x => x.date === b.dataset.d), akt = () => db.own[o.id] || o; o.points = o.points.filter(x => x !== p); o.upd = Date.now(); persist(); render(); closeDlg(); pointDialog(o);
+      toast(`Usunięto stan z ${fmtD(p.date)}`, 9000, () => { const y = akt(); y.points = (y.points || []).filter(x => x.date !== p.date).concat(p); y.upd = Date.now(); persist(); render(); if (!$('#dlg').classList.contains('hidden') && $('#ptD')) { closeDlg(); pointDialog(y); } });
+    });
   });
 }
 
@@ -1755,14 +1814,14 @@ function renderSet() {
   // w Budżecie domowym nie ma firmy, więc pustej grupy „Firma” nie pokazuję
   const pustaFirma = g => LITE && g.name === 'Firma' && !db.categories.some(c => !c.deleted && c.group === g.id);
   const grpOpts = (kind, sel) => DF.groupList(db, kind).filter(g => g.id === sel || !pustaFirma(g)).map(g => `<option value="${esc(g.id)}"${g.id === sel ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
-  let rows = ''; const mob = matchMedia('(max-width:700px)').matches; // na telefonie grupy są zwijane
+  let rows = ''; const mob = matchMedia('(max-width:699px)').matches; // na telefonie grupy są zwijane
   for (const k of KORDER) for (const g of DF.groupList(db, k)) {
     const cs = catsSorted(k).filter(c => DF.groupOf(db, c).id === g.id); if (!cs.length) continue;
     rows += `<tr class="gh" data-gid="${esc(g.id)}"><td colspan="6">${mob ? `<button type="button" class="wb" aria-expanded="${ui.openGrp.has(g.id)}">` : ''}<b>${esc(DF.KIND_NAMES[k])} · ${esc(g.name)}</b> <span class="gn small mute">(${cs.length})</span>${mob ? '</button>' : ''}</td></tr>` + cs.map(c => `<tr data-n="${esc(c.name)}" data-pg="${esc(g.id)}">
     <td><input value="${esc(c.name)}" aria-label="Nazwa kategorii"></td>
     <td><select data-f="kind" aria-label="Typ">${Object.entries(KINDS).map(([kk, l]) => `<option value="${kk}"${c.kind === kk ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
     <td><select data-f="grp" aria-label="Grupa">${grpOpts(k, g.id)}</select></td>
-    <td class="c"><input type="checkbox" aria-label="Firmowa" ${c.scope === 'firma' ? 'checked' : ''} style="width:auto;min-height:0"></td>
+    <td class="c"><input type="checkbox" aria-label="Firmowa" ${c.scope === 'firma' ? 'checked' : ''} class="auto"></td>
     <td class="num">${catCount[c.name] || 0}</td><td><button class="link" data-del>usuń</button></td></tr>`).join('');
   }
   $('#catTbl').innerHTML = `<table><thead><tr><th>Nazwa</th><th>Typ</th><th>Grupa</th><th class="c">Firmowa</th><th class="num">Transakcje</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -1918,7 +1977,7 @@ function homeTodo() {
     if (mc) out.push({ p: 4, dot: '', t: plZm(mc, 'firmowy wydatek', 'firmowe wydatki', 'firmowych wydatków') + ' bez faktury w inFakcie', s: 'Dodaj fakturę albo oznacz, że jej nie potrzeba', b: 'Zobacz', go: () => show('firma') });
   }
   try {
-    const f = DF.forecastMonth(db, asOf.slice(0, 7), asOf, LITE ? 'all' : 'prywatne');
+    const f = DF.forecastMonth(db, curMonth(), asOf, LITE ? 'all' : 'prywatne');
     const over = f.rows.filter(r => r.kind === 'exp' && r.budget != null && r.actual >= r.budget), risk = f.rows.filter(r => r.kind === 'exp' && r.budget != null && r.actual < r.budget && r.proj > r.budget * 1.05);
     if (over.length) out.push({ p: 3, dot: 'hi', t: 'Budżet przekroczony: ' + over.map(r => r.cat).join(', '), s: over.map(r => r.cat + ' +' + zl0.format(r.actual - r.budget)).join(' · '), b: 'Zobacz budżety', go: () => show('plan') });
     if (risk.length) out.push({ p: 4, dot: 'in', t: 'Zagrożone budżety: ' + risk.map(r => r.cat).join(', '), s: 'przy obecnym tempie przekroczysz plan do końca miesiąca', b: 'Zobacz budżety', go: () => show('plan') });
@@ -2006,7 +2065,7 @@ function renderSw() {
       ${d.err ? `<p class="err">${esc(d.err)}</p>` : ''}
       ${r.unmatched.length || r.unsent.length ? `<p class="small">Do decyzji: ${r.unmatched.length} bez pary w banku, ${r.unsent.length} niewysłanych. <button class="link" id="swGoHome">Przejdź na Start</button></p>` : ''}
       <label for="swSince">Pobieraj wydatki od dnia</label><input id="swSince" type="date" value="${esc(s.since || '')}">
-      <div class="row" style="margin-top:12px"><button class="primary" id="swRef"${ui.swBusy ? ' disabled' : ''}>${ui.swBusy ? 'Pobieram…' : 'Pobierz teraz'}</button><button class="link" id="swOff">Odłącz Splitwise</button></div>
+      <div class="row g12"><button class="primary" id="swRef"${ui.swBusy ? ' disabled' : ''}>${ui.swBusy ? 'Pobieram…' : 'Pobierz teraz'}</button><button class="link" id="swOff">Odłącz Splitwise</button></div>
       <p class="note">Wydatki opłacone przez Ciebie łączę z transakcjami z wyciągu (kwota, data ±5 dni, nazwa) i ustawiam podział ze Splitwise – do Twoich wydatków liczy się tylko Twoja część. Wydatki, które płaci ${esc(L)}, dopisuję jako płatności tej osoby. Do Splitwise nic nie wysyłam bez Twojego potwierdzenia.</p>`;
     $('#swRef').onclick = () => swSync(true);
     $('#swSince').onchange = e => { db.settings.sw = { ...s, since: e.target.value || s.since, upd: Date.now() }; db.settings.upd = Date.now(); persist(); swSync(true); };
@@ -2024,7 +2083,7 @@ function renderSw() {
       <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input type="checkbox" id="swAuto"${s.auto === false ? '' : ' checked'} style="width:auto;margin-top:3px"><span>Wydatki opłacone przez Ciebie, które po 7 dniach nadal nie mają pary w wyciągach (np. zbiorcze „Zakupy”), rozliczaj automatycznie zbiorczo – odejmę część ${esc(s.friendName || L)} od Twoich kosztów.</span></label>
       <label for="swSince">Łącz z wyciągami wydatki od dnia</label><input id="swSince" type="date" value="${esc(s.since || '')}">
       <p class="note">Jak zaktualizować: w Splitwise otwórz znajomego → <b>Eksportuj jako arkusz</b> (CSV) i wczytaj plik tak jak wyciąg (Wydatki → Dodaj, „Udostępnij” albo folder Wyciagi). Każdy eksport zastępuje poprzedni. Wydatki opłacone przez Ciebie łączę z transakcjami z wyciągu i ustawiam Twoją część; wydatki opłacone przez drugą osobę dopisuję jako płatności tej osoby.</p>
-      <div class="row" style="margin-top:12px"><button class="primary" id="swImp">Wczytaj nowy eksport</button><button class="link" id="swOff">Wyłącz Splitwise</button></div>`;
+      <div class="row g12"><button class="primary" id="swImp">Wczytaj nowy eksport</button><button class="link" id="swOff">Wyłącz Splitwise</button></div>`;
     $('#swImp').onclick = () => show('imp');
     $('#swAuto').onchange = e => { db.settings.sw = { ...s, auto: e.target.checked, upd: Date.now() }; db.settings.upd = Date.now(); swRecompute(); persist(); render(); };
     $('#swSwap').onclick = () => { DF.swCsvSwap(db); swRecompute(); persist(); render(); };
@@ -2034,15 +2093,15 @@ function renderSw() {
     return;
   }
   el.innerHTML = `<h2>Splitwise</h2>
-    <p class="note" style="margin-top:0"><b>Bez Splitwise Pro:</b> w Splitwise otwórz znajomego → <b>Eksportuj jako arkusz</b> i wczytaj plik CSV tak jak wyciąg – aplikacja sama go rozpozna. Klucz API (niżej) działa tylko z subskrypcją Pro.</p>
+    <p class="note g0"><b>Bez Splitwise Pro:</b> w Splitwise otwórz znajomego → <b>Eksportuj jako arkusz</b> i wczytaj plik CSV tak jak wyciąg – aplikacja sama go rozpozna. Klucz API (niżej) działa tylko z subskrypcją Pro.</p>
     <p class="small">Połącz, a wspólne wydatki i saldo pobiorą się same. Klucz wklejasz tylko tutaj – zapisuje się zaszyfrowany razem z Twoimi danymi.</p>
-    <details class="small" style="margin:6px 0 10px"><summary style="cursor:pointer">Skąd wziąć klucz API</summary><ol>
+    <details class="small" style="margin:6px 0 10px"><summary class="klik">Skąd wziąć klucz API</summary><ol>
       <li>Zaloguj się na <b>secure.splitwise.com/apps</b> (w przeglądarce, nie w aplikacji na telefon).</li>
       <li>„Register your application”: nazwa np. <i>Domowe Finanse</i>, opis dowolny, adres strony: <i>https://adamlosinski.github.io/aplikacja-F/</i>. Zapisz.</li>
       <li>Na stronie aplikacji kliknij <b>„Create API key”</b> i skopiuj klucz.</li>
       <li>Wklej go poniżej. Nie wysyłaj go nikomu (także w czacie).</li></ol></details>
     <label for="swKey">Klucz API Splitwise</label><input id="swKey" type="password" autocomplete="off" spellcheck="false">
-    <div class="row" style="margin-top:10px"><button class="primary" id="swConn"${ui.swBusy ? ' disabled' : ''}>Połącz</button></div>
+    <div class="row g10"><button class="primary" id="swConn"${ui.swBusy ? ' disabled' : ''}>Połącz</button></div>
     <div id="swPick"></div><p class="err" id="swE"></p>`;
   $('#swConn').onclick = async () => {
     const key = $('#swKey').value.trim(); if (!key) { toast('Wklej klucz API'); return; }
@@ -2055,7 +2114,7 @@ function renderSw() {
       $('#swPick').innerHTML = `<label for="swFr">Z kim się rozliczasz</label><select id="swFr">${fr.map(f => `<option value="${f.id}"${guess && guess.id === f.id ? ' selected' : ''}>${esc(nm(f))}${f.email ? ' · ' + esc(f.email) : ''}</option>`).join('')}</select>
         <label for="swS">Pobieraj wydatki od dnia</label><input id="swS" type="date" value="${esc(P.since || DF.addM(todayIso().slice(0, 7), -6) + '-01')}">
         <p class="note">Starsze wydatki nie zmienią Twoich danych. Domyślnie: data, od której liczysz wspólne rozliczenie.</p>
-        <button class="primary" id="swSave" style="margin-top:8px">Zapisz i pobierz</button>`;
+        <button class="primary g8" id="swSave">Zapisz i pobierz</button>`;
       $('#swConn').classList.add('hidden');
       $('#swSave').onclick = () => {
         const f = fr.find(x => String(x.id) === $('#swFr').value); if (!f) return;
@@ -2070,13 +2129,13 @@ function renderProxyPanel() {
   const s = db.settings.infakt || {};
   el.innerHTML = `<h2>Pośrednik w Cloudflare (inFakt i Splitwise)</h2>
     <p class="small">Przeglądarka nie może łączyć się z inFaktem ani Splitwise bezpośrednio, dlatego zapytania idą przez Twój mały pośrednik. Przepuszcza tylko odczyt z inFaktu i wybrane adresy Splitwise, tylko dla tej aplikacji.</p>
-    <details class="small"><summary style="cursor:pointer">Jak zaktualizować kod pośrednika</summary><ol><li>Cloudflare → Workers &amp; Pages → Twój Worker → <b>Edit code</b>.</li><li>Zaznacz cały stary kod i wklej nowy (przycisk niżej).</li><li>Kliknij <b>Deploy</b>.</li></ol></details>
-    <details class="small"><summary style="cursor:pointer">Pokaż kod pośrednika</summary><pre class="small" style="white-space:pre-wrap;background:var(--soft);padding:10px;border-radius:6px">${esc(IFK_PROXY)}</pre></details>
+    <details class="small"><summary class="klik">Jak zaktualizować kod pośrednika</summary><ol><li>Cloudflare → Workers &amp; Pages → Twój Worker → <b>Edit code</b>.</li><li>Zaznacz cały stary kod i wklej nowy (przycisk niżej).</li><li>Kliknij <b>Deploy</b>.</li></ol></details>
+    <details class="small"><summary class="klik">Pokaż kod pośrednika</summary><pre class="small" style="white-space:pre-wrap;background:var(--soft);padding:10px;border-radius:6px">${esc(IFK_PROXY)}</pre></details>
     <div class="row"><button id="pxCopy">Kopiuj kod pośrednika</button></div>
     <label for="pxUrl">Adres pośrednika</label><input id="pxUrl" placeholder="https://….workers.dev" value="${esc(s.proxy || '')}" spellcheck="false" autocomplete="off">
     <h3 style="margin-top:18px">Tajny kod pośrednika</h3>
     ${db.settings.proxyToken ? `<p class="small">Kod jest ustawiony w aplikacji (zapisany zaszyfrowany). <button class="link" id="pxShow">pokaż i skopiuj</button> · <button class="link" id="pxGen">wygeneruj nowy</button> · <button class="link" id="pxDel">usuń</button></p><div id="pxTok"></div>` : `<p class="small">Bez kodu każdy, kto pozna adres pośrednika, może z niego korzystać (Twoich danych nie zobaczy, ale zużywa Twój limit). <button class="primary" id="pxGen" style="margin-left:6px">Wygeneruj kod</button></p>`}
-    <details class="small"><summary style="cursor:pointer">Jak ustawić kod w Cloudflare</summary><ol><li>Najpierw wklej w Cloudflare nowy kod pośrednika (wyżej) i kliknij Deploy.</li><li>Worker → <b>Settings</b> → <b>Variables and Secrets</b> → <b>Add</b>.</li><li>Type: <b>Secret</b>, Variable name: <b>DF_TOKEN</b>, Value: wklej kod z aplikacji → <b>Deploy</b>.</li><li>Kliknij w aplikacji „Odśwież teraz” w sekcji Firma – jeśli działa, kod jest ustawiony poprawnie.</li></ol></details>`;
+    <details class="small"><summary class="klik">Jak ustawić kod w Cloudflare</summary><ol><li>Najpierw wklej w Cloudflare nowy kod pośrednika (wyżej) i kliknij Deploy.</li><li>Worker → <b>Settings</b> → <b>Variables and Secrets</b> → <b>Add</b>.</li><li>Type: <b>Secret</b>, Variable name: <b>DF_TOKEN</b>, Value: wklej kod z aplikacji → <b>Deploy</b>.</li><li>Kliknij w aplikacji „Odśwież teraz” w sekcji Firma – jeśli działa, kod jest ustawiony poprawnie.</li></ol></details>`;
   const showTok = () => { $('#pxTok').innerHTML = `<div class="row"><code style="user-select:all;word-break:break-all">${esc(db.settings.proxyToken)}</code><button id="pxCopy2">Kopiuj</button></div>`; $('#pxCopy2').onclick = async () => { try { await navigator.clipboard.writeText(db.settings.proxyToken); toast('Skopiowano kod'); } catch { toast('Zaznacz kod ręcznie'); } }; };
   $('#pxGen').onclick = () => { const a = crypto.getRandomValues(new Uint8Array(24)); db.settings.proxyToken = Array.from(a, x => x.toString(16).padStart(2, '0')).join(''); db.settings.upd = Date.now(); persist(); renderProxyPanel(); showTok(); toast('Wygenerowano kod – wklej go w Cloudflare jako DF_TOKEN'); };
   if ($('#pxShow')) $('#pxShow').onclick = showTok;
@@ -2243,7 +2302,7 @@ function renderLoan() {
       ${r.passed === 0 && !r.full ? `<p class="verdict">Saldo jest podane na dzień ${esc(fmtD(l.balDate))}, więc nie mam jeszcze historii. Kliknij „Edytuj” i uzupełnij <b>dane początkowe</b> (kwota, data uruchomienia, liczba rat, zmiany oprocentowania) – policzę wszystko od początku, także oszczędność z dotychczasowych nadpłat.</p>`
         : `<p class="verdict">${r.paidExtra >= 1 && r.saved != null && r.saved > 0 ? `Dzięki nadpłatom (${zl0.format(r.paidExtra)}) zapłacisz ok. <b>${zl0.format(r.saved)}</b> mniej odsetek${r.monthsSaved ? ' i skończysz o ' + yrs(r.monthsSaved) + ' wcześniej' : ''}.` : 'Jeszcze brak nadpłat – po pierwszej pokażę oszczędność.'}</p>`}
       ${r.calib && Math.abs(r.calib.diff) >= 1 ? `<p class="small">Saldo z banku na ${esc(fmtD(r.calib.date))} różni się od wyliczenia o ${zl0.format(Math.abs(r.calib.diff))} (${r.calib.diff < 0 ? 'jest niższe – pewnie nadpłaty sprzed pierwszego wyciągu' : 'jest wyższe'}). Dalej liczę od salda z banku.</p>` : ''}
-      ${r.hist.length ? `<details style="margin-top:10px"><summary class="small mute" style="cursor:pointer">Miesiąc po miesiącu</summary><div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">%</th><th class="num">Rata</th><th class="num">Nadpłata</th><th class="num">Odsetki</th><th class="num">Saldo</th></tr></thead><tbody>${r.hist.slice().reverse().map(h => `<tr><td>${mLabel(h.m)}${h.est ? ' <span class="mute" title="bez wyciągu – wg harmonogramu">*</span>' : ''}</td><td class="num">${String(Math.round(h.rate * 100) / 100).replace('.', ',')}</td><td class="num">${zl2.format(h.inst)}</td><td class="num">${h.extra ? zl2.format(h.extra) : '—'}</td><td class="num">${zl2.format(h.int)}</td><td class="num">${zl0.format(h.bal)}</td></tr>`).join('')}</tbody></table></div>${r.assumed ? `<p class="small mute">* ${r.assumed} mies. przed pierwszym wyciągiem (${ml(r.dataFrom)}) liczę wg harmonogramu, bez nadpłat.</p>` : ''}</details>` : ''}
+      ${r.hist.length ? `<details class="g10"><summary class="small mute klik">Miesiąc po miesiącu</summary><div class="scroll"><table><thead><tr><th>Miesiąc</th><th class="num">%</th><th class="num">Rata</th><th class="num">Nadpłata</th><th class="num">Odsetki</th><th class="num">Saldo</th></tr></thead><tbody>${r.hist.slice().reverse().map(h => `<tr><td>${mLabel(h.m)}${h.est ? ' <span class="mute" title="bez wyciągu – wg harmonogramu">*</span>' : ''}</td><td class="num">${String(Math.round(h.rate * 100) / 100).replace('.', ',')}</td><td class="num">${zl2.format(h.inst)}</td><td class="num">${h.extra ? zl2.format(h.extra) : '—'}</td><td class="num">${zl2.format(h.int)}</td><td class="num">${zl0.format(h.bal)}</td></tr>`).join('')}</tbody></table></div>${r.assumed ? `<p class="small mute">* ${r.assumed} mies. przed pierwszym wyciągiem (${ml(r.dataFrom)}) liczę wg harmonogramu, bez nadpłat.</p>` : ''}</details>` : ''}
       <p class="note">Szacunek przy racie annuitetowej, ${esc(rateTxt)}. Saldo w banku może się różnić o kilkadziesiąt złotych (dni w miesiącu, data księgowania). Gdy bank zmieni oprocentowanie – dopisz zmianę w „Edytuj”.</p></div></div></div>`; }).join('') + `<div class="dol"><button id="loanAdd">+ Dodaj kolejny kredyt</button></div>`;
   $$('#loanBox .loan').forEach(el => el.querySelector('[data-a=edit]').onclick = () => loanDialog(db.loans[el.dataset.id]));
   $('#loanAdd').onclick = () => loanDialog(null);
@@ -2253,30 +2312,30 @@ function loanDialog(l, guess) {
   const cands = DF.loanCandidates(db).filter(c => !fx.some(f => f.key === c.key));
   l = l || { name: guess ? guess.name : 'Kredyt hipoteczny', key: guess ? guess.key : '', bal: '', balDate: todayIso(), rate: '', months: '' };
   const rates = (l.rates && l.rates.length ? l.rates : (l.rate !== '' && l.rate != null ? [{ from: (l.start || '').slice(0, 7), rate: l.rate }] : [{ from: '', rate: '' }]));
-  let rNr = 0; const rRow = (x, i) => `<div class="row lnRate" style="align-items:flex-end"><div style="flex:1;min-width:140px"><label for="lnR${++rNr}">${i === 0 ? 'Oprocentowanie na start (%)' : 'Nowe oprocentowanie (%)'}</label><input id="lnR${rNr}" type="number" min="0" step="0.01" inputmode="decimal" data-r value="${esc(x.rate)}" placeholder="np. 7,45"></div>
-    <div style="flex:1;min-width:140px"><label for="lnM${rNr}">${i === 0 ? 'od miesiąca (opcjonalnie)' : 'od miesiąca'}</label><input id="lnM${rNr}" type="month" data-f value="${esc(x.from || '')}"></div>${i ? '<button type="button" class="link" data-del>usuń</button>' : ''}</div>`;
+  let rNr = 0; const rRow = (x, i) => `<div class="row lnRate" style="align-items:flex-end"><div class="pp"><label for="lnR${++rNr}">${i === 0 ? 'Oprocentowanie na start (%)' : 'Nowe oprocentowanie (%)'}</label><input id="lnR${rNr}" type="number" min="0" step="0.01" inputmode="decimal" data-r value="${esc(x.rate)}" placeholder="np. 7,45"></div>
+    <div class="pp"><label for="lnM${rNr}">${i === 0 ? 'od miesiąca (opcjonalnie)' : 'od miesiąca'}</label><input id="lnM${rNr}" type="month" data-f value="${esc(x.from || '')}"></div>${i ? '<button type="button" class="link" data-del>usuń</button>' : ''}</div>`;
   dialog(isNew ? 'Nowy kredyt' : l.name, `<label for="lnN">Nazwa</label><input id="lnN" value="${esc(l.name)}">
     <label for="lnK">Płatność z wyciągów (rata i nadpłaty)</label><select id="lnK"><option value="">— wybierz —</option><optgroup label="Stałe płatności teraz">${fx.map(f => `<option value="${esc(f.key)}"${f.key === l.key ? ' selected' : ''}>${esc(f.name)} · ${zl2.format(f.amount)}${f.extraAvg ? ' + nadpłaty' : ''}</option>`).join('')}</optgroup>${cands.length ? `<optgroup label="Inne, także zakończone (np. spłacony kredyt)">${cands.map(c => `<option value="${esc(c.key)}"${c.key === l.key ? ' selected' : ''}>${esc((c.name || '').slice(0, 40))} · ${c.n}× · razem ${zl0.format(c.sum)} · ${fmtD(c.first)}–${fmtD(c.last)}</option>`).join('')}</optgroup>` : ''}</select>
     ${DF.pairOn(ROOT) ? `<label for="lnP">Czyj kredyt</label><select id="lnP"><option value="me"${(l.person || (who === 'p' ? 'p' : 'me')) === 'me' ? ' selected' : ''}>Mój</option><option value="p"${(l.person || (who === 'p' ? 'p' : '')) === 'p' ? ' selected' : ''}>${esc(pLabel())}</option><option value="both"${l.person === 'both' ? ' selected' : ''}>Wspólny (pokazuj u obojga)</option></select>` : ''}
     <label for="lnU">Jak liczyć w wydatkach</label><select id="lnU">
       <option value=""${l.purpose !== 'purchase' ? ' selected' : ''}>Raty to wydatek, nadpłaty osobno</option>
       <option value="purchase"${l.purpose === 'purchase' ? ' selected' : ''}>Kredyt na zakup: tylko odsetki i opłaty</option></select>
-    <p class="small mute" style="margin:4px 0 0">Nadpłata zmniejsza dług, więc nie liczę jej w wydatkach. Przy kredycie na zakup (np. samochód) zakup jest już w wydatkach, więc pieniądze z kredytu i spłata kapitału są neutralne – inaczej koszt liczyłby się dwa razy. Potrzebna kwota kredytu z umowy.</p>
+    <p class="small mute opis">Nadpłata zmniejsza dług, więc nie liczę jej w wydatkach. Przy kredycie na zakup (np. samochód) zakup jest już w wydatkach, więc pieniądze z kredytu i spłata kapitału są neutralne – inaczej koszt liczyłby się dwa razy. Potrzebna kwota kredytu z umowy.</p>
     <h3 style="margin:16px 0 4px">Dane z umowy</h3>
-    <p class="small mute" style="margin:0">Z umowy albo pierwszego harmonogramu – wtedy policzę wszystko od początku.</p>
+    <p class="small mute m0">Z umowy albo pierwszego harmonogramu – wtedy policzę wszystko od początku.</p>
     <div class="row"><div style="flex:1;min-width:150px"><label for="lnA">Kwota kredytu (zł)</label><input id="lnA" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.amount || '')}"></div>
-    <div style="flex:1;min-width:140px"><label for="lnS">Data uruchomienia</label><input id="lnS" type="date" value="${esc(l.start || '')}"></div>
+    <div class="pp"><label for="lnS">Data uruchomienia</label><input id="lnS" type="date" value="${esc(l.start || '')}"></div>
     <div style="flex:1;min-width:120px"><label for="lnT">Liczba rat wg umowy</label><input id="lnT" type="number" min="1" step="1" value="${esc(l.total || '')}" placeholder="np. 360"></div></div>
     <h3 style="margin:16px 0 4px">Oprocentowanie</h3>
     <div id="lnRates">${rates.map(rRow).join('')}</div>
     <button type="button" class="link" id="lnAddR">+ dodaj zmianę oprocentowania</button>
     <h3 style="margin:16px 0 4px">Stan obecny (opcjonalnie)</h3>
-    <p class="small mute" style="margin:0">Saldo z aplikacji banku poprawia dokładność – wyliczenie zostanie do niego dopasowane. Bez danych z umowy jest wymagane.</p>
+    <p class="small mute m0">Saldo z aplikacji banku poprawia dokładność – wyliczenie zostanie do niego dopasowane. Bez danych z umowy jest wymagane.</p>
     <div class="row"><div style="flex:1;min-width:150px"><label for="lnB">Saldo kapitału (zł)</label><input id="lnB" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.bal || '')}"></div>
-    <div style="flex:1;min-width:140px"><label for="lnD">na dzień</label><input id="lnD" type="date" value="${esc(l.balDate || '')}"></div>
+    <div class="pp"><label for="lnD">na dzień</label><input id="lnD" type="date" value="${esc(l.balDate || '')}"></div>
     <div style="flex:1;min-width:120px"><label for="lnI">Rata (zł, opcjonalnie)</label><input id="lnI" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.inst || '')}" placeholder="z wyciągów"></div></div>
-    <label style="display:flex;gap:8px;align-items:center;margin-top:16px"><input type="checkbox" id="lnPOc" style="width:auto;min-height:0"${l.paidOff ? ' checked' : ''}> Kredyt jest już spłacony</label>
-    <div id="lnPOw" class="${l.paidOff ? '' : 'hidden'}"><label for="lnPO">Miesiąc spłaty</label><input id="lnPO" type="month" value="${esc(l.paidOff || '')}" style="max-width:200px"><p class="small mute" style="margin:4px 0 0">Podsumuję koszt kredytu i oszczędność z nadpłat. Potrzebne dane z umowy (kwota, data uruchomienia, liczba rat).</p></div>`,
+    <label style="display:flex;gap:8px;align-items:center;margin-top:16px"><input type="checkbox" id="lnPOc" class="auto"${l.paidOff ? ' checked' : ''}> Kredyt jest już spłacony</label>
+    <div id="lnPOw" class="${l.paidOff ? '' : 'hidden'}"><label for="lnPO">Miesiąc spłaty</label><input id="lnPO" type="month" value="${esc(l.paidOff || '')}" style="max-width:200px"><p class="small mute opis">Podsumuję koszt kredytu i oszczędność z nadpłat. Potrzebne dane z umowy (kwota, data uruchomienia, liczba rat).</p></div>`,
     [{ label: 'Zapisz', primary: true, onClick: () => {
       const num = id => parseFloat(String($(id).value).replace(',', '.')), k = $('#lnK').value, A = num('#lnA'), T = parseInt($('#lnT').value), S = $('#lnS').value, B = num('#lnB'), D = $('#lnD').value;
       const rs = $$('#lnRates .lnRate').map(el => ({ rate: parseFloat(String(el.querySelector('[data-r]').value).replace(',', '.')), from: el.querySelector('[data-f]').value })).filter(x => x.rate >= 0);
@@ -2312,6 +2371,7 @@ function bindSwipe(row, onRight, onLeft) {
   row.addEventListener('touchmove', e => { if (x0 == null) return; const t = e.touches[0]; dx = t.clientX - x0; const dy = t.clientY - y0;
     if (lock == null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) lock = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
     if (lock !== 'x') return; row.style.transform = `translateX(${dx}px)`; row.classList.toggle('r', dx > 60); row.classList.toggle('l', dx < -60); }, { passive: true });
+  row.addEventListener('touchcancel', () => { x0 = null; dx = 0; row.style.transform = ''; row.classList.remove('r', 'l'); }); // np. telefon przerwał gest
   row.addEventListener('touchend', () => { if (x0 == null) return; const d = dx; x0 = null; row.style.transform = ''; row.classList.remove('r', 'l'); if (lock !== 'x') return; if (d > 80) onRight(); else if (d < -80) onLeft(); });
 }
 
@@ -2393,7 +2453,7 @@ $('#pwForm').onsubmit = async ev => {
 };
 
 const doEkranow = { LITE, $, $$, esc, zl0, zl2, money, fmtD, todayIso, isoD, MONTHS, DOW, dialog, closeDlg, toast, persist, render, show, prevM, mLabel, mRange, monthEnd, curMonth, upHorizon,
-  allTx, isTodo, catsSorted, catOptions, saveRule, txDialog, ownTxDialog, fixDialog, nieStala, nieStalaTxt, budgetDialog, pointDialog, loanDialog, loanGuess, spark, renderFw, homeTodo, todoHideDialog, lastImport, swBalance, swOn, partnerLabel, doFiltrow, podtytul, ustawMod, mod, widoki, navWyd, wydWstecz, paski,
+  allTx, isTodo, catsSorted, catOptions, saveRule, txDialog, ownTxDialog, fixDialog, nieStala, nieStalaTxt, budgetDialog, pointDialog, loanDialog, loanGuess, spark, renderFw, homeTodo, todoHideDialog, lastImport, swBalance, swOn, partnerLabel, doFiltrow, rachunekDialog, podtytul, ustawMod, mod, widoki, navWyd, wydWstecz, paski,
   get db() { return db; }, get ui() { return ui; }, get who() { return who; }, get mode() { return mode; } };
 Ekrany(doEkranow); wydReset = doEkranow.wydReset;
 autoUnlock();

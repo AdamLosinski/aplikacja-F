@@ -18,7 +18,11 @@
 (async () => {
   'use strict';
   const $ = s => document.querySelector(s), wyniki = [];
+  // szybciej w częściach, każda pod własnym adresem: http://c1.localhost:PORT/testy/?czesc=1/4 … c4 z ?czesc=4/4; jeden test: ?tylko=fragment nazwy. Testy z jednej grupy korzystają z tego samego otwartego ekranu, więc dzielę całe grupy
+  const par = new URLSearchParams(location.search), [cz, zIlu] = (par.get('czesc') || '1/1').split('/').map(Number), tylko = par.get('tylko') || ''; let nr = 0, moja = cz === 1;
+  const grupa = () => (moja = ++nr % zIlu === cz - 1);
   const test = async (nazwa, fn) => {
+    if (!moja || !nazwa.includes(tylko)) return;
     let err = ''; try { await fn(); } catch (e) { err = e.message || String(e); }
     wyniki.push({ nazwa, ok: !err, err });
     const li = document.createElement('li'); li.className = err ? 'zle' : 'ok'; li.textContent = (err ? '✗ ' : '✓ ') + nazwa + (err ? ' – ' + err : ''); $('#lista').append(li);
@@ -26,10 +30,12 @@
   const rowne = (a, b, co) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${co}: jest ${JSON.stringify(a)}, powinno być ${JSON.stringify(b)}`); };
   const prawda = (x, co) => { if (!x) throw new Error(co); };
   const czekaj = ms => new Promise(r => setTimeout(r, ms));
-  const az = async (fn, co, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { let v; try { v = fn(); } catch (e) {} if (v) return v; await czekaj(50); } throw new Error('nie doczekano się: ' + co); };
+  const az = async (fn, co, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { let v; try { v = fn(); } catch (e) {} if (v) return v; await czekaj(50); } throw new Error('nie doczekano się: ' + (typeof co === 'function' ? co() : co)); };
   const HASLO = 'test-haslo-123';
 
-  if (!['127.0.0.1', 'localhost'].includes(location.hostname)) { $('#stan').textContent = 'Testy działają tylko na tym komputerze (localhost).'; return; }
+  if (!/^(127\.0\.0\.1|([a-z0-9-]+\.)?localhost)$/.test(location.hostname)) { $('#stan').textContent = 'Testy działają tylko na tym komputerze (localhost).'; return; }
+  // przeglądarka pamięta 50 kroków na kartę; gdy lista jest pełna, „wstecz” z testu cofa całą stronę testów i wynik jest fałszywy
+  if (history.length > 5) { $('#stan').textContent = 'Otwórz testy w nowej karcie – ta ma już długą historię i wynik byłby niepewny.'; return; }
   const bazy = (await indexedDB.databases()).map(d => d.name);
   if (localStorage.getItem('df-cache') || localStorage.getItem('bd-df-cache') || bazy.includes('df-data') || bazy.includes('bd-df-data')) { $('#stan').textContent = 'Pod tym adresem są już zapisane dane aplikacji – testy by je nadpisały, więc ich nie uruchamiam.'; return; }
 
@@ -150,7 +156,7 @@
   });
   await test('Ręczny wpływ powiększa wpływy, a wydatek wydatki', () => {
     const db = DF.emptyDb(); const inc = DF.addManual(db, { date: '2026-12-05', title: 'Premia', amount: 1000, inc: true, cat: 'Wynagrodzenie' }), exp = DF.addManual(db, { date: '2026-12-06', title: '', amount: 40, cat: 'Inne wydatki' });
-    const s = DF.summary(db, Object.values(db.tx), 'cash', 'all'); rowne([inc.amount, exp.amount, s.inc, s.exp], [1000, -40, 1000, 40], 'kwoty');
+    const s = DF.summary(db, Object.values(db.tx), 'cash', 'all'); rowne([inc.amount, exp.amount, s.inc, s.exp], [1000, -40, 1000, 40], 'kwoty'); rowne(DF.label(exp), 'Inne wydatki', 'nazwa wpisu bez nazwy');
   });
   await test('Wolne środki do dnia wypłaty: rachunki do tego dnia, bez samej wypłaty', () => {
     const db = baza(), d = '2026-12-22', a = DF.freeCash(db, d), b = DF.freeCash(db, d, '2027-01-10');
@@ -162,6 +168,45 @@
     for (let i = 6; i < 12; i++) for (const [d, ti, v] of [['19', 'ZUS', -1650], ['10', 'Biuro rachunkowe faktura', -450]]) { const id = 'x' + i + d; db.tx[id] = { id, acc: 'k', date: '2026-' + p2(i) + '-' + d, book: '', title: ti, cp: ti, cpAcc: '', amount: v, cur: 'PLN', cat: kat, scope: 'firma', by: 'manual', manual: true }; }
     rowne(Math.round(DF.taxAverages(db, '2026-12-02', 6).zus), 1650, 'średni ZUS'); prawda(DF.detectFixed(db, '2026-12-02').some(f => f.amount === 450), 'księgowość jako stały koszt');
     const r = DF.firmWithdraw(db, '2026-12-02'), z = r.items.find(i => i.type === 'zus'); rowne([z.amount, z.src], [1650, 'avg'], 'ZUS z tego miesiąca'); rowne(r.can, r.bal - r.items.reduce((s, i) => s + i.amount, 0), 'kwota do wypłaty');
+  });
+  // firma: składka ZUS co miesiąc 19. dnia (od czerwca do listopada), w podanej kategorii
+  const zFirma = (kat = 'Firma: ZUS i księgowość', tyt = 'ZUS', kw = 1650) => { const db = DF.emptyDb(); db.own.f = { id: 'f', name: 'Firmowe', type: 'business', ibans: [], points: [{ date: '2026-12-01', amount: 10000 }], upd: 1 };
+    db.accounts.k = { id: 'k', name: 'Firmowe', scope: 'firma', cur: 'PLN' }; db.own.f.accId = undefined;
+    for (let i = 6; i < 12; i++) db.tx['z' + i] = { id: 'z' + i, acc: 'k', date: '2026-' + p2(i) + '-19', book: '', title: tyt, cp: tyt, cpAcc: '', amount: -kw, cur: 'PLN', cat: kat, scope: 'firma', by: 'manual', manual: true }; return db; };
+  await test('Firma: niezapłacony podatek po terminie zostaje na liście i nadal pomniejsza kwotę do wypłaty', () => {
+    const db = zFirma(), zus = d => DF.firmWithdraw(db, d).items.filter(i => i.type === 'zus').map(i => [i.date, i.amount, i.overdue]);
+    rowne(zus('2026-12-21'), [['2026-12-21', 1650, false]], 'w dniu terminu'); rowne(zus('2026-12-22'), [['2026-12-21', 1650, true]], 'dzień po terminie'); rowne(DF.firmWithdraw(db, '2026-12-21').can, DF.firmWithdraw(db, '2026-12-22').can, 'kwota do wypłaty nie rośnie');
+    prawda(!DF.upcoming(db, '2026-12-22', 7).some(u => u.overdue && u.type !== 'zus'), 'zaległy podatek, którego nikt nie płaci');
+    db.tx.nowy = { ...db.tx.z11, id: 'nowy', date: '2026-12-22' }; rowne(zus('2026-12-23'), [], 'po przelewie');
+    prawda(!DF.upcoming(DF.emptyDb(), '2026-12-22', 7).some(u => u.overdue), 'pusta baza nie ma zaległości');
+  });
+  await test('Firma: podatek w zwykłej kategorii też wchodzi do średniej', () => rowne(Math.round(DF.taxAverages(zFirma('Podatki i urzędy', 'PPE ryczałt', 1500), '2026-12-02', 6).pit), 1500, 'średni PIT'));
+  await test('Własny dzień miesiąca: prognoza i budżety obejmują ten sam okres co wydatki', () => {
+    const db = baza(); try {
+      DF.setCycle(28); rowne([DF.cycM('2026-12-22'), DF.cycRange('2026-11')], ['2026-11', ['2026-11-28', '2026-12-27']], 'okres');
+      const wyd = DF.summary(db, Object.values(db.tx).filter(t => t.date >= '2026-11-28' && t.date <= '2026-12-22'), 'cash', 'all').exp, f = DF.forecastMonth(db, '2026-11', '2026-12-22', 'all');
+      rowne(Math.round(f.rows.filter(r => r.kind === 'exp').reduce((a, r) => a + r.actual, 0)), Math.round(wyd), 'wydatki okresu'); rowne(f.rows.reduce((a, r) => a + (r.kind === 'exp' ? r.fixedLeft : 0), 0), 2500, 'zaległy czynsz z tego okresu');
+      rowne(DF.forecastRange(db, '2026-12-22', 3, 'all').map(x => x.m), ['2026-11', '2026-12', '2027-01'], 'kolejne miesiące');
+    } finally { DF.setCycle(1); }
+  });
+  const reczny = o => ({ key: 'r1', manual: true, name: 'Ręczna', amount: 100, day: 10, every: 1, kind: 'exp', cat: 'Zakupy', scope: 'prywatne', start: '2026-12', upd: 1, ...o });
+  await test('Ręczny koszt z minionym dniem: zapłacony nie zmienia prognozy, niezapłacony jest na liście i w prognozie', () => {
+    const d = '2026-12-22', f = o => { const db = baza(); if (o) db.fixed.r1 = reczny(o); return { proj: DF.forecastMonth(db, '2026-12', d, 'all').rows.filter(r => r.kind === 'exp').reduce((a, r) => a + r.proj, 0), lista: DF.upcoming(db, d, 7).filter(u => u.key === 'r1').map(u => [u.date, !!u.overdue]) }; };
+    const bez = f(null), tak = f({ zaplM: '2026-12', day: 3 }), nie = f({ niezapl: '2026-12' }); rowne([tak.proj, tak.lista], [bez.proj, []], 'zapłacony'); rowne([nie.proj - bez.proj, nie.lista], [100, [['2026-12-10', true]]], 'niezapłacony');
+  });
+  await test('Rachunek jednorazowy: raz na liście, raz w prognozie, znika po „Opłacone” i nowszym wyciągu', () => {
+    const db = baza(), d = '2026-12-20', suma = () => DF.forecastMonth(db, '2026-12', d, 'all').rows.filter(r => r.kind === 'exp').reduce((a, r) => a + r.proj, 0), przed = suma(), w0 = DF.freeCash(db, d).free;
+    db.fixed.r1 = reczny({ raz: true, day: 28 }); rowne(DF.upcoming(db, d, 70).filter(u => u.key === 'r1').map(u => u.date), ['2026-12-28'], 'terminy'); rowne([suma() - przed, w0 - DF.freeCash(db, d).free], [100, 100], 'prognoza i wolne środki');
+    rowne(DF.upcoming(db, '2026-12-30', 7).filter(u => u.key === 'r1').map(u => !!u.overdue), [true], 'po terminie'); db.settings.oplacone = { 'r1|2026-12-28': Date.parse('2026-12-10T12:00') }; rowne(DF.upcoming(db, d, 70).filter(u => u.key === 'r1').length, 0, 'opłacony i widoczny na wyciągu');
+    rowne(DF.fixedList(db, '2027-03-01').some(f => f.key === 'r1'), false, 'stary rachunek na liście');
+  });
+  await test('Kredyt: rata zapłacona po dniu podanego salda zmniejsza dług', () => {
+    const s = kredyt([], { ln: { balDate: '2026-12-01', bal: 300000 } }), r = DF.loanSim(s, s.loans.l, '2026-12-22'); rowne(Math.round(r.bal), 300000 + 1750 - 2450, 'saldo po racie z 2 grudnia');
+    const p = kredyt([], { ln: { balDate: '2026-12-02', bal: 300000 } }); rowne(Math.round(DF.loanSim(p, p.loans.l, '2026-12-22').bal), 300000, 'rata z dnia salda jest już w saldzie');
+  });
+  await test('Rata kredytu hipotecznego i pożyczki trafia do „Kredyty”, a spłata karty nie', () => {
+    const db = baza(), wz = Object.values(db.tx).find(t => t.amount < 0), kat = title => { const t = { ...wz, id: 'q', title, cp: 'BANK TESTOWY', cpAcc: '', cat: '', manual: false, ok: false, by: undefined, xfer: undefined }; DF.applyCategory(t, db); return t.cat; }, K = DF.resolve(db, 'Kredyty');
+    rowne(['Rata kredytu hipotecznego', 'SPŁATA RATY KREDYTU', 'Kredyt hipoteczny 12/2026', 'Spłata pożyczki'].map(kat), [K, K, K, K], 'raty'); prawda(kat('Spłata karty kredytowej') !== K || K === DF.resolve(db, 'Karta kredytowa'), 'karta kredytowa');
   });
   await test('Erste i Revolut: nazwy sklepów bez zmian', () => {
     rowne(DF.merchantKey({ title: 'PŁATNOŚĆ KARTĄ 43.00 PLN NETFLIX.COM', src: 'erste' }), 'netflix', 'Erste'); rowne(DF.merchantKey({ title: 'Biedronka', src: 'revolut' }), 'biedronka', 'Revolut');
@@ -182,6 +227,7 @@
     for (const n of ['df-trust', 'bd-df-trust', 'df-data', 'bd-df-data']) await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; });
   };
   for (const [nazwa, url, ns] of [['Domowe Finanse', '../index.html', ''], ['Budżet domowy', '../budzet/index.html', 'bd-']]) {
+    if (!grupa()) continue;
     let f, q;
     const plik = (id, tresc, n) => { const dt = new f.contentWindow.DataTransfer(); dt.items.add(new f.contentWindow.File([tresc], n)); q(id).files = dt.files; q(id).dispatchEvent(new f.contentWindow.Event('change')); };
     const guzik = t => [...f.contentDocument.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t);
@@ -239,6 +285,7 @@
     db.settings.wizard = 1; return db;
   };
   for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) {
+    if (!grupa()) continue;
     let f, q; const W = () => f.contentWindow, bledy = [], ek = v => q(`nav.tabs [data-v=${v}]`).click(), tekst = s => q(s).innerText.replace(/\s+/g, ' ');
     const dane = async () => (await DF.decrypt(await kopiaLok(ns), HASLO)).db, zapisane = async () => { await czekaj(100); await az(() => /Zapisano na tym/.test(q('#sync').textContent), 'zapis'); };
     try {
@@ -326,7 +373,7 @@
   }
 
   // ---------- pierwsze uruchomienie ----------
-  await test('Kategorie: pytam o nierozpoznane, a rozpoznaną proponuję jako główny przycisk', async () => {
+  grupa(); await test('Kategorie: pytam o nierozpoznane, a rozpoznaną proponuję jako główny przycisk', async () => {
     let f; try {
       const db = DF.emptyDb(), tx = (id, title, cat, by, amount) => { db.tx[id] = { id, date: DF.todayIso ? DF.todayIso() : new Date().toISOString().slice(0, 10), title, cp: title, amount, cur: 'PLN', acc: 'a', cat, by, scope: 'prywatne', upd: 1 }; };
       db.accounts.a = { id: 'a', name: 'Konto', bank: 'mbank', scope: 'prywatne', upd: 1 }; tx('t1', 'NIEZNANY PODMIOT', 'Inne wydatki', 'fallback', -40); tx('t2', 'ORLEN STACJA', DF.resolve(db, 'Transport'), 'default', -90); db.settings.wizard = 1;
@@ -336,22 +383,23 @@
       q('#sprawa [data-pozniej]').click(); prawda(/Czy to dobra kategoria/.test(q('#sprawa').innerText) && /ORLEN/.test(q('#sprawa').innerText), 'druga karta: ' + q('#sprawa').innerText); rowne(q('#sprawa [data-kat].primary').dataset.kat, DF.resolve(db, 'Transport'), 'propozycja');
     } finally { await sprzataj(); }
   });
-  await test('Budżet domowy: powitanie, za krótkie hasło, różne hasła, wybór banku i zły plik', async () => {
+  grupa(); await test('Budżet domowy: powitanie, za krótkie hasło, różne hasła, wybór banku i zły plik', async () => {
     let f; try {
       f = await otworz('../budzet/index.html'); const q = x => f.contentDocument.querySelector(x), jest = x => !!q(x) && q(x).offsetParent !== null, err = () => q('#lockErr').textContent, guzik = t => [...f.contentDocument.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t);
       await az(() => jest('#witaj'), 'powitanie'); prawda(!jest('#pw') && /mBanku/.test(q('#witaj').innerText), 'hasło przed listą banków');
       q('#wMam').click(); prawda(jest('#pw') && !jest('#pw2') && !jest('#btnLocal'), 'widok „mam dane”'); q('#lockWroc').click(); prawda(jest('#witaj'), 'powrót');
-      q('#wNowe').click(); prawda(jest('#pw2') && jest('#pwUwaga') && jest('#btnLocalO'), 'widok „zaczynam”');
-      q('#pw').value = q('#pw2').value = 'a'; q('#btnLocal').click(); prawda(/za krótkie/.test(err()), 'krótkie: ' + err()); q('#pw').value = HASLO; q('#btnLocal').click(); prawda(/różnią/.test(err()), 'różne: ' + err());
-      q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => guzik('Dalej'), 'kreator'); guzik('Dalej').click(); await az(() => q('#wzB'), 'wybór banku');
+      q('#wNowe').click(); prawda(jest('#pw2') && jest('#pwUwaga') && jest('#lockDalej') && !jest('#btnLocal') && !jest('#trustChk'), 'krok 1: hasło');
+      q('#pw').value = q('#pw2').value = 'a'; q('#lockDalej').click(); prawda(/za krótkie/.test(err()), 'krótkie: ' + err()); q('#pw').value = HASLO; q('#lockDalej').click(); prawda(/różnią/.test(err()) && jest('#pw'), 'różne: ' + err());
+      q('#pw2').value = HASLO; q('#lockDalej').click(); prawda(!jest('#pw') && jest('#btnLocal') && jest('#btnLocalO') && jest('#btnDrive') && jest('#trustChk') && !err(), 'krok 2: miejsce'); q('#lockWroc').click(); prawda(jest('#pw') && q('#pw').value === HASLO, 'powrót do hasła'); q('#lockDalej').click();
+      q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => guzik('Dalej'), 'kreator'); guzik('Dalej').click(); await az(() => q('#wzB'), 'wybór banku');
       for (const [b, w] of [['mbank', /Eksportuj/], ['revolut', /Excel/], ['erste', /Pobierz/], ['', /innych banków/]]) { q(`#wzB [data-b="${b}"]`).click(); prawda(w.test(q('#wzI').innerText), 'instrukcja ' + b); } guzik('Później').click(); await czekaj(100);
       q('nav.tabs [data-v=wyd]').click(); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100); prawda(!/Wyciagi|Finanse|Splitwise/.test(q('#v-imp').innerText), 'instrukcja z drugiej wersji');
-      for (const [n, w] of [['wyciag.pdf', /PDF/], ['inny.csv', /ręcznie/]]) { const dt = new f.contentWindow.DataTransfer(); dt.items.add(new f.contentWindow.File(['abc,def'], n)); q('#file').files = dt.files; q('#file').dispatchEvent(new f.contentWindow.Event('change')); await az(() => q('#impResult').innerText.includes(n) && w.test(q('#impResult').innerText), 'podpowiedź ' + n); }
+      for (const [n, w] of [['wyciag.pdf', /PDF/], ['inny.csv', /ręcznie/]]) { const dt = new f.contentWindow.DataTransfer(); dt.items.add(new f.contentWindow.File(['abc,def'], n)); q('#file').files = dt.files; q('#file').dispatchEvent(new f.contentWindow.Event('change')); await az(() => q('#impResult').innerText.includes(n) && w.test(q('#impResult').innerText), () => `podpowiedź ${n}; ekran: ${f.contentDocument.title}, wynik: „${q('#impResult').textContent.slice(0, 200)}”, okno: „${q('#dlg').classList.contains('hidden') ? '' : q('#dlgB').textContent.slice(0, 80)}”`); }
       q('#gearBtn').click(); q('#v-ust [data-v="set:dysk"]').click(); prawda(jest('#dyskBtn') && !jest('#setClient') && /tylko na tym urządzeniu/.test(q('#dyskStan').innerText), 'ustawienia Dysku');
     } finally { await sprzataj(); }
   });
 
-  await test('Budżet domowy: pusty Start, pierwszy wyciąg krok po kroku, fokus, budżety i dane tylko na urządzeniu', async () => {
+  grupa(); await test('Budżet domowy: pusty Start, pierwszy wyciąg krok po kroku, fokus, budżety i dane tylko na urządzeniu', async () => {
     let f; try {
       f = await otworz('../budzet/index.html'); const q = x => f.contentDocument.querySelector(x), D = f.contentDocument, W = f.contentWindow, guzik = t => [...D.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t), ek = v => q(`nav.tabs [data-v=${v}]`).click();
       await az(() => q('#witaj') && q('#witaj').offsetParent !== null, 'powitanie'); prawda(q('#lock a[href="../prywatnosc.html"]').offsetParent !== null, 'link do prywatności');
@@ -367,11 +415,12 @@
     } finally { await sprzataj(); }
   });
 
-  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) await test(nazwa + ': data wyciągów, „Opłacone” w Stałych płatnościach, usuwanie z „Cofnij”, przycisk P/F i zmiana hasła', async () => {
+  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) if (grupa()) await test(nazwa + ': data wyciągów, „Opłacone” w Stałych płatnościach, usuwanie z „Cofnij”, przycisk P/F i zmiana hasła', async () => {
     let f; try {
       const db = baza(); if (lite) DF.liteCats(db); db.settings.wizard = 1; DF.recategorize(db); const dz = new Date(), iso = new Date(dz.getTime() - dz.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
       const ost = Math.max(...Object.values(db.tx).map(t => Date.parse(t.date))), d2 = n => new Date(n).toISOString().slice(0, 10), pelna = d2(ost);
       const kb = DF.fixedAsk(db, iso)[0]; db.budgets = { [db.categories.find(c => c.kind === 'exp').name]: { amt: 500, upd: 1 } }; db.meters = { m1: { id: 'm1', name: 'Prąd testowy', kind: 'power', unit: 'kWh', readings: [{ date: '2026-11-01', value: 100 }, { date: '2026-12-01', value: 180 }], upd: 1 } };
+      db.own.bezw = { id: 'bezw', name: 'Skarbonka', type: 'savings', ibans: [], points: [{ date: '2026-12-01', amount: 1234 }], upd: 1 };
       db.fixed.r1 = { key: 'r1', manual: true, name: 'Ręczna testowa', amount: 77, day: 31, every: 1, kind: 'exp', cat: db.categories.find(c => c.kind === 'exp').name, scope: 'prywatne', upd: 1 };
       const s = crypto.getRandomValues(new Uint8Array(16)); await idb(ns + 'df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
       f = await otworz(url); const q = x => f.contentDocument.querySelector(x), qq = x => [...f.contentDocument.querySelectorAll(x)], W = f.contentWindow, guzik = t => qq('#dlgBtns button').find(b => b.textContent === t), ek = v => q(`nav.tabs [data-v=${v}]`).click(), cofnij = () => q('#toast button').click();
@@ -392,6 +441,13 @@
       const bk = Object.keys(db.budgets)[0]; await czekaj(100); ek('plan'); if (q('#plWsz')) q('#plWsz').click(); const bw = qq('#v-plan [data-bu]').find(b => b.dataset.bu === bk); if (bw) { bw.click(); guzik('Usuń budżet').click(); await czekaj(50); cofnij(); await zapis('budżet', d => d.budgets[bk].amt === 500 && !d.budgets[bk].deleted); }
       // 5. przycisk P/F
       ek('wyd'); q('#wFil').click(); prawda(q('#txList .tx'), 'lista transakcji'); q('#fAll').checked = true; q('#fAll').dispatchEvent(new W.Event('input')); rowne(!!q('#txList .sc'), !lite, 'przycisk P/F');
+      // 5a. tytuł karty, skróty, rachunek jednorazowy z „Cofnij”, pytanie o miniony dzień, cofnięcie usuniętego stanu konta
+      prawda(/^Transakcje – /.test(f.contentDocument.title), 'tytuł: ' + f.contentDocument.title); const klawA = (code, o = {}) => f.contentDocument.body.dispatchEvent(new W.KeyboardEvent('keydown', { code, altKey: true, bubbles: true, cancelable: true, ...o }));
+      klawA('Digit3', { ctrlKey: true }); prawda(!/^Plan/.test(f.contentDocument.title), 'prawy Alt nie jest skrótem'); klawA('Digit3'); prawda(/^Plan – /.test(f.contentDocument.title), 'Alt+3: ' + f.contentDocument.title);
+      q('#plDodaj').click(); q('#raN').value = 'Polisa próbna'; guzik('Zapisz').click(); await az(() => /większą od zera/.test(q('#dlgErr').textContent), 'błąd kwoty'); q('#raA').value = '321'; q('#raA').dispatchEvent(new W.Event('input', { bubbles: true })); rowne(q('#dlgErr').textContent, '', 'komunikat po poprawieniu');
+      guzik('Zapisz').click(); await czekaj(80); const polisa = () => (ek('plan'), /Polisa próbna/.test(q('#v-plan .rachunki').innerText)); prawda(polisa(), 'rachunek w Planie'); cofnij(); prawda(!polisa(), 'cofnięty rachunek');
+      if (+iso.slice(8) > 1) { q('#plStale').click(); q('#fixAdd').click(); prawda(q('#fxZw').classList.contains('hidden'), 'pytanie przy dzisiejszym dniu'); q('#fxD').value = 1; q('#fxD').dispatchEvent(new W.Event('input', { bubbles: true })); prawda(!q('#fxZw').classList.contains('hidden') && /już zapłacony/.test(q('#fxZw').innerText), 'pytanie o miniony dzień'); guzik('Anuluj').click(); await czekaj(80); }
+      ek('maj'); q('#v-maj [data-ko="bezw"]').click(); guzik('Wpisz stan').click(); await czekaj(80); q('#dlgB [data-d]').click(); prawda(!q('#dlgB [data-d]'), 'usunięty stan'); cofnij(); await zapis('stan konta', d => d.own.bezw.points.length === 1 && d.own.bezw.points[0].amount === 1234); await czekaj(80); guzik('Anuluj').click(); await czekaj(80);
       // 6. zmiana hasła
       q('#gearBtn').click(); q('#v-ust [data-v="set:has"]').click(); const zm = (a, b) => { q('#newPw').value = a; q('#newPw2').value = b; q('#chPw').click(); return q('#pwErr').textContent; };
       prawda(/za krótkie/.test(zm('krotkie', 'krotkie')), 'za krótkie'); prawda(/różnią/.test(zm('nowe-haslo-456', 'nowe-haslo-465')), 'literówka'); prawda(await dane(), 'stare hasło nadal działa po literówce');
@@ -399,7 +455,7 @@
     } finally { await sprzataj(); }
   });
 
-  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) await test(nazwa + ': ręczny wpływ i jego poprawianie, niezapisane zmiany, „Tylko ten raz”, cofanie zatwierdzeń, okres i sumy list', async () => {
+  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) if (grupa()) await test(nazwa + ': ręczny wpływ i jego poprawianie, niezapisane zmiany, „Tylko ten raz”, cofanie zatwierdzeń, okres i sumy list', async () => {
     let f; try {
       const db = baza(); if (lite) DF.liteCats(db); db.settings.wizard = 1; db.settings.cycle = { day: 10 }; DF.recategorize(db); const s = crypto.getRandomValues(new Uint8Array(16));
       await idb(ns + 'df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
@@ -428,7 +484,7 @@
     } finally { await sprzataj(); }
   });
 
-  await test('Budżet domowy: „wstecz” z kategorii, zmiana kategorii po zatwierdzeniu, błąd i Enter w oknie, klawiatura w wierszach', async () => {
+  grupa(); await test('Budżet domowy: „wstecz” z kategorii, zmiana kategorii po zatwierdzeniu, błąd i Enter w oknie, klawiatura w wierszach', async () => {
     let f; try {
       const db = baza(); DF.liteCats(db); db.settings.wizard = 1; DF.recategorize(db); const s = crypto.getRandomValues(new Uint8Array(16));
       await idb('bd-df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
@@ -441,7 +497,7 @@
       W.history.back(); await az(() => !q('#wWroc') && !q('#v-wyd').classList.contains('hidden'), 'powrót do listy kategorii'); W.history.back(); await az(() => !q('#v-plan').classList.contains('hidden'), 'powrót do Planu');
       ek('wyd'); if (!q('#v-wyd [data-g]')) qq('#v-wyd [data-m]:not(:disabled)').slice(-2)[0].click(); q('#v-wyd [data-g]').click(); q('#wWroc').click(); await az(() => !q('#wWroc') && !q('#v-wyd').classList.contains('hidden'), '„Wróć do kategorii”');
       // jedna transakcja: Anuluj i Escape niczego nie zmieniają
-      q('#wFil').click(); q('#fAll').checked = true; q('#fAll').dispatchEvent(new W.Event('input')); const wiersz = () => qq('#txList .tx').find(x => /ORLEN/.test(x.innerText) && x.querySelector('select')), stara = wiersz().querySelector('select').value, id = wiersz().dataset.id, inna = [...wiersz().querySelectorAll('option')].map(o => o.value).find(v => v !== stara), wybierz = () => { const e = wiersz().querySelector('select'); e.value = inna; e.dispatchEvent(new W.Event('change')); }, teraz = () => q(`#txList [data-id="${id}"] select`).value;
+      q('#wFil').click(); q('#fAll').checked = true; q('#fAll').dispatchEvent(new W.Event('input')); const wiersz = () => qq('#txList .tx').find(x => /ORLEN/.test(x.innerText) && x.querySelector('select')), stara = wiersz().querySelector('select').value, id = wiersz().dataset.id, inna = [...q('#bulkCat').options].concat((() => { const e = wiersz().querySelector('select'); e.dispatchEvent(new W.Event('pointerdown', { bubbles: true })); return [...e.options]; })()).filter(o => o.value).map(o => o.value).find(v => v !== stara), wybierz = () => { const e = wiersz().querySelector('select'); e.dispatchEvent(new W.Event('pointerdown', { bubbles: true })); e.value = inna; e.dispatchEvent(new W.Event('change')); }, teraz = () => q(`#txList [data-id="${id}"] select`).value;
       for (const zamknij of [() => guzik('Anuluj').click(), () => klaw(D, 'Escape')]) { wybierz(); prawda(okno(), 'okno zmiany'); zamknij(); await az(() => !okno(), 'zamknięcie'); await czekaj(80); rowne(teraz(), stara, 'kategoria po rezygnacji'); }
       wybierz(); guzik('Tylko ta transakcja').click(); await az(() => !okno(), 'zapis'); await czekaj(80); rowne(teraz(), inna, 'kategoria po zatwierdzeniu');
       // wiele naraz: sam wybór z listy niczego nie zmienia, „Cofnij” jest w komunikacie
@@ -458,6 +514,7 @@
 
   // ---------- wysyłanie na Dysk (udawany Dysk Google w pamięci – nic nie wychodzi z komputera) ----------
   for (const [nazwa, url, ns, folder] of [['Domowe Finanse', '../index.html', '', 'Finanse'], ['Budżet domowy', '../budzet/index.html', 'bd-', 'Budzet']]) {
+    if (!grupa()) continue;
     let f, q; const dysk = { siec: true, kod: 0, zgubOdp: false, pliki: [], prosby: 0, nr: 0 };
     const J = (x, status = 200) => new Response(typeof x === 'string' ? x : JSON.stringify(x), { status });
     const udawany = async (u, o = {}) => {
@@ -491,7 +548,7 @@
         q('#lockWroc').click(); q('#wNowe').click(); const pr = dysk.prosby; q('#pw').value = 'krótkie'; q('#btnDrive').click(); await czekaj(50); rowne(dysk.prosby, pr, 'okno Google przy złym haśle');
         q('#pw').value = q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await az(() => /Zapisano na tym/.test(stan()), 'zapis'); kat('Z urządzenia'); await czekaj(1500);
         q('#gearBtn').click(); q('#v-ust [data-v="set:dysk"]').click(); q('#dyskBtn').click(); await az(() => /Zapisano na Dysku/.test(stan()), 'zapis na Dysku'); prawda((await naDysku()).includes('Z urządzenia'), 'brak zmian na Dysku'); await az(() => /Połączono/.test(q('#dyskStan').innerText), 'stan w Ustawieniach');
-        const plik = bazy()[0].tresc; await sprzataj(); await start(); await az(() => !q('#witaj').classList.contains('hidden'), 'powitanie 2'); q('#wNowe').click(); q('#pw').value = q('#pw2').value = 'zupełnie-inne-hasło'; q('#btnDrive').click(); await az(() => /już dane/.test(q('#lockErr').textContent), 'komunikat o cudzych danych'); rowne(bazy()[0].tresc === plik, true, 'plik na Dysku bez zmian');
+        const plik = bazy()[0].tresc; await sprzataj(); await start(); await az(() => !q('#witaj').classList.contains('hidden'), 'powitanie 2'); q('#wNowe').click(); q('#pw').value = q('#pw2').value = 'zupełnie-inne-hasło'; q('#lockDalej').click(); q('#btnDrive').click(); await az(() => /już dane/.test(q('#lockErr').textContent), 'komunikat o cudzych danych'); rowne(bazy()[0].tresc === plik, true, 'plik na Dysku bez zmian');
         q('#lockWroc').click(); q('#wMam').click(); q('#pw').value = HASLO; q('#btnDrive').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie z Dysku'); prawda((await naDysku()).includes('Z urządzenia'), 'dane po otwarciu'); await sprzataj(); dysk.pliki.length = 0;
       });
       await test(nazwa + ': zgubiona odpowiedź przy pierwszym zapisie nie tworzy drugiego pliku', async () => {
@@ -522,7 +579,7 @@
   }
 
   // ---------- praca bez internetu ----------
-  for (const [nazwa, sw, zakres, prefiks, udost] of [['Domowe Finanse', '../sw.js', '../', 'df-v', 'df-share'], ['Budżet domowy', '../budzet/sw.js', '../budzet/', 'bd-v', 'bd-df-share']])
+  for (const [nazwa, sw, zakres, prefiks, udost] of [['Domowe Finanse', '../sw.js', '../', 'df-v', 'df-share'], ['Budżet domowy', '../budzet/sw.js', '../budzet/', 'bd-v', 'bd-df-share']]) if (grupa())
     await test(nazwa + ': stare wersje znikają z pamięci, udostępnione pliki zostają', async () => {
       const obcy = prefiks === 'df-v' ? 'bd-v0' : 'df-v0';
       for (const n of [prefiks + '0', udost, obcy]) await (await caches.open(n)).put('/zz-test', new Response('x'));
