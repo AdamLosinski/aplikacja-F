@@ -49,10 +49,10 @@
   async function unzip(buf, opt = {}) {
     const v = new DataView(buf), u8 = new Uint8Array(buf), maxN = opt.maxFiles || 50, maxB = opt.maxBytes || 60e6;
     let e = -1; for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
-    if (e < 0) throw new Error('Uszkodzony plik ZIP.');
+    if (e < 0) throw new Error('Plik ZIP jest uszkodzony. Pobierz go jeszcze raz.');
     const n = v.getUint16(e + 10, true); let p = v.getUint32(e + 16, true), total = 0; const out = [];
     for (let k = 0; k < n; k++) {
-      if (v.getUint32(p, true) !== 0x02014b50) throw new Error('Uszkodzony plik ZIP.');
+      if (v.getUint32(p, true) !== 0x02014b50) throw new Error('Plik ZIP jest uszkodzony. Pobierz go jeszcze raz.');
       const flag = v.getUint16(p + 8, true), meth = v.getUint16(p + 10, true), csz = v.getUint32(p + 20, true), usz = v.getUint32(p + 24, true);
       const nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), off = v.getUint32(p + 42, true);
       const raw = u8.subarray(p + 46, p + 46 + nl), name = (flag & 0x800) ? new TextDecoder().decode(raw) : Array.from(raw, c => String.fromCharCode(c)).join('');
@@ -61,16 +61,16 @@
       if (!base || name.startsWith('__MACOSX/') || base.startsWith('.')) continue; // foldery i pliki systemowe
       if (flag & 1) throw new Error('ZIP jest zabezpieczony hasłem – rozpakuj go i wczytaj pliki CSV.');
       if (out.length >= maxN) throw new Error('ZIP ma za dużo plików (maks. ' + maxN + ').');
-      if ((total += usz) > maxB) throw new Error('ZIP jest za duży po rozpakowaniu.');
+      if ((total += usz) > maxB) throw new Error('Pliki w ZIP są za duże. Rozpakuj go i wczytaj wyciągi pojedynczo.');
       const d = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true), data = u8.slice(d, d + csz);
       let res;
       if (meth === 0) res = data.buffer;
       else if (meth === 8) res = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
-      else throw new Error('Nieobsługiwany sposób kompresji w pliku ' + base + '.');
-      if (res.byteLength > usz + 16) throw new Error('ZIP jest za duży po rozpakowaniu.');
+      else throw new Error('Nie umiem rozpakować pliku ' + base + '. Rozpakuj ZIP na komputerze i wczytaj sam plik CSV.');
+      if (res.byteLength > usz + 16) throw new Error('Pliki w ZIP są za duże. Rozpakuj go i wczytaj wyciągi pojedynczo.');
       out.push({ name: base, buf: res });
     }
-    if (!out.length) throw new Error('ZIP jest pusty.');
+    if (!out.length) throw new Error('W tym pliku ZIP nic nie ma. Pobierz go jeszcze raz.');
     return out;
   }
   function decode(buf) {
@@ -142,7 +142,7 @@
       if (iCat >= 0 && r[iCat]) t.bankCat = String(r[iCat]).trim();
       tx.push(t);
     }
-    if (!tx.length) throw new Error('Plik z mBanku nie zawiera operacji.');
+    if (!tx.length) throw new Error('W tym pliku z mBanku nie ma żadnych operacji. Sprawdź wybrany okres i pobierz go jeszcze raz.');
     return { accounts: Object.values(accounts), tx, owner };
   }
 
@@ -251,7 +251,8 @@
     const bank = detect(rows);
     const P = bank === 'erste' ? parseErste(rows) : bank === 'revolut' ? parseRevolut(rows) : bank === 'mbank' ? parseMbank(rows) : null;
     if (P) return { bank, ...P, tx: uniqIds(P.tx) };
-    throw new Error('Nie rozpoznano formatu pliku „' + (name || '') + '”. Obsługiwane: CSV z Erste, Revoluta i mBanku.');
+    if (!rows.some(r => r.some(x => String(x).trim()))) throw new Error('Plik jest pusty. Pobierz wyciąg z banku jeszcze raz.');
+    throw new Error('Nie rozpoznano formatu pliku. Czytam wyciągi CSV z Erste, mBanku i Revoluta.');
   }
 
   // ---------- kategorie ----------
@@ -312,12 +313,12 @@
     return g || (db.groups || []).find(x => x.id === otherGroup(c.kind));
   }
   function addGroup(db, name, kind) {
-    name = String(name || '').trim(); if (!name) throw new Error('Podaj nazwę rodzaju.');
-    if (groupList(db, kind).some(g => g.name.toLowerCase() === name.toLowerCase())) throw new Error('Taki rodzaj już istnieje.');
+    name = String(name || '').trim(); if (!name) throw new Error('Podaj nazwę grupy.');
+    if (groupList(db, kind).some(g => g.name.toLowerCase() === name.toLowerCase())) throw new Error('Taka grupa już istnieje.');
     const g = { id: 'g-' + Date.now().toString(36), name, kind, upd: Date.now() }; db.groups.push(g); return g;
   }
   function deleteGroup(db, id) {
-    const g = db.groups.find(x => x.id === id); if (!g || id === otherGroup(g.kind)) throw new Error('Tego rodzaju nie można usunąć.');
+    const g = db.groups.find(x => x.id === id); if (!g || id === otherGroup(g.kind)) throw new Error('Tej grupy nie można usunąć.');
     g.deleted = true; g.upd = Date.now();
     let n = 0; for (const c of db.categories) if (c.group === id) { c.group = otherGroup(g.kind); c.upd = Date.now(); n++; }
     return n;
@@ -802,7 +803,7 @@
   function addManual(db, o) {
     const partner = o.payer === 'partner';
     const id = partner ? 'manual-partner' : 'manual-cash';
-    if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name: partner ? 'Płaci: ' + ((db.settings.partner || {}).label || 'partnerka') : 'Gotówka / ręczne', cur: 'PLN', scope: 'prywatne' };
+    if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name: partner ? 'Płaci: ' + ((db.settings.partner || {}).label || 'druga osoba') : 'Gotówka / ręczne', cur: 'PLN', scope: 'prywatne' };
     const t = {
       id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), acc: id, date: o.date, book: o.date,
       title: o.title || '', cp: '', cpAcc: '', amount: -Math.abs(amt(o.amount)), cur: 'PLN', src: 'manual', manual: true, by: 'manual',
@@ -1292,6 +1293,8 @@
   const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const addM = (m, k) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + k, 1); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); };
   const fixedKey = t => t.cpAcc ? 'acc:' + t.cpAcc + (t.amount < 0 ? '-' : '+') : 'mer:' + (merchantKey(t) || norm(label(t)).split(' ').slice(0, 3).join(' ')) + (t.amount < 0 ? '-' : '+');
+  // zwykłe zakupy (sklep, paliwo, apteka) wracają co miesiąc, ale to nie rachunek: sam uznaję je za stałe tylko przy tej samej kwocie (np. karnet)
+  const CODZIENNE = /jedzen|spozyw|zakup|restaur|kawiar|transport|paliw|zdrow|aptek|kosmet|ubran|gotowk|prezent|rozryw|podroz|dzieci|zwierz/;
   function detectFixed(db, asOf) {
     asOf = asOf || new Date().toISOString().slice(0, 10);
     const cur = asOf.slice(0, 7), from = addM(cur, -6) + '-01', g = {};
@@ -1335,10 +1338,15 @@
       const lastT = e.txs.sort((x, y) => y.date.localeCompare(x.date))[0];
       const day = Math.round(median(e.txs.map(t => +t.date.slice(8, 10))));
       const amount = Math.round((best && best.hit >= 3 ? base[base.length - 1] : median(base.slice(-3))) * 100) / 100;
-      const paidThis = !!byM[cur] && (best && best.hit >= 3 ? byM[cur].some(t => near(Math.abs(pln(db, t)), best.v)) : true);
+      const taSama = !extraN && base.slice(-3).every(v => Math.abs(v - med) <= Math.max(1, med * 0.01));
+      const pyt = lastT.amount < 0 && lastT.scope !== 'firma' && !taSama && CODZIENNE.test(norm(lastT.cat));
+      // zapłacone w tym miesiącu: kwota podobna do którejś z ostatnich (rachunek może powoli rosnąć); a gdy odbiorca dostaje zawsze jedną płatność w miesiącu, wystarczy ±50%
+      const jedna = !extraN && recent.every(m => byM[m].length === 1), ost = base.slice(-3);
+      const toTen = x => near(x, best.v) || ost.some(v => near(x, v)) || (jedna && x >= amount * 0.5 && x <= amount * 1.5);
+      const paidThis = !!byM[cur] && (best && best.hit >= 3 ? byM[cur].some(t => toTen(Math.abs(pln(db, t)))) : true);
       out.push({ key: e.key, auto: true, name: label(lastT), cat: lastT.cat, scope: lastT.scope || 'prywatne', kind: lastT.amount > 0 ? 'inc' : 'exp',
         amount, day, every: 1, start: ms[0], months: full.length, last: lastT.date, lastAcc: lastT.acc, lastCp: digits(lastT.cpAcc), tk: taxKind(lastT), paidThis, dev,
-        extraAvg: extraN ? Math.round(extras / recent.length) : 0, extraN });
+        extraAvg: extraN ? Math.round(extras / recent.length) : 0, extraN, pyt });
     }
     return out;
   }
@@ -1361,9 +1369,15 @@
     for (const t of Object.values(db.tx)) if (!t.deleted && t.xfer && t.xfer.type === 'business' && accType(db, t.acc) === 'personal' && t.date >= from && t.date < cur) v += pln(db, t);
     return Math.max(0, v / monthsWithData(db, from, cur));
   }
+  // propozycja czeka na odpowiedź, dopóki ktoś jej nie potwierdzi, nie poprawi albo nie połączy z kredytem lub licznikiem
+  function doPytania(db, f) {
+    if (!f.pyt) return false; const o = (db.fixed || {})[f.key]; if (o && (!o.bezOdp || o.deleted)) return false;
+    return !Object.values(db.loans || {}).some(l => !l.deleted && l.key === f.key) && !Object.values(db.meters || {}).some(x => !x.deleted && x.fixKey === f.key);
+  }
+  const fixedAsk = (db, asOf) => detectFixed(db, asOf).filter(f => doPytania(db, f)).sort((a, b) => b.amount - a.amount);
   function fixedList(db, asOf) {
     const ov = db.fixed || {}, res = [];
-    for (const f of detectFixed(db, asOf)) { const o = ov[f.key]; if (o && o.deleted) continue; res.push(o ? { ...f, ...o, auto: true, key: f.key, paidThis: f.paidThis, last: f.last, lastAcc: f.lastAcc, lastCp: f.lastCp, tk: f.tk } : f); }
+    for (const f of detectFixed(db, asOf)) { if (doPytania(db, f)) continue; const o = ov[f.key]; if (o && o.deleted) continue; res.push(o ? { ...f, ...o, auto: true, key: f.key, paidThis: f.paidThis, last: f.last, lastAcc: f.lastAcc, lastCp: f.lastCp, tk: f.tk } : f); }
     for (const o of Object.values(ov)) if (o.manual && !o.deleted) res.push({ ...o, auto: false });
     return res.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'inc' ? 1 : -1) || a.day - b.day || a.name.localeCompare(b.name));
   }
@@ -1708,7 +1722,7 @@
     const key = keyCache && keyCache.salt === e.salt ? keyCache.key : await deriveKey(password, salt, it);
     let plain;
     try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(e.iv) }, key, unb64(e.data)); }
-    catch (err) { throw new Error('Nieprawidłowe hasło'); }
+    catch (err) { throw new Error('Nieprawidłowe hasło. Sprawdź wielkie litery i polskie znaki.'); }
     return { db: JSON.parse(new TextDecoder().decode(plain)), key, salt, it };
   }
 
@@ -1868,7 +1882,7 @@
           if (t) { t.sw = x.id; res.linked++; }
         }
         if (!t) {
-          mkAcc('manual-partner', 'Płaci: ' + (((db.settings || {}).partner || {}).label || 'partnerka'));
+          mkAcc('manual-partner', 'Płaci: ' + (((db.settings || {}).partner || {}).label || 'druga osoba'));
           const id = newId(), probe = { title: x.desc, cp: '', cpAcc: '', amount: -x.cost, acc: 'manual-partner' };
           const g = swGuessCat(db, x);
           t = db.tx[id] = { id, acc: 'manual-partner', src: 'manual', manual: true, by: 'sw', ok: g.sure, cat: g.cat, scope: 'prywatne', payer: 'partner', cp: '', cpAcc: '', swCat: x.cat, swHers: true };
@@ -1995,12 +2009,16 @@
     const main = bals.filter(x => !isVat(x)), vatAcc = bals.filter(isVat);
     const bal = main.reduce((s, x) => s + (x.pl || 0), 0), vatBal = vatAcc.reduce((s, x) => s + (x.pl || 0), 0);
     const bizAcc = new Set(bals.map(x => x.o.accId).filter(Boolean)), own = new Set(ownList(db).flatMap(o => o.ibans || []).map(digits));
-    const items = []; let unknown = 0;
+    const items = [], next = []; let unknown = 0;
+    const nm = addM(m0, 1), endN = monthEndIso(nm + '-01'), avg = taxAverages(db, asOf, 6);
     // 1) podatki i składki – tylko te płatne do końca bieżącego miesiąca
     for (const u of upcoming(db, asOf, 62)) {
       if (u.src === 'fixed' || u.scope !== 'firma' || u.kind === 'inc' || u.state === 'paid' || u.state === 'paidInfakt') continue;
-      if (u.date > endM && !u.overdue) continue;
       const type = u.type || (/^ZUS/.test(u.name) ? 'zus' : /^PIT|ryczał/i.test(u.name) ? 'pit' : /VAT/.test(u.name) ? 'vat' : 'other');
+      if (u.date > endM && !u.overdue) { // płatne w następnym miesiącu: nie odejmuję, ale pokazuję obok kwoty; bez znanej kwoty biorę średnią z 6 miesięcy
+        if (u.date <= endN) { const zn = u.amount != null, sr = zn ? 0 : Math.round(avg[type] || 0); next.push({ type, name: u.name, date: u.date, amount: zn ? u.amount : sr, src: zn ? (u.src === 'infakt' ? 'infakt' : 'est') : sr ? 'avg' : 'none', est: u.est }); }
+        continue;
+      }
       if (!u.amount) unknown++;
       items.push({ type, name: u.name, date: u.date, amount: u.amount || 0, src: u.src === 'infakt' ? 'infakt' : u.src === 'est' ? 'est' : 'none', overdue: !!u.overdue, est: u.est });
     }
@@ -2025,13 +2043,17 @@
     const sum = t => items.filter(i => i.type === t).reduce((s, i) => s + i.amount, 0);
     const zus = sum('zus'), pit = sum('pit'), vat = sum('vat'), other = sum('fixed') + sum('other');
     const vatFromMain = Math.max(0, vat - vatBal);
-    return { has: main.length > 0, bal, vatBal, zus, pit, vat, vatFromMain, other, unknown, items, accrued, endM, prevMonth: mName(pm),
+    // następny miesiąc: bez VAT już odłożonego wyżej; VAT najpierw schodzi z rachunku VAT
+    const nx = accrued && opt.accrued ? next.filter(i => i.type !== 'vat') : next, nVat = nx.filter(i => i.type === 'vat').reduce((s, i) => s + i.amount, 0);
+    const nSum = nx.reduce((s, i) => s + (i.type === 'vat' ? 0 : i.amount), 0) + Math.max(0, vat + nVat - vatBal) - vatFromMain;
+    const nast = { month: nm, items: nx, sum: nSum, vatCov: nx.reduce((s, i) => s + i.amount, 0) - nSum, unknown: nx.filter(i => i.src === 'none').length, approx: nx.some(i => i.src !== 'infakt') };
+    return { has: main.length > 0, nast, bal, vatBal, zus, pit, vat, vatFromMain, other, unknown, items, accrued, endM, prevMonth: mName(pm),
       can: bal - zus - pit - vatFromMain - other };
   }
 
   const DF = { inView, loanCapsReset, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, changedKeys, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
-    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedList, taxCatType, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
+    balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxAverages, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
   if (typeof module !== 'undefined') module.exports = DF; else root.DF = DF;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -76,7 +76,46 @@
     const f = DF.forecastMonth(baza(), '2026-12', '2026-12-22', 'all'); rowne(f.rows.reduce((a, r) => a + (r.kind === 'exp' ? r.fixedLeft : 0), 0), 2500, 'stałe do zapłaty');
   });
 
+  await test('Zwykłe zakupy to pytanie, a nie stały rachunek; ta sama kwota i Twoja zgoda wystarczą', () => {
+    const db = baza(), d = '2026-12-22', ma = r => DF.fixedList(db, d).some(f => r.test(f.name)), pyta = r => DF.fixedAsk(db, d).find(f => r.test(f.name));
+    prawda(!ma(/BIEDRONKA/) && pyta(/BIEDRONKA/), 'Biedronka powinna być pytaniem'); prawda(ma(/NETFLIX/) && ma(/WYNAJM/) && !pyta(/NETFLIX|WYNAJM/), 'Netflix i czynsz mają zostać stałe');
+    const k = pyta(/BIEDRONKA/).key; prawda(!DF.upcoming(db, d, 40).some(u => u.key === k), 'zakupy w rachunkach'); db.fixed[k] = { key: k, upd: 1 }; prawda(ma(/BIEDRONKA/) && !pyta(/BIEDRONKA/), 'po zgodzie');
+    for (const t of Object.values(db.tx)) if (/BIEDRONKA/.test(t.title)) t.amount = -99; delete db.fixed[k]; prawda(ma(/BIEDRONKA/), 'stała kwota (np. karnet) nadal jest rachunkiem');
+  });
+
   // ---------- mBank: rozpoznawanie sklepów ----------
+  await test('Komunikaty: pusty plik i nieznany format mówią, co zrobić, bez powtarzania nazwy pliku', () => {
+    const blad = tresc => { try { DF.parseFile(tresc, 'wyciag.csv'); } catch (e) { return e.message; } return ''; };
+    prawda(/pusty.*jeszcze raz/.test(blad('')) && /pusty/.test(blad('\n \n')), 'pusty plik: ' + blad(''));
+    prawda(/Nie rozpoznano formatu/.test(blad('a;b;c\n1;2;3')) && !blad('a;b;c\n1;2;3').includes('wyciag.csv'), 'nieznany format: ' + blad('a;b;c\n1;2;3'));
+  });
+  await test('Firma: podatki i ZUS z następnego miesiąca są pokazane obok kwoty, ale jej nie zmieniają', () => {
+    const db = baza(); for (const o of Object.values(db.own)) o.type = 'business'; const d = '2026-12-28', przed = DF.firmWithdraw(db, d);
+    rowne([przed.nast.month, przed.nast.sum, przed.nast.unknown], ['2027-01', 0, 3], 'bez danych: same nieznane kwoty');
+    const faktura = x => ({ id: 'i1', number: 'T/1', kind: 'vat', status: 'sent', date: '2026-12-05', sale: '2026-12-05', due: '2027-02-10', gross: 12300, net: 10000, tax: 2300, left: null, cur: 'PLN', client: 'Klient Testowy', nip: '', ...x });
+    db.infakt = { inv: { i1: faktura() }, cost: {}, tax: { z: { id: 'z', type: 'zus', symbol: '', period: '', periodName: 'Grudzień 2026', due: '2027-01-20', amount: 2100, status: '', paid: false }, l: { id: 'l', type: 'zus', symbol: '', period: '', periodName: 'Styczeń 2027', due: '2027-02-22', amount: 999, status: '', paid: false } } };
+    const r = DF.firmWithdraw(db, d); rowne([r.nast.sum, r.nast.unknown, r.nast.approx], [4400, 1, true], 'ZUS i VAT ze stycznia'); rowne(r.can, przed.can, 'kwota do wypłaty bez zmian');
+    const o = DF.firmWithdraw(db, d, { accrued: true }); rowne([o.nast.sum, r.can - o.can], [2100, 2300], 'VAT odłożony wcześniej liczony raz');
+    db.own.v = { id: 'v', name: 'Rachunek VAT', type: 'business', ibans: [], points: [{ date: '2026-12-01', amount: 1000 }], upd: 1 }; const v = DF.firmWithdraw(db, d); rowne([v.nast.sum, v.nast.vatCov], [3400, 1000], 'część VAT z rachunku VAT');
+    // bez inFaktu: średnia z zapłaconych składek
+    const s = baza(), kat = s.categories.find(c => DF.taxCatType(s, c.name) === 'zus'); prawda(kat, 'kategoria ZUS'); for (const x of Object.values(s.own)) x.type = 'business'; const wz = Object.values(s.tx)[0];
+    for (let m = 6; m <= 11; m++) s.tx['z' + m] = { ...wz, id: 'z' + m, date: '2026-' + p2(m) + '-20', amount: -1800, cat: kat.name, manual: true, title: 'SKLADKA', cp: 'ZUS', scope: 'firma', xfer: undefined };
+    const u = DF.firmWithdraw(s, d).nast; rowne(u.items.filter(i => i.type === 'zus').map(i => [i.amount, i.src]), [[1800, 'avg']], 'średnia ZUS');
+  });
+  // stały koszt firmy: kwoty z kolejnych miesięcy od sierpnia, na końcu grudzień (null = brak płatności)
+  const koszt = (kwoty, wiecej = []) => {
+    const s = baza(), wz = Object.values(s.tx)[0], k = s.categories.find(c => c.kind === 'exp' && c.scope === 'firma' && !DF.taxCatType(s, c.name)); for (const x of Object.values(s.own)) x.type = 'business'; s.tx = {};
+    const dodaj = (id, data, kw) => { s.tx[id] = { ...wz, id, date: data, amount: -kw, cat: k.name, manual: true, title: 'ABONAMENT', cp: 'DOSTAWCA TESTOWY', cpAcc: '44444444444444444444444444', scope: 'firma', xfer: undefined }; };
+    kwoty.forEach((kw, i) => { if (kw) dodaj('k' + i, '2026-' + p2(8 + i) + '-11', kw); }); wiecej.forEach(([d, kw], i) => dodaj('w' + i, d, kw));
+    return DF.firmWithdraw(s, '2026-12-23').items.filter(i => i.type === 'fixed').map(i => i.amount);
+  };
+  await test('Firma: stały koszt zapłacony w innej kwocie niż zwykle nie jest odejmowany drugi raz', () => {
+    rowne(koszt([371, 380, 389, 398, 407]), [], 'kwota rośnie co miesiąc'); rowne(koszt([400, 400, 400, 400, 460]), [], 'jednorazowa podwyżka o 15%'); rowne(koszt([400, 400, 400, 400, 340]), [], 'niższy rachunek'); rowne(koszt([400, 400, 400, 400, 400]), [], 'ta sama kwota');
+  });
+  await test('Firma: niezapłacony koszt nadal jest odejmowany, a drobna opłata, duży zakup ani nadpłata go nie zastępują', () => {
+    rowne(koszt([371, 380, 389, 398, null]), [398], 'brak płatności w grudniu'); rowne(koszt([400, 400, 400, 400, 50]), [400], 'drobna opłata'); rowne(koszt([400, 400, 400, 400, 3000]), [400], 'duży zakup');
+    const dod = [['2026-09-20', 300], ['2026-10-20', 300], ['2026-11-20', 300]]; rowne(koszt([400, 400, 400, 400, null], [...dod, ['2026-12-20', 300]]), [400], 'sama dodatkowa płatność'); rowne(koszt([400, 400, 400, 400, 410], [...dod, ['2026-12-20', 300]]), [], 'koszt i dodatkowa płatność');
+  });
   for (const nowy of [false, true]) await test('mBank, ' + (nowy ? 'nazwa sklepu na początku' : 'nazwa sklepu w tytule') + ': każdy sklep osobno', () => {
     const db = baza({ nowy }), k = [...new Set(Object.values(db.tx).filter(t => /KARTY/.test(t.title)).map(DF.merchantKey))].sort();
     rowne(k, ['biedronka', 'netflix', 'orlen'], 'sklepy');
@@ -168,13 +207,46 @@
         f = await otworz(url); q = x => f.contentDocument.querySelector(x); W().addEventListener('error', e => bledy.push(e.message)); W().console.error = (...x) => bledy.push(x.join(' '));
         q('#pw').value = HASLO; q('#trustChk').checked = true; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie');
         const szer = (gdzie, w) => { const d = f.contentDocument.documentElement; prawda(d.scrollWidth <= d.clientWidth + 1, `${gdzie} przy ${w} px wystaje (${d.scrollWidth} > ${d.clientWidth})`); };
-        for (const w of [360, 720, 1280]) {
+        for (const w of [320, 360, 720, 1280]) {
           f.style.width = w + 'px'; await czekaj(50);
           for (const v of lite ? ['start', 'wyd', 'plan', 'maj'] : ['start', 'wyd', 'plan', 'maj', 'firma']) { ek(v); prawda(tekst('#v-' + v).length > 40, 'pusty ekran ' + v); szer(v, w); }
           ek('wyd'); q('#wFil').click(); szer('filtry', w); ek('plan'); q('#plStale').click(); szer('stałe', w); if (lite) { ek('plan'); q('#plMies').click(); } else ek('mies'); szer('liczniki', w); ek('wyd'); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100); szer('wczytywanie', w);
           for (const v of ['kat', 'reg', 'konta', 'ty', 'dysk', 'has', 'pomoc', ...(lite ? [] : ['para', 'ifk', 'sw'])]) { q('#gearBtn').click(); q(`#v-ust [data-v="set:${v}"]`).click(); prawda(!q(`#v-set [data-sp=${v}]`).classList.contains('hidden'), 'brak strony ' + v); szer('ustawienia ' + v, w); }
         }
         f.style.width = ''; rowne(bledy, [], 'błędy');
+      });
+      await test(nazwa + ': na telefonie da się trafić palcem, „OK” zatwierdza kategorię, a poziomo nagłówek nie zabiera miejsca', async () => {
+        const H = f.style.height, st = s => W().getComputedStyle(q(s)), maly = s => [...f.contentDocument.querySelectorAll(s)].filter(e => e.offsetParent && (e.offsetWidth < 44 || e.offsetHeight < 44)).length;
+        f.style.width = '390px'; await czekaj(50); ek('wyd'); q('#wFil').click(); await czekaj(100);
+        rowne(['#txList .pkl', '#txList .okm', '#txList select', '#txList .sc', '.per button', '.per select'].map(maly), [0, 0, 0, 0, 0, 0], 'za małe cele'); prawda(st('#txList button.chip.ok').display === 'none', 'dwa przyciski zatwierdzania');
+        const w = q('#txList .tx:has(.okm)'), id = w.dataset.id; w.querySelector('.okm').click(); await zapisane(); rowne((await dane()).tx[id].ok, true, 'zatwierdzenie');
+        f.style.width = '844px'; f.style.height = '390px'; await czekaj(100); W().dispatchEvent(new (W().Event)('resize')); rowne([st('header.top').position, f.contentDocument.documentElement.style.getPropertyValue('--hg')], ['static', '0px'], 'nagłówek poziomo'); prawda(q('nav.tabs').offsetHeight <= 48, 'menu poziomo ' + q('nav.tabs').offsetHeight);
+        f.style.width = ''; f.style.height = H; await czekaj(50); W().dispatchEvent(new (W().Event)('resize'));
+      });
+      await test(nazwa + ': napisy i podpowiedzi są czytelne w jasnym i ciemnym motywie', async () => {
+        const D = f.contentDocument, cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), px = c => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+        const nad = (g, d) => [0, 1, 2].map(i => g[i] * g[3] + d[i] * (1 - g[3])).concat(1), jas = c => { const [r, g, b] = c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; }, kon = (a, b) => (Math.max(jas(a), jas(b)) + .05) / (Math.min(jas(a), jas(b)) + .05);
+        const tlo = e => { const l = []; for (; e; e = e.parentElement) { const b = px(W().getComputedStyle(e).backgroundColor); if (b[3] > 0) l.push(b); if (b[3] > .99) break; } return l.reverse().reduce((d, g) => nad(g, d), [255, 255, 255, 1]); };
+        const styl = D.createElement('style'), zle = []; styl.textContent = '*{transition:none!important}'; D.head.append(styl);
+        for (const mot of ['light', 'dark']) {
+          D.documentElement.style.colorScheme = mot; await czekaj(50);
+          prawda(kon(tlo(q('.gora')), tlo(D.body)) > 1.1, 'pole u góry zlewa się z tłem: ' + mot);
+          for (const v of ['start', 'wyd', 'plan', 'maj', 'konta']) {
+            if (v === 'konta') { q('#gearBtn').click(); q('#v-ust [data-v="set:konta"]').click(); } else ek(v);
+            for (const e of D.querySelectorAll('#app *')) {
+              if (!e.offsetParent || e.closest('svg,option,:disabled,.os i')) continue; const s = W().getComputedStyle(e), r = parseFloat(s.fontSize), min = r >= 24 || (r >= 18.66 && s.fontWeight >= 700) ? 3 : 4.5;
+              const kol = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) ? s.color : e.placeholder ? W().getComputedStyle(e, '::placeholder').color : ''; if (!kol) continue;
+              const b = tlo(e), k = kon(nad(px(kol), b), b); if (k < min) zle.push(`${mot} ${v} ${e.className || e.tagName} ${k.toFixed(1)}`);
+            }
+          }
+        }
+        D.documentElement.style.colorScheme = ''; styl.remove(); rowne([...new Set(zle)].slice(0, 5), [], 'za słaby kontrast');
+      });
+      await test(nazwa + ': na Starcie można rozwinąć wszystkie sprawy i wybrać dowolną, a okno ma równe odstępy', async () => {
+        const D = f.contentDocument, ile = () => D.querySelectorAll('#v-start [data-wyb]').length; ek('start'); rowne(ile(), 4, 'sprawy przed rozwinięciem');
+        const razem = +tekst('#ekrT').match(/\d+/)[0]; q('#stWszy').click(); rowne(ile(), razem - 1, 'sprawy po rozwinięciu'); prawda(D.activeElement === q('#v-start [data-wyb="4"]'), 'fokus na pierwszej nowej');
+        const w = [...D.querySelectorAll('#v-start [data-wyb]')].pop(), n = w.querySelector('span').firstChild.data; w.click(); rowne(tekst('#sprawa .kn'), n, 'wybrana sprawa');
+        q('#stWszy').click(); rowne(ile(), 4, 'sprawy po zwinięciu'); ek('wyd'); q('#addBtn').click(); rowne(W().getComputedStyle(q('#dlgT')).marginTop, '0px', 'odstęp nad tytułem okna'); q('#dlgBtns button').click(); ek('start');
       });
       await test(nazwa + ': kategoria nadana na Starcie obejmuje podobne transakcje, a „Cofnij” przywraca stan', async () => {
         q('#recat').click(); await zapisane(); const przed = await dane(); ek('start'); for (let i = 0; i < 40 && !q('#sprawa [data-kat]'); i++) q('#sprawa [data-pozniej]').click();
@@ -244,14 +316,74 @@
       f = await otworz('../budzet/index.html'); const q = x => f.contentDocument.querySelector(x), D = f.contentDocument, W = f.contentWindow, guzik = t => [...D.querySelectorAll('#dlgBtns button')].find(b => b.textContent === t), ek = v => q(`nav.tabs [data-v=${v}]`).click();
       await az(() => q('#witaj') && q('#witaj').offsetParent !== null, 'powitanie'); prawda(q('#lock a[href="../prywatnosc.html"]').offsetParent !== null, 'link do prywatności');
       q('#wNowe').click(); q('#pw').value = q('#pw2').value = HASLO; q('#btnLocal').click(); await az(() => guzik('Dalej'), 'kreator'); guzik('Dalej').click(); await az(() => q('#wzB'), 'bank'); guzik('Później').click(); await czekaj(150);
-      ek('start'); prawda(/Co zobaczysz po wczytaniu/.test(q('#v-start').innerText) && !q('#kWolne') && !q('.slupy'), 'pusty Start: ' + q('#v-start').innerText); prawda(!q('#sprawa [data-pozniej]') && !q('#sprawa [data-ukryj]'), 'jedyna sprawa ma „Później” albo „Nie pokazuj”');
+      ek('start'); prawda(/Co zobaczysz po wczytaniu/.test(q('#v-start').innerText) && !q('#kWolne') && !q('.mies'), 'pusty Start: ' + q('#v-start').innerText); prawda(!q('#sprawa [data-pozniej]') && !q('#sprawa [data-ukryj]'), 'jedyna sprawa ma „Później” albo „Nie pokazuj”');
       ek('wyd'); q('#addBtn').click(); q('[data-a=imp]').click(); await czekaj(100);
       const dt = new W.DataTransfer(); dt.items.add(new W.File([wyciag()], 'mbank.csv')); q('#file').files = dt.files; q('#file').dispatchEvent(new W.Event('change')); await az(() => q('#impStart'), 'przycisk po wczytaniu'); prawda(/now(a|e|ych) transakcj/.test(q('#impResult').innerText), 'wynik: ' + q('#impResult').innerText);
       q('#impStart').click(); prawda(q('#kWolne') && q('#v-start').classList.contains('hidden') === false, 'Start po wczytaniu');
       let lok = false; for (let i = 0; i < 40 && !lok; i++) { lok = /Dane są tylko na tym urządzeniu/.test(q('#sprawa').innerText); if (!lok) { const p = q('#sprawa [data-pozniej]'); if (!p) break; p.focus(); p.click(); prawda(D.activeElement === q('#sprawa'), 'fokus uciekł: ' + D.activeElement.tagName); } }
-      prawda(lok, 'brak sprawy o danych na urządzeniu'); q('#sprawa [data-go]').click(); prawda(q('#dyskBtn').offsetParent !== null, 'ustawienia Dysku');
+      prawda(!q('script[src*="accounts.google.com"]'), 'skrypt Google pobrany bez wyboru Dysku'); prawda(lok, 'brak sprawy o danych na urządzeniu'); q('#sprawa [data-go]').click(); prawda(q('#dyskBtn').offsetParent !== null, 'ustawienia Dysku');
       ek('plan'); prawda(q('#v-plan .bu') && !q('#v-plan .bu .to'), 'kreska bez budżetu');
       q('#gearBtn').click(); q('#v-ust [data-v="set:konta"]').click(); prawda(!/firmow/i.test(q('#ownPanel').innerText) && !q('#ownNewTp [value=business]'), 'firma w Budżecie domowym');
+    } finally { await sprzataj(); }
+  });
+
+  for (const [nazwa, url, ns, lite] of [['Domowe Finanse', '../index.html', '', false], ['Budżet domowy', '../budzet/index.html', 'bd-', true]]) await test(nazwa + ': data wyciągów, „Opłacone” w Stałych płatnościach, usuwanie z „Cofnij”, przycisk P/F i zmiana hasła', async () => {
+    let f; try {
+      const db = baza(); if (lite) DF.liteCats(db); db.settings.wizard = 1; DF.recategorize(db); const dz = new Date(), iso = new Date(dz.getTime() - dz.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+      const ost = Math.max(...Object.values(db.tx).map(t => Date.parse(t.date))), d2 = n => new Date(n).toISOString().slice(0, 10), pelna = d2(ost);
+      const kb = DF.fixedAsk(db, iso)[0]; db.budgets = { [db.categories.find(c => c.kind === 'exp').name]: { amt: 500, upd: 1 } }; db.meters = { m1: { id: 'm1', name: 'Prąd testowy', kind: 'power', unit: 'kWh', readings: [{ date: '2026-11-01', value: 100 }, { date: '2026-12-01', value: 180 }], upd: 1 } };
+      db.fixed.r1 = { key: 'r1', manual: true, name: 'Ręczna testowa', amount: 77, day: 31, every: 1, kind: 'exp', cat: db.categories.find(c => c.kind === 'exp').name, scope: 'prywatne', upd: 1 };
+      const s = crypto.getRandomValues(new Uint8Array(16)); await idb(ns + 'df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
+      f = await otworz(url); const q = x => f.contentDocument.querySelector(x), qq = x => [...f.contentDocument.querySelectorAll(x)], W = f.contentWindow, guzik = t => qq('#dlgBtns button').find(b => b.textContent === t), ek = v => q(`nav.tabs [data-v=${v}]`).click(), cofnij = () => q('#toast button').click();
+      await az(() => !q('#lockForm').classList.contains('hidden') && q('#witaj').classList.contains('hidden'), 'formularz hasła'); q('#pw').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await czekaj(300);
+      const dane = async h => (await DF.decrypt(await kopiaLok(ns), h || HASLO)).db, zapis = async (co, fn, h) => { const t = Date.now(); for (;;) { let v; try { v = fn(await dane(h)); } catch (e) {} if (v) return; if (Date.now() - t > 15000) throw new Error('nie zapisano: ' + co); await czekaj(150); } };
+      // 1. data wyciągów po zmianie kategorii
+      const swiez = () => q('#kWolne').closest('section').querySelector('.wi small').innerText, przed = swiez(); for (let i = 0; i < 12; i++) { const k = q('#sprawa [data-kat]:not(.primary)'); if (k) k.click(); else if (q('#sprawa [data-pozniej]')) q('#sprawa [data-pozniej]').click(); else break; }
+      ek('start'); rowne(swiez(), przed, 'data wyciągów'); prawda(/Reszta/.test(q('.mies').innerText) && !/Zostaje/.test(q('#v-start').innerText), 'nazwa kwoty na wykresie');
+      // 2. „Opłacone” w Planie i w Stałych płatnościach
+      const kwota = () => { ek('plan'); q('#plStale').click(); return q('#fixKpis .hero .v').innerText.replace(/\s/g, ''); }, kw0 = kwota(); ek('plan'); const wi = qq('#v-plan .rachunki .ra').find(r => /Ręczna testowa/.test(r.innerText)); prawda(wi, 'rachunek w Planie'); wi.querySelector('[data-opl]').click();
+      const liczba = x => parseFloat(x.replace('zł', '').replace(',', '.')); rowne(liczba(kw0) - liczba(kwota()), 77, 'kwota do zapłaty po „Opłacone”'); prawda(/oznaczone jako opłacone/.test(q('#fixList').innerText), 'dopisek przy płatności');
+      // 3. pytanie o zwykłe zakupy
+      if (kb) { q(`#fixPyt [data-tak="${kb.key}"]`).click(); prawda(!q(`#fixPyt [data-tak="${kb.key}"]`) && q('#fixList').innerText.includes(kb.name), 'zgoda'); cofnij(); prawda(q(`#fixPyt [data-nie="${kb.key}"]`), 'cofnięta zgoda'); q(`#fixPyt [data-nie="${kb.key}"]`).click(); prawda(!q(`#fixPyt [data-nie="${kb.key}"]`), 'odmowa'); cofnij(); prawda(q(`#fixPyt [data-nie="${kb.key}"]`), 'cofnięta odmowa'); }
+      // 4. usuwanie i „Cofnij”
+      qq('#fixList [data-k]').find(x => x.dataset.k === 'r1').click(); guzik('Usuń').click(); prawda(!/Ręczna testowa/.test(q('#fixList').innerText), 'usunięta płatność'); await czekaj(50); cofnij(); prawda(/Ręczna testowa/.test(q('#fixList').innerText), 'przywrócona płatność');
+      if (lite) { ek('plan'); q('#plMies').click(); } else ek('mies'); q('#mtList [data-a=edit]').click(); guzik('Usuń licznik').click(); prawda(!/Prąd testowy/.test(q('#mtList').innerText), 'usunięty licznik'); await czekaj(50); cofnij(); prawda(/Prąd testowy/.test(q('#mtList').innerText), 'przywrócony licznik');
+      q('#mtList [data-a=hist]').click(); q('#dlgB [data-d]').click(); rowne(qq('#dlgB [data-d]').length, 1, 'odczyty po usunięciu'); cofnij(); await zapis('odczyty', d => d.meters.m1.readings.length === 2);
+      const bk = Object.keys(db.budgets)[0]; await czekaj(100); ek('plan'); if (q('#plWsz')) q('#plWsz').click(); const bw = qq('#v-plan [data-bu]').find(b => b.dataset.bu === bk); if (bw) { bw.click(); guzik('Usuń budżet').click(); await czekaj(50); cofnij(); await zapis('budżet', d => d.budgets[bk].amt === 500 && !d.budgets[bk].deleted); }
+      // 5. przycisk P/F
+      ek('wyd'); q('#wFil').click(); prawda(q('#txList .tx'), 'lista transakcji'); q('#fAll').checked = true; q('#fAll').dispatchEvent(new W.Event('input')); rowne(!!q('#txList .sc'), !lite, 'przycisk P/F');
+      // 6. zmiana hasła
+      q('#gearBtn').click(); q('#v-ust [data-v="set:has"]').click(); const zm = (a, b) => { q('#newPw').value = a; q('#newPw2').value = b; q('#chPw').click(); return q('#pwErr').textContent; };
+      prawda(/za krótkie/.test(zm('krotkie', 'krotkie')), 'za krótkie'); prawda(/różnią/.test(zm('nowe-haslo-456', 'nowe-haslo-465')), 'literówka'); prawda(await dane(), 'stare hasło nadal działa po literówce');
+      zm('nowe-haslo-456', 'nowe-haslo-456'); await zapis('nowe hasło', d => d.tx, 'nowe-haslo-456'); rowne(q('#newPw').value + q('#newPw2').value, '', 'puste pola po zmianie');
+    } finally { await sprzataj(); }
+  });
+
+  await test('Budżet domowy: „wstecz” z kategorii, zmiana kategorii po zatwierdzeniu, błąd i Enter w oknie, klawiatura w wierszach', async () => {
+    let f; try {
+      const db = baza(); DF.liteCats(db); db.settings.wizard = 1; DF.recategorize(db); const s = crypto.getRandomValues(new Uint8Array(16));
+      await idb('bd-df-data', 'cache', { blob: await DF.encrypt(db, await DF.deriveKey(HASLO, s, 600000), s, 600000), pend: 0, at: Date.now() });
+      f = await otworz('../budzet/index.html'); const D = f.contentDocument, W = f.contentWindow, q = x => D.querySelector(x), qq = x => [...D.querySelectorAll(x)], guzik = n => qq('#dlgBtns button').find(b => b.textContent === n), okno = () => !q('#dlg').classList.contains('hidden'), ek = v => q(`nav.tabs [data-v=${v}]`).click(), klaw = (el, key, o) => el.dispatchEvent(new W.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...o }));
+      await az(() => !q('#lockForm').classList.contains('hidden') && q('#witaj').classList.contains('hidden'), 'formularz hasła'); q('#pw').value = HASLO; q('#btnLocal').click(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie'); await czekaj(300);
+      // „wstecz”: podkategoria → lista kategorii → poprzedni ekran
+      ek('plan'); ek('wyd'); if (!q('#v-wyd [data-g]')) { qq('#v-wyd [data-m]:not(:disabled)').slice(-2)[0].click(); }
+      const nazwa = q('#v-wyd [data-g]').dataset.g; q('#v-wyd [data-g]').click(); rowne(q('#wTresc h2').textContent, nazwa, 'tytuł kategorii'); prawda(D.activeElement === q('#wTresc h2'), 'fokus na tytule');
+      const r = q('#wTresc h2').getBoundingClientRect(); prawda(r.top >= q('header.top').offsetHeight - 1 && r.bottom < W.innerHeight, 'tytuł poza ekranem: ' + r.top);
+      W.history.back(); await az(() => !q('#wWroc') && !q('#v-wyd').classList.contains('hidden'), 'powrót do listy kategorii'); W.history.back(); await az(() => !q('#v-plan').classList.contains('hidden'), 'powrót do Planu');
+      ek('wyd'); if (!q('#v-wyd [data-g]')) qq('#v-wyd [data-m]:not(:disabled)').slice(-2)[0].click(); q('#v-wyd [data-g]').click(); q('#wWroc').click(); await az(() => !q('#wWroc') && !q('#v-wyd').classList.contains('hidden'), '„Wróć do kategorii”');
+      // jedna transakcja: Anuluj i Escape niczego nie zmieniają
+      q('#wFil').click(); q('#fAll').checked = true; q('#fAll').dispatchEvent(new W.Event('input')); const wiersz = () => qq('#txList .tx').find(x => /ORLEN/.test(x.innerText) && x.querySelector('select')), stara = wiersz().querySelector('select').value, id = wiersz().dataset.id, inna = [...wiersz().querySelectorAll('option')].map(o => o.value).find(v => v !== stara), wybierz = () => { const e = wiersz().querySelector('select'); e.value = inna; e.dispatchEvent(new W.Event('change')); }, teraz = () => q(`#txList [data-id="${id}"] select`).value;
+      for (const zamknij of [() => guzik('Anuluj').click(), () => klaw(D, 'Escape')]) { wybierz(); prawda(okno(), 'okno zmiany'); zamknij(); await az(() => !okno(), 'zamknięcie'); await czekaj(80); rowne(teraz(), stara, 'kategoria po rezygnacji'); }
+      wybierz(); guzik('Tylko ta transakcja').click(); await az(() => !okno(), 'zapis'); await czekaj(80); rowne(teraz(), inna, 'kategoria po zatwierdzeniu');
+      // wiele naraz: sam wybór z listy niczego nie zmienia, „Cofnij” jest w komunikacie
+      const ile = () => qq('#txList select').filter(x => x.value === inna).length, bylo = ile(); qq('#txList .tx:has(select) .pk').filter(x => x.closest('.tx').querySelector('select').value !== inna).slice(0, 2).forEach(x => x.click());
+      q('#bulkCat').value = inna; q('#bulkCat').dispatchEvent(new W.Event('change')); rowne(ile(), bylo, 'zmiana bez „Zmień”'); q('#bulkSet').click(); rowne(ile(), bylo + 2, 'zmiana wielu'); q('#toast button').click(); rowne(ile(), bylo, 'cofnięcie wielu');
+      // okno: błąd przy przyciskach, Tab zostaje w środku, Enter zapisuje, fokus wraca
+      ek('plan'); if (q('#plWsz')) q('#plWsz').click(); const bu = q('#v-plan [data-bu]').dataset.bu; q('#v-plan [data-bu]').focus(); q('#v-plan [data-bu]').click(); q('#bAmt').value = ''; klaw(q('#bAmt'), 'Enter'); await az(() => /większą od zera/.test(q('#dlgErr').textContent), 'błąd w oknie'); prawda(okno() && q('#toast').classList.contains('hidden'), 'okno po błędzie');
+      const ost = qq('#dlgBtns button').pop(); ost.focus(); klaw(ost, 'Tab'); prawda(q('#dlg .panel').contains(D.activeElement) && D.activeElement !== ost, 'Tab wyszedł z okna'); klaw(D.activeElement, 'Tab', { shiftKey: true }); prawda(D.activeElement === ost, 'Shift+Tab');
+      q('#bAmt').value = '321'; klaw(q('#bAmt'), 'Enter'); await az(() => !okno(), 'zapis Enterem'); rowne((D.activeElement.dataset || {}).bu, bu, 'fokus po zapisie');
+      // stałe płatności: przycisk w wierszu otwiera edycję
+      await czekaj(100); q('#plStale').click(); const w = q('#fixList [data-k] button.wb'); w.focus(); prawda(D.activeElement === w, 'wiersz bez fokusu'); w.click(); prawda(okno(), 'edycja płatności'); klaw(D, 'Escape'); prawda(D.activeElement === w, 'fokus po Escape');
     } finally { await sprzataj(); }
   });
 

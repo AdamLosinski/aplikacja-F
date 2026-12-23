@@ -7,7 +7,7 @@ window.HomeUI = function (A) {
   const { $, $$, esc, zl0, zl2, fmtD, todayIso, MONTHS, dialog, closeDlg, toast, persist, render, syncState, Drive } = A;
   const VENDOR = new URL('vendor/', new URL(document.querySelector('script[src$="core.js"]').getAttribute('src'), location.href)).href;
   const ui2 = { busy: false };
-  const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#6a4ce2', '#8a8a8a'];
+  const COLORS = ['var(--w1)', 'var(--w2)', 'var(--w3)', 'var(--w4)', 'var(--w5)', 'var(--w6)', 'var(--rule)'];
   const GROUP_OF = { eksploatacja: 0, co_stala: 1, co_zaliczka: 1, cw_stala: 2, podgrzew_zaliczka: 2, zw_zaliczka: 3, odpady: 4 };
   const GROUP_NAMES = ['Eksploatacja', 'Ogrzewanie (C.O.)', 'Ciepła woda', 'Zimna woda i ścieki', 'Odpady', 'Inne'];
   const z2 = v => v == null || isNaN(v) ? '–' : zl2.format(v), d = iso => iso ? fmtD(iso) : '–';
@@ -17,29 +17,27 @@ window.HomeUI = function (A) {
   // ---------- znaczniki w głównej aplikacji ----------
   const sec = $('#v-mies'), box = document.createElement('div');
   box.innerHTML = `<style>@media(max-width:600px){#v-mies .hideN{display:none}}</style>
-  <div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
-    <button id="hmScan">Sprawdź folder „Mieszkanie”</button>
-    <label class="btn" style="margin:0"><input type="file" id="hmFile" accept="application/pdf,image/*,.json" multiple hidden>Dodaj dokument</label>
-    <button id="hmManual">Wpisz ręcznie</button>
-  </div>
-  <p class="small mute" id="hmHint" style="margin:-4px 0 12px"></p>
-  <div class="panel hidden" id="hmQueueP"><h2 style="margin-top:0">Dokumenty do zatwierdzenia</h2><div class="list2" id="hmQueue"></div></div>
-  <div class="kpis" id="hmKpis"></div>
+  <div class="gora szer"><div class="kpis" id="hmKpis"></div>
+  <div class="op"><label class="btn glowny" style="margin:0"><input type="file" id="hmFile" class="ukryte" accept="application/pdf,image/*,.json" multiple>Dodaj dokument</label>
+    <button id="hmScan">Sprawdź folder „Mieszkanie”</button><button id="hmManual">Wpisz ręcznie</button></div>
+  <p class="mu" id="hmHint"></p></div>
+  <div class="dol"><div class="panel hidden" id="hmQueueP"><h2>Dokumenty do zatwierdzenia</h2><div class="list2" id="hmQueue"></div></div>
+  <div id="hmStat">
   <div class="grid2">
-    <div class="panel"><h2 style="margin-top:0">Opłata miesięczna w Spółdzielni</h2><div id="hmNotLeg" class="small mute" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:6px"></div><svg id="hmNotSvg" width="100%" height="220" role="img" aria-label="Skład opłaty miesięcznej w kolejnych zawiadomieniach"></svg><div id="hmNotTbl" class="scroll"></div></div>
-    <div class="panel"><h2 style="margin-top:0">Stawki i podwyżki</h2><div id="hmRates" class="scroll"></div></div>
+    <div class="panel"><h2>Opłata miesięczna w Spółdzielni</h2><div id="hmNotLeg" class="small mute" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:6px"></div><svg id="hmNotSvg" width="100%" height="220" role="img" aria-label="Skład opłaty miesięcznej w kolejnych zawiadomieniach"></svg><div id="hmNotTbl" class="scroll"></div></div>
+    <div class="panel"><h2>Stawki i podwyżki</h2><div id="hmRates" class="scroll"></div></div>
   </div>
   <div class="grid2">
-    <div class="panel"><h2 style="margin-top:0">Kartoteka i nadpłata</h2><div id="hmLed"></div></div>
-    <div class="panel"><h2 style="margin-top:0">Woda</h2><div id="hmWat" class="scroll"></div><h2>Ogrzewanie</h2><div id="hmHeat" class="scroll"></div></div>
+    <div class="panel"><h2>Kartoteka i nadpłata</h2><div id="hmLed"></div></div>
+    <div class="panel"><h2>Woda</h2><div id="hmWat" class="scroll"></div><h2>Ogrzewanie</h2><div id="hmHeat" class="scroll"></div></div>
   </div>
-  <div class="panel"><h2 style="margin-top:0">Prąd</h2><svg id="hmPowSvg" width="100%" height="200" role="img" aria-label="Średnie zużycie prądu na dobę w okresach rozliczeniowych"></svg><div id="hmPowYears" class="scroll"></div>
+  <div class="panel"><h2>Prąd</h2><svg id="hmPowSvg" width="100%" height="200" role="img" aria-label="Średnie zużycie prądu na dobę w okresach rozliczeniowych"></svg><div id="hmPowYears" class="scroll"></div>
     <div class="row" style="justify-content:space-between;align-items:center;margin-top:16px;flex-wrap:wrap;gap:8px"><h3 style="margin:0">Ile kosztuje każdy składnik rachunku</h3><div class="seg" id="hmBkSeg" role="group" aria-label="Okres"><button data-p="m" aria-pressed="true">Średnio na miesiąc</button><button data-p="y" aria-pressed="false">Za rok</button></div></div>
     <div id="hmPowBk" class="scroll"></div>
     <details style="margin-top:10px"><summary style="cursor:pointer">Historia stawek (netto)</summary><div id="hmPowRates" class="scroll"></div></details>
     <details style="margin-top:6px"><summary style="cursor:pointer">Faktury i korekty</summary><div id="hmPowInv" class="scroll"></div></details></div>
-  <div class="panel"><h2 style="margin-top:0">Dokumenty</h2><div class="list2" id="hmDocs"></div></div>`;
-  const licz = sec.firstElementChild; sec.prepend(box); licz.style.marginTop = '18px'; $('#hmKpis').after(licz); // najpierw kwoty, potem liczniki i szczegóły
+  <div class="panel"><h2>Dokumenty</h2><div class="list2" id="hmDocs"></div></div></div></div>`;
+  const licz = sec.firstElementChild; sec.prepend(box); $('#hmQueueP').after(licz); // najpierw kwoty, potem liczniki i szczegóły
 
   // ---------- odczyt plików ----------
   const Docs = (() => {
@@ -130,7 +128,7 @@ window.HomeUI = function (A) {
         try { const r = await addFile(await Drive.readFile(f), f.name, f.mimeType, { fileId: f.id, link: f.webViewLink || '' }); if (!r.dup && r.doc.status === 'error') err++; else { n++; await Drive.houseDone(f); } }
         catch (e) { err++; }
       }
-      if (n || err) { persist(); render(); toast(`Folder „Mieszkanie”: ${n} ${n === 1 ? 'dokument' : 'dokumentów'}${err ? `, ${err} z błędem` : ''}`); }
+      if (n || err) { persist(); render(); toast(`Folder „Mieszkanie”: ${n} ${n === 1 ? 'dokument' : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? 'dokumenty' : 'dokumentów'}${err ? `, ${err} z błędem` : ''}`); }
       else if (!silent) toast('Brak nowych dokumentów w folderze „Mieszkanie”');
       syncState('Folder sprawdzony');
     } catch (e) { syncState(e.message, true); } finally { ui2.busy = false; }
@@ -169,11 +167,11 @@ window.HomeUI = function (A) {
         <div><label for="rvKwh">Zużycie (kWh)</label>${inp('rvKwh', p.kwh, 'number')}</div><div><label for="rvGross">Kwota brutto (zł)</label>${inp('rvGross', p.gross, 'number')}</div></div>
         <p class="small mute">Stawki netto z faktury: ${Object.entries(p.rates || {}).map(([k, v]) => `${esc(DH.POWER_NAME[k] || k)} ${v}`).join(' · ') || '–'}</p>`;
     } else body = `<p>Nie rozpoznałem tego dokumentu. Wybierz rodzaj powyżej albo zapisz go tylko na liście dokumentów.</p><details><summary>Odczytany tekst</summary><pre class="small" style="white-space:pre-wrap;max-height:240px;overflow:auto">${esc((doc.text || '').slice(0, 4000))}</pre></details>`;
-    const collect = () => {
+    const collect = wszystkie => {
       const q = JSON.parse(JSON.stringify(p));
       if (q.kind === 'notice') {
         q.from = val('rvFrom'); q.total = val('rvTot'); q.reason = val('rvReason') || '';
-        q.items = [...$$('#rvItems tr')].map((tr, k) => { const code = tr.querySelector('select').value || null, u = { eksploatacja: 'm2', co_stala: 'm2', cw_stala: 'm2', co_zaliczka: 'GJ', podgrzew_zaliczka: 'm3', zw_zaliczka: 'm3', odpady: 'os' }[code] || ''; return { code, name: DH.NOTICE_NAME[code] || 'Inna pozycja', qty: val('q' + k), price: val('p' + k), unit: u, amount: val('a' + k) }; }).filter(i => i.amount != null);
+        q.items = [...$$('#rvItems tr')].map((tr, k) => { const code = tr.querySelector('select').value || null, u = { eksploatacja: 'm2', co_stala: 'm2', cw_stala: 'm2', co_zaliczka: 'GJ', podgrzew_zaliczka: 'm3', zw_zaliczka: 'm3', odpady: 'os' }[code] || ''; return { code, name: DH.NOTICE_NAME[code] || 'Inna pozycja', qty: val('q' + k), price: val('p' + k), unit: u, amount: val('a' + k) }; }).filter(i => wszystkie || i.amount != null);
       } else if (q.kind === 'water') Object.assign(q, { from: val('rvFrom'), to: val('rvTo'), coldM3: val('rvCold'), hotM3: val('rvHot'), cost: val('rvCost'), advances: val('rvAdv'), balance: val('rvBal'), newAdvance: val('rvNew') }), q.totalM3 = (q.coldM3 || 0) + (q.hotM3 || 0), q.days = q.from && q.to ? Math.round((new Date(q.to) - new Date(q.from)) / 864e5) : null;
       else if (q.kind === 'heat') Object.assign(q, { from: val('rvFrom'), to: val('rvTo'), cost: val('rvCost'), advances: val('rvAdv'), balance: val('rvBal') });
       else if (q.kind === 'ledger') { q.start = val('rvSd') ? { date: val('rvSd'), saldo: val('rvSs') } : null; q.rows = q.rows.map((r, k) => ({ ...r, charge: val('lc' + k), paid: val('lp' + k), saldo: val('ls' + k) })); }
@@ -183,11 +181,11 @@ window.HomeUI = function (A) {
     const need = q => q.kind === 'notice' ? (q.from && q.total != null && q.items.length && q.items.every(i => i.code)) : q.kind === 'water' || q.kind === 'heat' ? (q.from && q.to && q.cost != null) : q.kind === 'ledger' ? q.rows.length : q.kind === 'power' ? (q.from && q.to && q.kwh != null && q.gross != null) : true;
     dialog(DH.KIND_NAMES[p.kind] + ' – sprawdź i zapisz', head + body,
       [{ label: 'Zapisz', primary: true, onClick: () => { const q = collect(); if (!need(q)) { toast(q.kind === 'notice' && q.items.some(i => !i.code) ? 'Wybierz rodzaj każdej pozycji' : 'Uzupełnij wymagane pola (daty i kwoty)'); return false; } if (q.kind === 'other') { doc.status = 'done'; doc.kind = 'other'; doc.upd = Date.now(); } else DH.apply(A.db, q, doc.id); if (doc.editOf && doc.editOf !== 'n-' + q.from && A.db.hnot[doc.editOf]) { A.db.hnot[doc.editOf].deleted = true; A.db.hnot[doc.editOf].upd = Date.now(); } doc.parsed = q; persist(); render(); toast('Zapisano'); } },
-       doc.editOf ? { label: 'Usuń zawiadomienie', onClick: () => { const n = A.db.hnot[doc.editOf]; if (n) { n.deleted = true; n.upd = Date.now(); persist(); render(); toast('Usunięto'); } } } : { label: 'Pomiń dokument', onClick: () => { doc.status = 'skipped'; doc.upd = Date.now(); persist(); render(); } }, { label: 'Później' }],
+       doc.editOf ? { label: 'Usuń zawiadomienie', usun: true, onClick: () => { const n = A.db.hnot[doc.editOf]; if (n) { n.deleted = true; n.upd = Date.now(); persist(); render(); toast('Usunięto zawiadomienie', 9000, () => { const y = A.db.hnot[doc.editOf] || n; y.deleted = false; y.upd = Date.now(); persist(); render(); toast('Przywrócono'); }); } } } : { label: 'Pomiń dokument', onClick: () => { doc.status = 'skipped'; doc.upd = Date.now(); persist(); render(); } }, { label: 'Później' }],
       () => {
         $('#rvKind').onchange = e => { const k = e.target.value; doc.parsed = k === 'other' ? { kind: 'other', warn: [] } : DH.parse(doc.text || '', k); doc.parsed.kind = k; closeDlg(); setTimeout(() => review(doc), 50); };
         const sum = () => { const el = $('#rvSum'); if (!el) return; const s = [...$$('#rvItems tr')].reduce((a, tr, k) => a + (val('a' + k) || 0), 0), t = val('rvTot'); el.innerHTML = `Suma pozycji: <b>${z2(s)}</b>${t != null ? (Math.abs(s - t) < 0.02 ? ' – zgadza się z „Razem”' : ` – różnica ${z2(t - s)}`) : ''}`; };
-        if ($('#rvAdd')) { $('#rvAdd').onclick = () => { p.items = collect().items; p.items.push({ code: null, amount: null }); closeDlg(); doc.parsed = p; setTimeout(() => review(doc), 50); }; $$('#dlgB input').forEach(i => i.oninput = sum); sum(); }
+        if ($('#rvAdd')) { $('#rvAdd').onclick = () => { Object.assign(p, collect(true)); p.items.push({ code: null, amount: null }); closeDlg(); doc.parsed = p; setTimeout(() => review(doc), 50); }; $$('#dlgB input').forEach(i => i.oninput = sum); sum(); }
       });
   }
   function manual() {
@@ -217,7 +215,7 @@ window.HomeUI = function (A) {
     const W = svg.clientWidth || 600, H = svg.clientHeight || 200, L = 40, B = 24, T = 12, R = 6, n = vals.length; if (!n) { svg.innerHTML = ''; return; }
     const max = Math.max(1, ...vals), nice = Math.ceil(max), y = v => T + (H - T - B) * (1 - v / nice), gw = (W - L - R) / n, bw = Math.max(4, Math.min(28, gw * 0.7));
     let s = ''; for (let i = 0; i <= nice; i++) s += `<line x1="${L}" x2="${W - R}" y1="${y(i)}" y2="${y(i)}" stroke="var(--rule)"/><text x="${L - 6}" y="${y(i) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">${i}</text>`;
-    vals.forEach((v, i) => { const x = L + gw * i + (gw - bw) / 2; s += `<rect x="${x}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" rx="3" fill="#257de0"><title>${esc(labels[i])}: ${v} ${unit}</title></rect>`; if (i % Math.max(1, Math.ceil(n * 44 / (W - L))) === 0) s += `<text x="${x + bw / 2}" y="${H - 7}" text-anchor="middle" font-size="10" fill="var(--mute)">${esc(labels[i])}</text>`; });
+    vals.forEach((v, i) => { const x = L + gw * i + (gw - bw) / 2; s += `<rect x="${x}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" fill="var(--w1)"><title>${esc(labels[i])}: ${v} ${unit}</title></rect>`; if (i % Math.max(1, Math.ceil(n * 44 / (W - L))) === 0) s += `<text x="${x + bw / 2}" y="${H - 7}" text-anchor="middle" font-size="10" fill="var(--mute)">${esc(labels[i])}</text>`; });
     svg.innerHTML = s;
   }
 
@@ -230,6 +228,9 @@ window.HomeUI = function (A) {
     $('#hmQueueP').classList.toggle('hidden', !pend.length);
     $('#hmQueue').innerHTML = pend.map(x => `<div data-d="${esc(x.id)}" style="cursor:pointer"><span class="dd">${esc(x.added.slice(8, 10) + '.' + x.added.slice(5, 7))}<small>${esc(x.added.slice(0, 4))}</small></span><span class="nm">${esc(x.name)}<small>${x.status === 'error' ? `<span class="tag tax">błąd: ${esc(x.err || '')}</span>` : `${esc(DH.KIND_NAMES[x.kind] || '')}${(x.parsed && x.parsed.warn || []).length ? ' · <span class="tag tax">do sprawdzenia</span>' : ' · <span class="tag ok">odczytane</span>'}`}</small></span><span class="am"><button>${x.status === 'error' ? 'Szczegóły' : 'Sprawdź'}</button></span></div>`).join('');
     $$('#hmQueue [data-d]').forEach(el => el.onclick = () => { const x = A.db.hdoc[el.dataset.d]; if (x.status === 'error') dialog('Nie udało się odczytać', `<p>${esc(x.name)}: ${esc(x.err || '')}</p>`, [{ label: 'Usuń z listy', onClick: () => { x.status = 'skipped'; x.upd = Date.now(); persist(); render(); } }, { label: 'Zamknij', primary: true }]); else review(x); });
+
+    // bez dokumentów nie pokazuję pustych wykresów i tabel
+    const pusto = !docs.length && !N.length && !L.last && !W.length && !H.length && !P.inv.length; $('#hmStat').classList.toggle('hidden', pusto); $('#hmKpis').classList.toggle('hidden', pusto);
 
     // karty
     const prevN = N.length > 1 ? N[N.length - 2] : null, pw = P.inv.slice(-6), pwM = pw.length ? pw.reduce((a, p) => a + p.gross, 0) / pw.reduce((a, p) => a + p.days, 0) * 30.4 : null, pw0 = P.inv.slice(0, 6), pw0M = pw0.length ? pw0.reduce((a, p) => a + p.gross, 0) / pw0.reduce((a, p) => a + p.days, 0) * 30.4 : null;
@@ -245,7 +246,7 @@ window.HomeUI = function (A) {
     $('#hmNotLeg').innerHTML = GROUP_NAMES.slice(0, 5).map((n, k) => `<span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:${COLORS[k]}"></span>${esc(n)}</span>`).join('');
     const cols = N.map(n => { const parts = [0, 0, 0, 0, 0, 0]; for (const i of n.items || []) parts[GROUP_OF[i.code] ?? 5] += i.amount || 0; return { label: n.from.slice(5, 7) + '.' + n.from.slice(2, 4), parts }; });
     stackSvg($('#hmNotSvg'), cols, GROUP_NAMES);
-    $('#hmNotTbl').innerHTML = N.length ? `<table><thead><tr><th>Od</th><th style="text-align:right">Razem</th><th style="text-align:right">Zmiana</th><th class="hideN">Powód</th></tr></thead><tbody>${N.slice().reverse().map((n, i, A) => { const pv = A[i + 1]; return `<tr data-n="${esc(n.id)}" style="cursor:pointer"><td>${d(n.from)}</td><td style="text-align:right">${z2(n.total)}</td><td style="text-align:right">${pv ? `${n.total >= pv.total ? '+' : ''}${z2(n.total - pv.total)}` : ''}</td><td class="small mute hideN">${esc((n.reason || '').slice(0, 60))}</td></tr>`; }).join('')}</tbody></table>` : '<p class="mute">Brak zawiadomień.</p>';
+    $('#hmNotTbl').innerHTML = N.length ? `<table><thead><tr><th>Od</th><th style="text-align:right">Razem</th><th style="text-align:right">Zmiana</th><th class="hideN">Powód</th></tr></thead><tbody>${N.slice().reverse().map((n, i, A) => { const pv = A[i + 1]; return `<tr data-n="${esc(n.id)}" style="cursor:pointer"><td><button type="button" class="wb">${d(n.from)}</button></td><td style="text-align:right">${z2(n.total)}</td><td style="text-align:right">${pv ? `${n.total >= pv.total ? '+' : ''}${z2(n.total - pv.total)}` : ''}</td><td class="small mute hideN">${esc((n.reason || '').slice(0, 60))}</td></tr>`; }).join('')}</tbody></table>` : '<p class="mute">Brak zawiadomień.</p>';
     $$('#hmNotTbl [data-n]').forEach(tr => tr.onclick = () => { const n = A.db.hnot[tr.dataset.n]; review({ id: 'e' + n.id, editOf: n.id, name: 'zawiadomienie od ' + d(n.from), how: 'pdf', parsed: { kind: 'notice', from: n.from, total: n.total, items: n.items, reason: n.reason, warn: [] } }); });
 
     // stawki
