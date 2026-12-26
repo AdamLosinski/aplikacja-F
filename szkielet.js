@@ -66,7 +66,7 @@
   <button id="backBtn" class="ico hidden" aria-label="Wróć"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
   <div class="tyt"><h1 id="ekrT" tabindex="-1">Start</h1><span id="ekrS"></span></div>
   <span id="sync" aria-live="polite"></span>
-  <button id="reauth" class="hidden primary">Synchronizuj</button>
+  <button id="reauth" class="hidden primary">Połącz</button>
   <button id="addBtn" class="primary hidden">Dodaj</button>
   <button id="gearBtn" class="ico" aria-label="Ustawienia" title="Ustawienia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
   <div class="seg hidden" id="whoSeg" role="group" aria-label="Czyje finanse"></div>

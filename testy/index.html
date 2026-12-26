@@ -330,10 +330,12 @@
         D.documentElement.style.colorScheme = ''; styl.remove(); rowne([...new Set(zle)].slice(0, 5), [], 'za słaby kontrast');
       });
       await test(nazwa + ': na Starcie można rozwinąć wszystkie sprawy i wybrać dowolną, a okno ma równe odstępy', async () => {
-        const D = f.contentDocument, ile = () => D.querySelectorAll('#v-start [data-wyb]').length; ek('start'); rowne(ile(), 4, 'sprawy przed rozwinięciem');
-        const razem = +tekst('#ekrT').match(/\d+/)[0]; q('#stWszy').click(); rowne(ile(), razem - 1, 'sprawy po rozwinięciu'); prawda(D.activeElement === q('#v-start [data-wyb="4"]'), 'fokus na pierwszej nowej');
+        const D = f.contentDocument, ile = () => D.querySelectorAll('#v-start [data-wyb]').length; ek('start'); const idy = () => [...D.querySelectorAll('#v-start [data-wyb]')].map(b => b.dataset.wyb), skrot = idy(), grupy = () => [...D.querySelectorAll('#v-start .inne h3')].map(h => h.textContent);
+        prawda(skrot.length >= 3 && grupy().includes('Kategorie do potwierdzenia'), 'skrót bez kategorii: ' + grupy());
+        const razem = +tekst('#ileS'); q('#stWszy').click(); rowne(ile(), razem - 1, 'sprawy po rozwinięciu'); rowne(D.activeElement.dataset.wyb, idy().find(i => !skrot.includes(i)), 'fokus na pierwszej nowej'); rowne(new Set(grupy()).size, grupy().length, 'grupa pokazana dwa razy');
+        prawda(q('#ekrT').textContent === 'Start' && !q('#v-start').contains(q('#sync')), 'stan zapisu w nagłówku');
         const w = [...D.querySelectorAll('#v-start [data-wyb]')].pop(), n = w.querySelector('span').firstChild.data; w.click(); rowne(tekst('#sprawa .kn'), n, 'wybrana sprawa');
-        q('#stWszy').click(); rowne(ile(), 4, 'sprawy po zwinięciu'); ek('wyd'); q('#addBtn').click(); rowne(W().getComputedStyle(q('#dlgT')).marginTop, '0px', 'odstęp nad tytułem okna'); q('#dlgBtns button').click(); ek('start');
+        q('#stWszy').click(); prawda(ile() < razem - 1, 'sprawy po zwinięciu'); ek('wyd'); q('#addBtn').click(); rowne(W().getComputedStyle(q('#dlgT')).marginTop, '0px', 'odstęp nad tytułem okna'); q('#dlgBtns button').click(); ek('start');
       });
       await test(nazwa + ': kategoria nadana na Starcie obejmuje podobne transakcje, a „Cofnij” przywraca stan', async () => {
         q('#recat').click(); await zapisane(); const przed = await dane(); ek('start'); for (let i = 0; i < 40 && !q('#sprawa [data-kat]'); i++) q('#sprawa [data-pozniej]').click();
@@ -566,12 +568,12 @@
         dysk.kod = 503; kat('Awaria'); await az(() => /1 zmiana czeka.*503/.test(stan()), 'licznik'); dysk.kod = 0; await az(() => /Zapisano na Dysku/.test(stan()), 'ponowienie'); prawda((await naDysku()).includes('Awaria'), 'brak zmiany na Dysku');
       });
       await test(nazwa + ': wygasły dostęp – wystarczy jedno kliknięcie', async () => {
-        dysk.kod = 401; kat('Wygasło'); await az(() => /Kliknij, aby wysłać 1 zmianę/.test(stan()), 'prośba o kliknięcie'); dysk.kod = 0; await czekaj(300); prawda(!(await naDysku()).includes('Wygasło'), 'wysłano bez dostępu');
+        dysk.kod = 401; kat('Wygasło'); await az(() => /1 zmiana nie jest jeszcze na Dysku/.test(stan()), 'prośba o kliknięcie'); dysk.kod = 0; await czekaj(300); prawda(!(await naDysku()).includes('Wygasło'), 'wysłano bez dostępu');
         q('main').click(); await az(() => /Zapisano na Dysku/.test(stan()), 'wysłanie po kliknięciu'); prawda((await naDysku()).includes('Wygasło'), 'brak zmiany na Dysku');
       });
       await test(nazwa + ': niewysłane zmiany przetrwają zamknięcie, start bez internetu nie tworzy drugiego pliku', async () => {
         dysk.siec = false; kat('Przed zamknięciem'); await az(() => /^1 zmiana czeka/.test(stan()), 'licznik'); localStorage.removeItem(ns + 'df-gtok');
-        await start(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie bez hasła'); await az(() => /Kliknij, aby wysłać 1 zmianę/.test(stan()), 'licznik po otwarciu – jest „' + stan() + '”');
+        await start(); await az(() => !q('#app').classList.contains('hidden'), 'otwarcie bez hasła'); await az(() => /1 zmiana nie jest jeszcze na Dysku/.test(stan()), 'licznik po otwarciu – jest „' + stan() + '”');
         q('main').click(); await az(() => /1 zmiana czeka.*brak połączenia/.test(stan()), 'brak sieci'); kat('Po otwarciu'); await az(() => /^2 zmiany/.test(stan()), 'licznik 2');
         wroc(); await az(() => /Zapisano na Dysku/.test(stan()), 'wysłanie'); const k = await naDysku(); prawda(k.includes('Przed zamknięciem') && k.includes('Po otwarciu'), 'brak zmian na Dysku'); rowne(bazy().length, 1, 'pliki z bazą');
       });

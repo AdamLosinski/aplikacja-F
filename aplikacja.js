@@ -173,7 +173,7 @@ const Drive = (() => {
   async function g(url, opt = {}, as = 'json') {
     let r; try { r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } }); } catch (e) { throw noNet(); }
     if (r.status === 429 || r.status >= 500) throw Object.assign(new Error('Dysk Google chwilowo nie odpowiada (błąd ' + r.status + ')'), { retry: true });
-    if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); if (window.armAutoSync) armAutoSync(); throw new Error('Sesja Google wygasła – kliknij „Połącz z Dyskiem”.'); }
+    if (r.status === 401) { forget(); $('#reauth').classList.remove('hidden'); if (window.armAutoSync) armAutoSync(); throw new Error('Sesja Google wygasła. Połącz się z Dyskiem jeszcze raz.'); }
     if (!r.ok) {
       const t = await r.text(); console.warn('Dysk Google', r.status, t.slice(0, 300));
       throw new Error(/storageQuotaExceeded/.test(t) ? 'Na Dysku Google brakuje miejsca. Zwolnij trochę i spróbuj ponownie, dane są bezpieczne na tym urządzeniu.'
@@ -264,8 +264,8 @@ const plZm = (n, one, few, many) => n + ' ' + (n === 1 ? one : n % 10 >= 2 && n 
 const plTx = n => plZm(n, 'transakcja', 'transakcje', 'transakcji'), plTxB = n => plZm(n, 'transakcję', 'transakcje', 'transakcji'), plPoz = n => plZm(n, 'pozycja', 'pozycje', 'pozycji');
 const waitTxt = () => { const n = pendCount(); return n ? plZm(n, 'zmiana czeka', 'zmiany czekają', 'zmian czeka') + ' na wysłanie na Dysk' : ''; };
 function syncWait(e) { // stan, gdy zapis na Dysku się nie udał albo nie ma dostępu do Google
-  if (!Drive.connected()) { const n = pendCount(); syncState(n ? 'Kliknij, aby wysłać ' + plZm(n, 'zmianę', 'zmiany', 'zmian') + ' na Dysk' : 'Zapisano na urządzeniu – połącz z Dyskiem', true); $('#reauth').classList.remove('hidden'); armAutoSync(); return; }
-  syncState((waitTxt() || 'Nie połączono z Dyskiem') + (e ? ' – ' + e.message : ''), true);
+  if (!Drive.connected()) { const n = pendCount(); syncState(n ? plZm(n, 'zmiana nie jest', 'zmiany nie są', 'zmian nie jest') + ' jeszcze na Dysku' : 'Brak połączenia z Dyskiem'); $('#reauth').textContent = n ? 'Wyślij' : 'Połącz'; $('#reauth').classList.remove('hidden'); armAutoSync(); return; }
+  $('#reauth').textContent = 'Ponów'; syncState((waitTxt() || 'Nie połączono z Dyskiem') + (e ? ' – ' + e.message : ''), true);
   if (e && e.retry) { clearTimeout(retryT); retryT = setTimeout(sendNow, [5, 15, 60, 300][Math.min(retryN++, 3)] * 1000); }
 }
 // wysyła zaległe zmiany bez udziału użytkownika – o ile dostęp do Google jest jeszcze ważny
