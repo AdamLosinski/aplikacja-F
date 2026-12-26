@@ -31,14 +31,14 @@ window.Ekrany = function (A) {
 
   // ---------- liczenie ----------
   // widok prywatny: transakcje prywatne oraz koszty firmy zapłacone prywatnie (te pomniejszają wypłatę z firmy, nie są wydatkiem)
-  const pryw = t => V === 'all' || t.scope === 'prywatne' || (t.scope === 'firma' && !t.xfer && DF.accType(A.db, t.acc) !== 'business');
+  const pryw = t => V === 'all' || t.scope === 'prywatne' || (t.scope === 'firma' && !t.xfer && DF.txAcc(A.db, t) !== 'business');
   const sum = txs => DF.summary(A.db, txs, tryb(), V);
   function poMies() { const by = {}; for (const t of A.allTx()) if (pryw(t)) (by[DF.cycM(t.date)] = by[DF.cycM(t.date)] || []).push(t); return by; }
   // „Odłożone” z podsumowania dzielę na oszczędności i inwestycje – te same zasady co w DF.summary, więc suma zawsze się zgadza
   function odlozone(txs, sav) {
     let inv = 0;
     for (const t of txs) {
-      if (t.deleted) continue; const v = pln(t) * DF.factor(t, tryb()), own = DF.accType(A.db, t.acc);
+      if (t.deleted) continue; const v = pln(t) * DF.factor(t, tryb()), own = DF.txAcc(A.db, t);
       if (t.xfer) { if (!['savings', 'invest', 'goal'].includes(own) && t.xfer.type === 'invest') inv -= v; }
       else if (own === 'invest' && DF.kindOf(A.db, t.cat) !== 'tr' && !(V === 'prywatne' && t.scope === 'firma')) inv += v;
     }
@@ -323,7 +323,7 @@ window.Ekrany = function (A) {
     if (!fw.has && !all.some(t => t.scope === 'firma')) { ekran('firma', `<div class="karta"><div class="kn">Zacznij od konta firmowego</div><span class="mu">Wczytaj wyciąg z konta firmowego i ustaw mu typ „firmowe”. Policzę, ile możesz wypłacić po odłożeniu podatków.</span><div class="kp"><button class="primary" id="fiImp">Wczytaj wyciąg</button><button id="fiKo">Ustaw typ konta</button></div></div>`, ['<section class="se"><p class="mu">Nie prowadzisz firmy? W Ustawieniach możesz wyłączyć tę część.</p></section>']); $('#fiImp').onclick = () => show('imp'); $('#fiKo').onclick = () => show('set:konta'); return; }
     const ta = DF.taxAverages(db, as, 6), ty = u => u.type || (/^ZUS/.test(u.name) ? 'zus' : /^PIT/.test(u.name) ? 'pit' : /VAT/.test(u.name) ? 'vat' : ''), kw = u => u.amount ? zl2.format(u.amount) : ta[ty(u)] > 0.5 ? 'ok. ' + zl0.format(ta[ty(u)]) : 'kwota nieznana';
     const term = doZaplaty(45, true), u0 = term[0], reszta = term.slice(1);
-    const S = DF.summary(db, firm, 'cash', 'firma'), pc = DF.resolve(db, 'Przychód firmy'), prz = firm.filter(t => t.cat === pc && !t.xfer).reduce((a, t) => a + pln(t), 0);
+    const S = DF.summary(db, firm, 'cash', 'firma'), pc = DF.resolve(db, 'Przychód firmy'), zast = DF.zastapione(db), prz = firm.filter(t => t.cat === pc && !t.xfer && !zast.has(t.id)).reduce((a, t) => a + pln(t), 0);
     const jest = db.infakt && db.infakt.inv, mi = jest ? DF.matchInvoices(db).list : [], nie = mi.filter(i => !i.paidBank && !i.paidInfakt).sort((a, b) => (a.due || '').localeCompare(b.due || '')), tak = mi.filter(i => i.paidBank || i.paidInfakt).sort((a, b) => b.date.localeCompare(a.date)).slice(0, nie.length ? 2 : 3), br = jest ? DF.missingCosts(db) : [];
     ekran('firma', `<div class="karta"><div class="kn">Możesz wypłacić</div><div class="wielka">${fw.has ? zl0.format(Math.max(0, fw.can)) : '—'}</div><span>${fw.has ? `Tyle zostaje na koncie firmowym po podatkach i kosztach do ${dzienDo(fw.endM)}.` : 'Wczytaj wyciąg z konta firmowego, a policzę tę kwotę.'}</span>${fw.has && nastTxt(fw.nast) ? `<b id="fwNast">${nastTxt(fw.nast)}</b>` : ''}</div>
       <div class="karta mala">${u0 ? `<div class="kg"><div class="kn">${esc(u0.name)}</div><span class="duza">${kw(u0)}</span></div>${terminU(u0, true)}<div class="kp g8"><button class="primary" id="fiOpl">Opłacone</button></div>${stalaU(u0) ? '<div class="kd"><button class="link" id="fiNst">To nie jest stała płatność</button></div>' : ''}` : '<div class="kn">Nic do zapłaty</div><span class="mu">W najbliższych 45 dniach nie ma terminów.</span>'}</div>`,

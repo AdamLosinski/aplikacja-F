@@ -181,6 +181,24 @@
     prawda(!DF.upcoming(DF.emptyDb(), '2026-12-22', 7).some(u => u.overdue), 'pusta baza nie ma zaległości');
   });
   await test('Firma: podatek w zwykłej kategorii też wchodzi do średniej', () => rowne(Math.round(DF.taxAverages(zFirma('Podatki i urzędy', 'PPE ryczałt', 1500), '2026-12-02', 6).pit), 1500, 'średni PIT'));
+  await test('Firma: wpis ręczny po wyciągu zmienia kwotę do wypłaty, a po wczytaniu wyciągu nie liczy się drugi raz', () => {
+    const db = DF.emptyDb(), d = '2026-12-20', kat = 'Przychód firmy'; db.accounts.k = { id: 'k', name: 'Firmowe', scope: 'firma', cur: 'PLN' }; db.own.f = { id: 'f', name: 'Firmowe', type: 'business', ibans: [], accId: 'k', upd: 1 };
+    const bank = (id, date, amount, bal) => db.tx[id] = { id, acc: 'k', date, book: '', title: 'Faktura', cp: 'Klient', cpAcc: '', amount, bal, cur: 'PLN', cat: kat, scope: 'firma', by: 'manual', manual: true }; bank('a', '2026-12-16', 100, 5000);
+    const wpis = DF.addManual(db, { date: '2026-12-18', title: 'Faktura', amount: 3000, inc: true, cat: kat, scope: 'firma' }), kwoty = () => { const r = DF.firmWithdraw(db, d); return [r.bank, r.recSum, r.bal, r.can]; }, wplyw = v => DF.summary(db, Object.values(db.tx).filter(t => DF.inView(db, t, v)), 'cash', v).inc;
+    rowne(kwoty(), [5000, 3000, 8000, 8000], 'wpływ przed wyciągiem'); rowne([wplyw('firma'), wplyw('prywatne')], [3100, 0], 'wpływ tylko w firmie');
+    const koszt = DF.addManual(db, { date: '2026-12-19', title: 'Paliwo', amount: 200, cat: 'Firma: koszty', scope: 'firma' }); rowne(kwoty(), [5000, 2800, 7800, 7800], 'koszt'); koszt.deleted = true;
+    bank('b', '2026-12-19', 3000, 8000); rowne(kwoty(), [8000, 0, 8000, 8000], 'po wczytaniu wyciągu'); rowne(wplyw('firma'), 3100, 'wpływ raz'); prawda(DF.zastapione(db).has(wpis.id), 'wpis zastąpiony');
+  });
+  await test('Firma: wpis ręczny sprzed wpisanego stanu konta nie jest doliczany drugi raz', () => {
+    const db = zFirma(), stan = () => DF.firmWithdraw(db, '2026-12-10').recSum; db.own.f.points = [{ date: '2026-12-08', amount: 10000 }];
+    DF.addManual(db, { date: '2026-12-05', title: 'Wcześniej', amount: 700, inc: true, cat: 'Przychód firmy', scope: 'firma' }); rowne(stan(), 0, 'przed stanem');
+    DF.addManual(db, { date: '2026-12-09', title: 'Później', amount: 500, inc: true, cat: 'Przychód firmy', scope: 'firma' }); rowne(stan(), 500, 'po stanie');
+  });
+  await test('Podatki: zero z inFaktu za trwający miesiąc nie oznacza „nic do zapłaty”', () => {
+    const db = zFirma('Podatki i urzędy', 'PPE ryczałt', 1500), m = new Date().toISOString().slice(0, 7), n = DF.addM(m, 1);
+    db.infakt = { tax: { a: { id: 'a', type: 'pit', due: n + '-20', amount: 0 }, b: { id: 'b', type: 'pit', due: m + '-20', amount: 0 } } };
+    const s = DF.matchTaxes(db); rowne([s.a.state, s.b.state], ['open', 'zero'], 'stan'); prawda(DF.upcoming(db, m + '-21', 45).some(u => /^PIT/.test(u.name) && u.date.startsWith(n) && u.src !== 'infakt'), 'zostaje szacunek');
+  });
   await test('Własny dzień miesiąca: prognoza i budżety obejmują ten sam okres co wydatki', () => {
     const db = baza(); try {
       DF.setCycle(28); rowne([DF.cycM('2026-12-22'), DF.cycRange('2026-11')], ['2026-11', ['2026-11-28', '2026-12-27']], 'okres');

@@ -386,6 +386,25 @@
   const ownList = db => Object.values(db.own || {}).filter(o => !o.deleted);
   const ownOfAcc = (db, accId) => ownList(db).find(o => o.accId === accId);
   const accType = (db, accId) => { const o = ownOfAcc(db, accId); return o ? o.type : 'personal'; };
+  // wpis dodany ręcznie jako firmowy (np. wpływ, którego nie ma jeszcze na wyciągu): liczę go jak operację na koncie firmowym
+  const recznyFirm = t => t.src === 'manual' && t.scope === 'firma' && !t.sw && !t.swCorr && t.payer !== 'partner' && /^manual-(cash|firma)$/.test(t.acc || '');
+  const txAcc = (db, t) => recznyFirm(t) ? 'business' : accType(db, t.acc);
+  // ręczny wpis firmowy, który pojawił się już na wyciągu z konta firmowego (ta sama kwota, od 3 dni przed do 14 dni po): nie liczę go drugi raz
+  const ZAST = new WeakMap();
+  function zastapione(db) {
+    const all = Object.values(db.tx || {}), r = all.filter(t => !t.deleted && recznyFirm(t));
+    if (!r.length) return new Set();
+    const bank = all.filter(t => !t.deleted && t.src !== 'manual' && !t.xfer && accType(db, t.acc) === 'business');
+    const sig = all.length + '|' + bank.length + '|' + r.map(t => t.id + ':' + t.amount + ':' + t.date).join(',');
+    const c = ZAST.get(db); if (c && c.sig === sig) return c.set;
+    const set = new Set(), used = new Set(), dzien = d => Date.parse(d) / 864e5;
+    for (const t of r.sort((a, b) => a.date.localeCompare(b.date))) {
+      const m = bank.filter(b => !used.has(b.id) && Math.abs(b.amount - t.amount) < 0.01 && dzien(b.date) - dzien(t.date) >= -3 && dzien(b.date) - dzien(t.date) <= 14)
+        .sort((a, b) => Math.abs(dzien(a.date) - dzien(t.date)) - Math.abs(dzien(b.date) - dzien(t.date)))[0];
+      if (m) { used.add(m.id); set.add(t.id); }
+    }
+    ZAST.set(db, { sig, set }); return set;
+  }
   function ibanIndex(db) {
     const ix = {};
     for (const o of ownList(db)) for (const ib of o.ibans || []) ix[ib] = o;
@@ -838,8 +857,8 @@
   // ---------- ręczne wpisy (np. płaci partnerka, gotówka) ----------
   function addManual(db, o) {
     const partner = o.payer === 'partner';
-    const id = partner ? 'manual-partner' : 'manual-cash';
-    if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name: partner ? 'Płaci: ' + ((db.settings.partner || {}).label || 'druga osoba') : 'Gotówka / ręczne', cur: 'PLN', scope: 'prywatne' };
+    const firma = !partner && o.scope === 'firma', id = partner ? 'manual-partner' : firma ? 'manual-firma' : 'manual-cash';
+    if (!db.accounts[id]) db.accounts[id] = { id, bank: 'Ręczne', name: partner ? 'Płaci: ' + ((db.settings.partner || {}).label || 'druga osoba') : firma ? 'Firma – dopisane ręcznie' : 'Gotówka / ręczne', cur: 'PLN', scope: firma ? 'firma' : 'prywatne' };
     const t = {
       id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), acc: id, date: o.date, book: o.date,
       title: o.title || '', cp: '', cpAcc: '', amount: (o.inc ? 1 : -1) * Math.abs(amt(o.amount)), cur: 'PLN', src: 'manual', manual: true, by: 'manual',
@@ -868,7 +887,7 @@
     for (const t of txs) {
       if (t.deleted) continue;
       let v = pln(db, t) * factor(t, mode || 'cash');
-      if (!v) continue;
+      if (!v || (recznyFirm(t) && zastapione(db).has(t.id))) continue;
       if (t.xfer) {
         const own = accType(db, t.acc), other = t.xfer.type;
         if (own === 'savings' || own === 'invest' || own === 'goal') continue;       // liczone ze strony konta bieżącego
@@ -879,7 +898,7 @@
       }
       const k = kindOf(db, t.cat);
       if (k === 'tr') continue;
-      const own = accType(db, t.acc);
+      const own = txAcc(db, t);
       // koszt firmy zapłacony z konta prywatnego: w widoku prywatnym to nie wydatek, tylko mniej wypłacone z firmy (liczy się w statystykach firmy)
       if (view === 'prywatne' && t.scope === 'firma' && own !== 'business') { s.inc += v; s.incCats[DRAW] = (s.incCats[DRAW] || 0) + v; s.firmPaid = (s.firmPaid || 0) - v; continue; }
       if (k === 'inc') { s.inc += v; s.incCats[t.cat] = (s.incCats[t.cat] || 0) + v; }
@@ -898,7 +917,7 @@
   // Wkład jednej transakcji do „zostało” (dokładnie jak summary: wpływy − wydatki − odłożone − nadpłaty kredytu)
   function contrib(db, t, mode, view) {
     if (t.deleted) return 0;
-    const v = pln(db, t) * factor(t, mode || 'cash'); if (!v) return 0;
+    const v = pln(db, t) * factor(t, mode || 'cash'); if (!v || (recznyFirm(t) && zastapione(db).has(t.id))) return 0;
     view = view || 'all';
     if (t.xfer) {
       const own = accType(db, t.acc), other = t.xfer.type;
@@ -908,12 +927,12 @@
       return 0;
     }
     if (kindOf(db, t.cat) === 'tr') return 0;
-    const own = accType(db, t.acc);
+    const own = txAcc(db, t);
     if (own === 'savings' || own === 'invest' || own === 'goal') return 0; // odsetki/podatek – w odłożonych
     return v;
   }
   // transakcje liczone w danym widoku: w prywatnym także koszty firmy zapłacone z konta prywatnego (pomniejszają wypłaty z firmy)
-  const inView = (db, t, view) => !view || view === 'all' || t.scope === view || !!t.xfer || (view === 'prywatne' && t.scope === 'firma' && accType(db, t.acc) !== 'business');
+  const inView = (db, t, view) => !view || view === 'all' || t.scope === view || !!t.xfer || (view === 'prywatne' && t.scope === 'firma' && txAcc(db, t) !== 'business');
   // Uzgodnienie „zostało” ze zmianą sald kont bieżących: każda złotówka różnicy ma przyczynę (grupy z listą transakcji).
   // inView – transakcje z bieżącego widoku (zakres), all – wszystkie (do wykrycia pominiętych w widoku)
   function reconcile(db, inView, all, from, to, mode, view) {
@@ -1499,9 +1518,10 @@
     for (const { f, date, overdue } of fixedDue(db, asOf, endIso, fixedList(db, asOf))) out.push({ date, name: f.name, amount: f.amount, kind: f.kind, cat: f.cat, scope: f.scope, src: 'fixed', key: f.key, ...(overdue ? { overdue: true } : {}), ...(f.auto ? {} : { recz: true }) });
     const stF = stmtDay(db, true);
     const tax = (db.settings || {}).taxDates, ifTax = db.infakt && db.infakt.tax && Object.keys(db.infakt.tax).length ? Object.values(matchTaxes(db)) : [];
-    const covered = new Set(ifTax.map(x => x.type + ':' + (x.due || '').slice(0, 7)));
+    // kwota 0 za miesiąc, który jeszcze trwa, to nie „nic do zapłaty” – inFakt jeszcze nie policzył, więc zostaje mój szacunek
+    const covered = new Set(ifTax.filter(x => x.state !== 'open').map(x => x.type + ':' + (x.due || '').slice(0, 7)));
     for (const x of ifTax) {
-      if (!x.due || x.due > endIso || x.state === 'zero') continue;
+      if (!x.due || x.due > endIso || x.state === 'zero' || x.state === 'open') continue;
       const done = x.state === 'paid' || x.state === 'paidInfakt' || (x.state === 'diff' && x.paid);
       if (done) continue; // zapłacone – nie pokazuję w najbliższych
       if (x.due < addM(m0, -2) + '-01' || rozliczone(db, x.name, x.due, stF)) continue;
@@ -1725,7 +1745,7 @@
       let m = pool.find(c => Math.abs(c.v - x.amount) < 0.015) || pool.find(c => Math.abs(c.v - x.amount) <= 1);
       let st;
       if (m) { used.add(m.t.id); st = 'paid'; }
-      else if (x.amount < 0.01) st = 'zero';
+      else if (x.amount < 0.01) st = (x.due || '').slice(0, 7) > new Date().toISOString().slice(0, 7) ? 'open' : 'zero'; // miesiąc jeszcze trwa: inFakt pokazuje 0, bo nie policzył podatku
       else { m = pool.find(c => c.k === x.type); if (m) { used.add(m.t.id); st = 'diff'; } else st = x.paid ? 'paidInfakt' : 'missing'; }
       out[x.id] = { ...x, name: taxName(x), state: st, tx: m ? m.t.id : null, txAmount: m ? m.v : null, txDate: m ? m.t.date : null };
     }
@@ -2088,9 +2108,16 @@
     const bals = accBalances(db, asOf).filter(x => x.o.type === 'business');
     const isVat = x => /\bvat\b/i.test(x.o.name || '') || /\bvat\b/i.test(((db.accounts || {})[x.o.accId] || {}).name || '');
     const main = bals.filter(x => !isVat(x)), vatAcc = bals.filter(isVat);
-    const bal = main.reduce((s, x) => s + (x.pl || 0), 0), vatBal = vatAcc.reduce((s, x) => s + (x.pl || 0), 0);
+    let bal = main.reduce((s, x) => s + (x.pl || 0), 0); const vatBal = vatAcc.reduce((s, x) => s + (x.pl || 0), 0);
     const bizAcc = new Set(bals.map(x => x.o.accId).filter(Boolean)), own = new Set(ownList(db).flatMap(o => o.ibans || []).map(digits));
     const items = [], next = []; let unknown = 0;
+    // wpływy i koszty firmy dopisane ręcznie po ostatnim wyciągu z konta firmowego: saldo z wyciągu ich jeszcze nie zawiera
+    // konto bez sald z wyciągu ma stan wpisany ręcznie: wpisy do dnia tego stanu już w nim są
+    const zPkt = main.filter(x => !Object.values(db.tx).some(t => t.acc === x.o.accId && !t.deleted && t.bal != null)).flatMap(x => (x.o.points || []).map(p => p.date)).filter(d => d <= asOf);
+    const stB = [stmtDay(db, true), ...zPkt].sort().pop(), zs = zastapione(db);
+    const reczne = main.length ? Object.values(db.tx).filter(t => !t.deleted && recznyFirm(t) && !zs.has(t.id) && t.date > stB && t.date <= asOf)
+      .map(t => ({ name: t.title || t.cat || 'Wpis ręczny', date: t.date, amount: Math.round(pln(db, t) * 100) / 100, id: t.id })).sort((a, b) => a.date.localeCompare(b.date)) : [];
+    const recSum = reczne.reduce((s, x) => s + x.amount, 0); bal += recSum;
     const nm = addM(m0, 1), endN = monthEndIso(nm + '-01'), avg = taxAverages(db, asOf, 6);
     // 1) podatki i składki – tylko te płatne do końca bieżącego miesiąca
     for (const u of upcoming(db, asOf, 62)) {
@@ -2133,11 +2160,11 @@
     const nx = accrued && opt.accrued ? next.filter(i => i.type !== 'vat') : next, nVat = nx.filter(i => i.type === 'vat').reduce((s, i) => s + i.amount, 0);
     const nSum = nx.reduce((s, i) => s + (i.type === 'vat' ? 0 : i.amount), 0) + Math.max(0, vat + nVat - vatBal) - vatFromMain;
     const nast = { month: nm, items: nx, sum: nSum, vatCov: nx.reduce((s, i) => s + i.amount, 0) - nSum, unknown: nx.filter(i => i.src === 'none').length, approx: nx.some(i => i.src !== 'infakt') };
-    return { has: main.length > 0, nast, bal, vatBal, zus, pit, vat, vatFromMain, other, unknown, items, accrued, endM, prevMonth: mName(pm),
+    return { has: main.length > 0, nast, bal, bank: bal - recSum, reczne, recSum, vatBal, zus, pit, vat, vatFromMain, other, unknown, items, accrued, endM, prevMonth: mName(pm),
       can: bal - zus - pit - vatFromMain - other };
   }
 
-  const DF = { inView, loanCapsReset, overpays, overpay, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
+  const DF = { inView, txAcc, recznyFirm, zastapione, loanCapsReset, overpays, overpay, loanCandidates, loanOfTx, scenarioBase, scenarioRun, contrib, reconcile, pairXfers, catsRepair, keepIds, norm, normIban, amt, hash, parseCSV, decode, isZip, unzip, detect, parseFile, DEFAULT_CATS, XFER, DRAW, LOCKED, OWN_TYPES, categorize, applyCategory, catOf, kindOf,
     label, ruleKey, matchesKey, merchantKey, cats2026, isForeign, snapshot, changedKeys, stamp, emptyDb, migrate, propagate, importParsed, recategorize, pln, month, summary, merge, resolve, renameCat, deleteCat,
     addManual, settlement, flows, ownerMatch, ownList, ownOfAcc, accType, registerAccount, detectXfer, buildLearn, learned, reviewList, assignOwn, rejectOwn,
     balanceFn, savingsOverview, KIND_NAMES, groupList, groupOf, addGroup, deleteGroup, otherGroup, typeName, condOk, parseQuery, matchQuery, detectFixed, fixedKey, fixedAsk, fixedList, taxCatType, taxOfTx, taxAverages, taxFirm, terminM, cycRange, drawAverage, upcoming, lateFixed, forecastMonth, forecastRange, meterMonthly, meterStats, vatEstimate, normInfakt, matchTaxes, matchInvoices, missingCosts, taxKind, taxName, median, addM, dueIn, normSw, swApply, swExpenseBody, swFindBank, loanSim, accBalances, accCur, freeCash, firmWithdraw, fixedKey, deriveKey, encrypt, decrypt, KDF_IT, KDF_OLD, swGuessCat, liteCats, setCycle, cycM, personOf, pairOn, personView, syncView, tagParsedForP, parseMbank, comparePeriods, monthsCovered, factor, swCorrection, swSubset, swDescKey, swSetCat, parseSplitwise, swImportCsv, swCsvSwap, isSplitwise };
